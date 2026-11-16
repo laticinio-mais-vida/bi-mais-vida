@@ -19,7 +19,7 @@ import { montarGestao, recarregarGestao, gestaoTemAlteracoes } from "./gestao.js
 import { montarConfigGestao, configGestaoTemAlteracoes } from "./configgestao.js";
 import { montarUsuarios, usuariosTemAlteracoes } from "./usuarios.js";
 import { ligarMenuUsuario, mostrarUsuario } from "./conta.js";
-import { ligarLateral, marcarPagina, mostrarPaginas } from "./lateral.js";
+import { ligarLateral, marcarPagina, montarPastas, mostrarPaginas } from "./lateral.js";
 import { ligarAvisos } from "./avisos.js";
 
 const app = { opcoes: null, estado: null, rota: null, montadas: new Set(), remontar: new Set(), usuario: null, dados: {} };
@@ -331,6 +331,7 @@ async function iniciar() {
   app.usuario = sessao.usuario;
   mostrarUsuario(app.usuario);
   mostrarPaginas(paginasPermitidas());
+  montarPastas(ehAdmin());
   ligarMenuUsuario();
   botaoAtualizar();
   await aguardarDados();

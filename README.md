@@ -15,8 +15,13 @@ uma tarefa precisa ser justificado, e o **sino** no topo avisa o que acontece na
 
 As páginas ficam na **barra lateral** à esquerda. O botão no topo dela recolhe a barra (só os ícones; o nome
 aparece ao passar o mouse) ou expande, e o painel lembra a escolha neste navegador. No celular, a barra vira
-uma gaveta que abre pelo botão de menu do topo. **Usuários** fica na seção Administração, que só o
-administrador vê. Cada página tem a sua configuração, no botão **Configurar** da barra de filtros dela (só para
+uma gaveta que abre pelo botão de menu do topo. O administrador, que vê todos os setores, tem as páginas em **pastas
+por setor** (Comercial, e os próximos): clicar na pasta abre ou fecha, a escolha fica neste navegador e a pasta da
+página aberta abre sozinha. As páginas comuns a vários setores (Assistente e Gestão) ficam soltas, fora das pastas. Quem
+não é administrador vê a lista simples, só com as páginas liberadas para ele. Para pôr uma página num setor, marque-a
+com `data-setor` em `web/index.html`; um setor novo entra em `SETORES`, em `web/js/lateral.js`. **Usuários** fica na
+seção Administração, que só o administrador vê. Cada página tem a sua configuração, no botão **Configurar** da
+barra de filtros dela (só para
 administradores): em Metas abre as Configurações das metas; em Projeções, as Configurações das projeções; no
 Assistente, o que cada pessoa consulta e o uso; na Gestão, os vendedores que cada pessoa acompanha; na Sugestão de
 Metas, o crescimento desejado, os tetos e os faturamentos das áreas do BA; nas Premiações, as faixas dos vendedores, as

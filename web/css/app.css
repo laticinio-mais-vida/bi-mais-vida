@@ -287,6 +287,15 @@ body.com-lateral.lateral-pronta { transition: padding-left .35s var(--suave), ba
 .lateral-item.ativa::before { content: ""; position: absolute; left: -14px; top: 11px; bottom: 11px; width: 4px; border-radius: 0 4px 4px 0; background: var(--laranja); }
 [data-theme="dark"] .lateral-item.ativa { background: var(--surface-3); color: #fff; }
 .lateral-item .rotulo { transition: opacity .2s .08s; }
+/* pastas por setor (administrador): o cabeçalho é um botão com a cara de um item; as páginas ficam recuadas dentro */
+.lateral-pasta { --pasta-recuo: 29px; display: flex; flex-direction: column; gap: 4px; }
+.lateral-pasta-cab { width: 100%; border: 0; background: transparent; font-family: inherit; text-align: left; cursor: pointer; }
+.lateral-pasta-cab .rotulo { flex: 1; }
+.lateral-pasta-cab .pasta-seta .ic { width: 16px; height: 16px; transition: transform .25s var(--suave); transform: rotate(-90deg); }
+.lateral-pasta.aberta .pasta-seta .ic { transform: none; }
+.lateral-pasta:not(.aberta):has(.ativa) > .lateral-pasta-cab { background: var(--lateral-hover); color: #fff; } /* fechada com a página aberta dentro */
+.lateral-pasta-itens { display: flex; flex-direction: column; gap: 4px; margin-left: 22px; padding-left: 6px; border-left: 1px solid var(--lateral-linha); }
+.lateral-pasta-itens .lateral-item.ativa::before { left: calc(-14px - var(--pasta-recuo)); } /* a barra laranja fica na borda da barra lateral */
 .lateral-fundo { position: fixed; inset: 0; z-index: 85; background: rgba(6, 20, 36, .45); backdrop-filter: blur(3px); animation: tc-abre .25s var(--suave); }
 .btn-menu { display: none; padding: 9px 11px; }
 
@@ -297,6 +306,9 @@ body.com-lateral.lateral-pronta { transition: padding-left .35s var(--suave), ba
   body.com-lateral:not(.lateral-aberta) .lateral-secao > span { opacity: 0; pointer-events: none; }
   body.com-lateral:not(.lateral-aberta) .lateral-secao::before { opacity: 1; }
   body.com-lateral:not(.lateral-aberta) .lateral-item { justify-content: center; padding: 0; }
+  body.com-lateral:not(.lateral-aberta) .lateral-pasta-itens { margin-left: 0; padding-left: 0; border-left: 0; }
+  body.com-lateral:not(.lateral-aberta) .lateral-pasta-itens .lateral-item.ativa::before { left: -14px; }
+  body.com-lateral:not(.lateral-aberta) .pasta-seta { display: none; }
   body.com-lateral:not(.lateral-aberta) .lateral-item .rotulo {
     position: absolute; left: calc(100% + 16px); top: 50%;
     padding: 7px 12px; border-radius: 10px;
