@@ -1336,6 +1336,9 @@ body.sem-rolagem { overflow: hidden; }
 .metodo-corpo { margin-top: 16px; animation: subir .4s var(--suave); }
 .metodo-passos { margin: 0; padding-left: 22px; display: grid; gap: 10px; color: var(--tinta-2); font-size: 14px; max-width: 980px; }
 .metodo-passos b { color: var(--tinta); }
+/* sem o min-width, uma tabela larga dentro de um passo (os pesos dos supervisores) alarga a lista inteira no celular */
+.metodo-passos > li { min-width: 0; }
+.metodo-sub { margin-top: 6px; gap: 4px; list-style: disc; }
 .metodo-corpo h4 { margin: 20px 0 10px; font-size: 14px; color: var(--tinta-2); }
 .erro-tabela td.rotulo { font-weight: 700; }
 /* botão Configurar de cada página (só administradores) e link de volta no topo das configurações */
@@ -1368,6 +1371,8 @@ body.sem-rolagem { overflow: hidden; }
 .chip-equipe.e-BA { background: color-mix(in srgb, var(--s-out) 16%, transparent); color: color-mix(in srgb, var(--s-out) 70%, var(--tinta)); }
 .chip-equipe.e-EDIR { background: color-mix(in srgb, var(--k-cli) 16%, transparent); color: var(--k-cli); }
 .cp-usuarios { grid-template-columns: minmax(250px, 310px) 1fr; }
+/* em tela estreita, a lista em cima do editor (a regra da faixa de 1180px vem antes da de cima e não valia) */
+@media (max-width: 1180px) { .cp-usuarios { grid-template-columns: 1fr; } }
 .cp-usuarios .usu-lista .dica a { color: var(--acento-tinta); font-weight: 700; }
 .cp-usuarios .usu-item .avatar { background: var(--s-out); }
 .com-lateral .barra-salvar { left: calc(50% + var(--lateral-w) / 2); width: max-content; max-width: calc(100vw - 32px); } /* centro do conteúdo, não da tela */
@@ -1377,8 +1382,12 @@ body.sem-rolagem { overflow: hidden; }
 .cp-busca-u input { width: 100%; }
 .cp-modo { max-width: 620px; }
 .cp-modo button { padding: 9px 8px; font-size: 13px; }
+.seletor[data-v="-1"] .marcador { opacity: 0; }  /* nada escolhido ainda (ex.: os vendedores de um acesso novo) */
 .aviso-nota { color: var(--atencao); font-weight: 600; }
+.visao-op small.aviso-nota, .usu-item small .aviso-nota { color: var(--atencao); font-weight: 600; }
 .usu-nota a { color: var(--acento-tinta); font-weight: 700; }
+.usu-titulo small { margin-left: 6px; font-size: 12.5px; font-weight: 500; color: var(--tinta-3); }
+.equipes-escolha { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-width: 620px; }
 
 /* ---------- responsivo ---------- */
 @media (max-width: 1180px) {
@@ -1556,6 +1565,14 @@ table.dados.cr-titulos th, table.dados.cr-titulos td { padding: 8px; }
 .cr-erp.bom .ic { color: var(--cr-bom); }
 .cr-erp.ruim { border-color: var(--cr-ruim); }
 .cr-erp.ruim .ic { color: var(--cr-ruim); }
+/* o bloqueio no cadastro do ERP: no cabeçalho do cliente (embaixo do nome), no parecer e na busca */
+.cr-cliente.com-bloqueio { flex-wrap: wrap; }
+.cr-cliente .cr-erp-bloqueio { flex: 1 1 100%; margin: 0; }
+.cr-erp-bloqueio.ruim b { color: var(--cr-ruim); }
+.cr-parecer .cr-erp-bloqueio { margin: 0 0 12px; }
+.cr-obs { white-space: pre-line; overflow-wrap: anywhere; font-style: italic; }
+.cr-tag-bloqueio { display: inline-flex; align-items: center; gap: 3px; margin-left: 4px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--ruim); box-shadow: inset 0 0 0 1.2px var(--ruim); vertical-align: 1px; }
+.cr-tag-bloqueio .ic { width: 11px; height: 11px; }
 /* o prazo mínimo entre reanálises */
 .cr-bloqueio { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 12px; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--cr-ruim); font-size: 13px; }
 .cr-bloqueio > .ic { flex: none; width: 17px; height: 17px; margin-top: 1px; color: var(--cr-ruim); }
@@ -2414,6 +2431,10 @@ tr.ge-clicavel:hover td, tr.ge-clicavel:focus-visible td { background: var(--sur
   background: var(--acento-suave); color: var(--acento-tinta); font: 700 12.5px var(--f-texto); vertical-align: 1px;
 }
 .ag-hora .ic { width: 12px; height: 12px; }
+/* a mensal num dia útil que o mês não tem: a data foi ajustada (no dia da agenda e no formulário) */
+.ag-item-t > p.ag-ajuste, .ag-ajuste { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; padding: 6px 9px; border-radius: 9px;
+  background: var(--acento-suave); color: var(--acento-tinta); font-size: 12.5px; font-weight: 600; white-space: normal; }
+.ag-ajuste .ic { width: 14px; height: 14px; flex: none; margin-top: 1px; }
 .ag-item-t > p { margin: 3px 0 0; font-size: 13px; color: var(--tinta-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .ag-chips .chip { padding: 3px 9px; font-size: 11.5px; }
@@ -2754,6 +2775,15 @@ tr.ge-clicavel:hover td, tr.ge-clicavel:focus-visible td { background: var(--sur
 .av-nota { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12.5px; color: var(--tinta-3); }
 .av-nota .ic { width: 14px; height: 14px; margin-top: 2px; flex: none; }
 .av-item .form-erro { margin: 0; }
+.av-desc { margin: 0; font-size: 13px; color: var(--tinta-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.av-item .ag-sub-vencida { margin-top: 0; }
+/* a subtarefa vencida debaixo da tarefa principal (bloco das atrasadas da agenda e janela de justificar o atraso) */
+.ag-sub-vencida { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--ruim-bg); box-shadow: inset 3px 0 0 var(--ruim-forte); }
+.ag-sub-vencida > small { display: flex; align-items: center; gap: 5px; font: 700 11.5px var(--f-texto); color: var(--ruim); }
+.ag-sub-vencida > small .ic { width: 13px; height: 13px; }
+.ag-sub-vencida > b { display: block; margin-top: 2px; font-size: 14px; overflow-wrap: anywhere; }
+.ag-sub-vencida > p { margin: 2px 0 0; font-size: 13px; color: var(--tinta-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-sub-vencida .ag-chips { margin-top: 6px; }
 .ag-tf > .ag-just, .ag-tf > .ag-just-abrir, .ag-tf > .ag-just-form { margin-top: 12px; }
 .chip.ag-c-justificada { background: var(--atencao-bg); color: var(--atencao); }
 
@@ -2782,6 +2812,12 @@ tr.ge-clicavel:hover td, tr.ge-clicavel:focus-visible td { background: var(--sur
   background: var(--surface-3); color: var(--tinta-2); font: 800 12px var(--f-texto);
 }
 .ag-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+/* Concluídas junta as dos últimos 30 dias: a lista tem altura máxima e rola por dentro, com o cabeçalho parado. A
+   folga em volta (padding com margem negativa) não deixa a rolagem cortar a sombra, o card que sobe e o foco. */
+.ag-coluna[data-coluna="concluida"] .ag-cards {
+  max-height: min(620px, 75vh); overflow-y: auto; margin: -6px; padding: 6px;
+  scrollbar-width: thin; scrollbar-color: var(--linha-forte) transparent;
+}
 .ag-card {
   display: grid; gap: 6px; padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--linha);
   box-shadow: var(--sombra-1); cursor: pointer; transition: translate .25s var(--mola), box-shadow .2s;
@@ -2792,6 +2828,11 @@ tr.ge-clicavel:hover td, tr.ge-clicavel:focus-visible td { background: var(--sur
 .ag-card > b { font-size: 14.5px; overflow-wrap: anywhere; }
 .ag-card > p { margin: 0; font-size: 13px; color: var(--tinta-2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .ag-card .ag-chips { margin-top: 2px; }
+/* as subtarefas suas que venceram, pelo nome */
+.ag-card-vencidas { display: grid; gap: 2px; margin: 0; padding: 6px 8px; list-style: none; border-radius: 9px; background: var(--ruim-bg); font-size: 12.5px; color: var(--ruim); }
+.ag-card-vencidas li { display: flex; gap: 5px; align-items: flex-start; overflow-wrap: anywhere; }
+.ag-card-vencidas .ic { width: 13px; height: 13px; flex: none; margin-top: 2px; }
+.ag-card-vencidas b { color: var(--tinta); font-weight: 600; }
 .ag-card-prog { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--tinta-3); }
 .ag-card-prog .ag-barra { width: 70px; height: 5px; margin: 0; }
 .ag-coluna-vazia { padding: 18px 10px; border: 1.5px dashed var(--linha-forte); border-radius: 12px; text-align: center; font-size: 12.5px; color: var(--tinta-3); }
@@ -2963,7 +3004,11 @@ table.sug-aprov-mini tfoot td { position: static; font-weight: 700; border-botto
 .relatorio-tabela.pr-tabela td.esq { text-align: left; min-width: 210px; }
 .relatorio-tabela.pr-tabela tbody tr:nth-child(even) td { background: var(--rel-real); }
 .relatorio-tabela.pr-tabela tfoot td { background: var(--rel-meta); font-weight: 800; }
-.pr-sups { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; }
+.pr-sups { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.pr-sup-corpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 16px; align-items: start; }
+.pr-det-topo { display: grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.pr-clientes { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 16px; align-items: start; }
+.pr-clientes > div { display: grid; gap: 8px; min-width: 0; }
 .pr-sup { display: grid; gap: 12px; align-content: start; }
 .pr-sup-cab { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .pr-sup-cab h3 { margin: 4px 0 2px; font-size: 20px; }
@@ -2976,7 +3021,7 @@ table.sug-aprov-mini tfoot td { position: static; font-weight: 700; border-botto
 .pr-sup table.dados th:last-child, .pr-sup table.dados td:last-child { padding-right: 12px; }
 .pr-sup-barra { height: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
 .pr-sup-barra i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--acento), var(--ok-forte)); transition: width .9s var(--suave); }
-.pr-ind-rolagem, .pr-vend-rolagem { max-height: none; }
+.pr-ind-rolagem, .pr-vend-rolagem, .pr-metas-rolagem { max-height: none; }
 table.dados.pr-ind td.esq, table.dados td.esq { text-align: left; white-space: normal; }
 table.dados.pr-ind td.esq small { display: block; color: var(--tinta-3); font-size: 11.5px; font-weight: 500; }
 table.dados.pr-ind .pr-pontos { font-weight: 800; }
@@ -3009,6 +3054,34 @@ table.dados.pr-metas .sug-num input { width: 140px; }
 .pr-config-motivos { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 4px 14px; font-size: 13px; }
 .pr-config-motivos label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
 .pr-config-motivos input { accent-color: var(--laranja); }
+/* Supervisores (regulamentos de nov/2026): a faixa de cada parcela, a conta até o prêmio e as listas de clientes. */
+.pr-faixa { display: inline-block; min-width: 44px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+.pr-faixa.zero { background: var(--ruim-bg); color: var(--ruim); }
+.pr-faixa.parcial { background: var(--atencao-bg); color: var(--atencao); }
+.pr-faixa.cheia { background: var(--ok-bg); color: var(--ok); }
+.pr-faixa.acima { background: var(--ok-bg); color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--ok-forte); }
+table.dados.pr-ind td.pr-alc small { display: block; margin-top: 2px; color: var(--tinta-3); font-size: 11px; font-weight: 500; white-space: nowrap; }
+table.dados.pr-ind td.centro { text-align: center; }
+.pr-conta { display: grid; padding: 10px 14px 12px; border-radius: 14px; background: var(--surface-2); font-size: 13px; }
+.pr-conta h4 { margin: 0 0 4px; font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--tinta-3); }
+.pr-conta .passo { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 12px; padding: 5px 0; border-top: 1px dashed var(--linha); color: var(--tinta-2); }
+.pr-conta h4 + .passo { border-top: 0; }
+.pr-conta .passo em { font-style: normal; font-weight: 700; color: var(--tinta-3); white-space: nowrap; }
+.pr-conta .passo b { min-width: 104px; text-align: right; color: var(--tinta); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-conta .passo.zero em { color: var(--ruim); }
+.pr-conta .passo.total { margin-top: 2px; padding-top: 8px; border-top: 1.5px solid var(--linha-forte); color: var(--tinta); font-weight: 800; }
+.pr-conta .passo.total b { font-size: 15px; }
+.pr-det-tit { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 4px 0 0; font-size: 14px; }
+.pr-det-tit small { font-size: 12px; font-weight: 500; }
+table.dados.pr-pesos { margin-top: 8px; font-size: 13px; }
+table.dados.pr-pesos tfoot td { font-weight: 800; }
+.pr-config-sup h4 { display: flex; align-items: center; gap: 8px; }
+.pr-config-ind label.texto { grid-template-columns: 1fr 170px auto; }
+.pr-config-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 700; color: var(--tinta-2); }
+.pr-config-sub small { font-weight: 500; }
+.pr-config-ind label.pr-config-check { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 600; color: var(--tinta); cursor: pointer; }
+.pr-config-check input { accent-color: var(--laranja); }
+table.dados.pr-metas tr.pr-metas-sup td { background: var(--surface-2); font-weight: 800; text-align: left; }
 /* Comissão: os descontos em tom de devolução, o a pagar negativo em vermelho, a linha do vendedor leva ao detalhe. */
 .relatorio-tabela.pr-com td, .relatorio-tabela.pr-com th { white-space: nowrap; }
 .relatorio-tabela.pr-com tbody tr[data-vendedor] { cursor: pointer; }
@@ -3026,6 +3099,15 @@ table.dados.pr-com-prod tfoot td { font-weight: 800; }
   .kpis.pr-kpis { grid-template-columns: 1fr; }
   .pr-sups { grid-template-columns: 1fr; }
   .pr-config-faixa { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 1180px) {
+  .pr-sup-corpo, .pr-det-topo { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .pr-clientes { grid-template-columns: 1fr; }
+  .pr-conta .passo { grid-template-columns: 1fr auto; }
+  .pr-conta .passo em { grid-column: 1; grid-row: 2; }
+  .pr-conta .passo b { grid-row: 1 / span 2; align-self: center; min-width: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
