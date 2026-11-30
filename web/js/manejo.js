@@ -1,7 +1,8 @@
 // Página Manejo da Base: os clientes que a campanha sugere passar para a central (pararam de comprar) ou inativar
 // (inadimplentes há muito tempo, ou clientes da central que não compram). Quem está marcado para justificar responde
-// cliente a cliente até o prazo do mês (pode seguir a sugestão, ou deve continuar como está, com o motivo); depois o
-// administrador dá o veredito. Cada resposta e cada veredito ficam no histórico do cliente. As regras, a lista do mês e
+// cliente a cliente até o prazo do mês (pode seguir a sugestão, ou deve continuar como está, com o motivo); passado o
+// prazo, ainda responde até o veredito, e a resposta fica marcada "fora do prazo". O administrador dá o veredito depois
+// da resposta ou do prazo. Cada resposta e cada veredito ficam no histórico do cliente. As regras, a lista do mês e
 // quem pode o quê ficam no servidor (bi/manejo.py); aqui é a apresentação: as duas listas, os filtros, a tabela
 // ordenável, o histórico de cada cliente e as respostas, uma a uma ou de vários clientes de uma vez. A tela não mostra
 // os códigos do ERP: só os nomes (a busca também acha pelo código do cliente).
@@ -244,12 +245,13 @@ function itensDaAba(d, aba = estado.aba) {
   return (d.itens || []).filter((x) => x.sugestao === aba && (!vend || vend.has(x.vendedor.id)));
 }
 
-// O filtro da situação: o que a pessoa escolheu ou, sem escolha, o que ela tem para fazer (se houver algum).
+// O filtro da situação: o que a pessoa escolheu ou, sem escolha, o que ela tem para fazer (se houver algum). Quem
+// justifica vê primeiro os que esperam a resposta dentro do prazo e, sem eles, os que ficaram sem resposta depois dele.
 function filtroAtivo(d, base) {
   const vale = (id) => FILTRO[id] && (!FILTRO[id].admin || d.admin);
   if (estado.filtro && vale(estado.filtro)) return estado.filtro;
-  const padrao = d.admin ? "decidir" : d.pode_justificar ? "a_justificar" : "todas";
-  return base.some(FILTRO[padrao].cabe) ? padrao : "todas";
+  const opcoes = d.admin ? ["decidir"] : d.pode_justificar ? ["a_justificar", "sem_justificativa"] : [];
+  return opcoes.find((id) => base.some(FILTRO[id].cabe)) || "todas";
 }
 
 function cabeNaBusca(x, termo) {
@@ -372,11 +374,15 @@ function desligada(d) {
     : "";
 }
 
-// Meses diferentes do que está na tela que ainda têm cliente esperando o veredito ou a mudança no ERP.
+// Meses diferentes do que está na tela que ainda têm cliente esperando o veredito ou a mudança no ERP. Para quem
+// justifica, diz também quantos ainda estão sem resposta: o prazo passou, mas dá para responder até o veredito.
 function pendencias(d) {
   return (d.pendencias || []).map((p) => {
     const partes = [];
-    if (p.sem_veredito) partes.push(`${plural(p.sem_veredito, "cliente", "clientes")} sem veredito`);
+    if (p.sem_veredito) {
+      partes.push(`${plural(p.sem_veredito, "cliente", "clientes")} sem veredito${d.pode_justificar && p.sem_resposta
+        ? ` (${fmt.num(p.sem_resposta)} sem resposta do supervisor: ainda dá para justificar, fora do prazo)` : ""}`);
+    }
     if (p.aguardando_erp) partes.push(`${plural(p.aguardando_erp, "cliente", "clientes")} com veredito aguardando a mudança no ERP`);
     if (!partes.length) return "";
     return `<div class="aviso mj-pendencia">${icone("relogio")}<span>A lista de <b>${esc(p.rotulo || p.mes)}</b> ainda tem ${partes.join(" e ")}.</span>
@@ -402,11 +408,12 @@ function cartoes(d) {
   const sit = (s) => n((x) => x.situacao === s);
   const justificadas = base.filter((x) => x.situacao === "justificada");
   const seguir = justificadas.filter((x) => x.justificativa?.decisao === "seguir").length;
+  const atrasadas = justificadas.filter((x) => x.justificativa?.fora_do_prazo).length;
   const comVeredito = n(FILTRO.veredito.cabe);
   let prazoValor, prazoMeta;
   if (!r.aberta) {
     prazoValor = "Encerrado";
-    prazoMeta = `o prazo para justificar terminou ${semana(r.prazo)}, <b>${data(r.prazo)}</b>`;
+    prazoMeta = `terminou ${semana(r.prazo)}, <b>${data(r.prazo)}</b>: a resposta de agora fica marcada como fora do prazo`;
   } else if (!r.dias_para_o_prazo) {
     prazoValor = "Hoje";
     prazoMeta = `é o <b>último dia para justificar</b>: vale até o fim do dia ${dataCurta(r.prazo)}`;
@@ -427,17 +434,18 @@ function cartoes(d) {
       dica: "Clientes que ainda não têm a resposta do supervisor",
     }) : kpi({
       i: 2, cor: "var(--ruim-forte)", ic: "alerta", rotulo: "Sem justificativa", valor: fmt.num(sit("sem_justificativa")),
-      meta: "o prazo passou sem resposta: vão ao veredito assim",
-      dica: "Clientes que ficaram sem a resposta do supervisor até o prazo",
+      meta: "o prazo passou sem resposta: o supervisor ainda pode responder até o veredito",
+      dica: "Clientes que ficaram sem a resposta do supervisor até o prazo. Enquanto não houver veredito, ele ainda responde, e a resposta fica marcada como fora do prazo",
     })}
     ${kpi({
       i: 3, cor: "var(--k-cli)", ic: "visto", rotulo: "Justificados", valor: fmt.num(justificadas.length),
       meta: "com a resposta do supervisor, esperando o veredito",
-      rodape: [[esc(L.curto.seguir), fmt.num(seguir)], [esc(L.curto.manter), fmt.num(justificadas.length - seguir)]],
+      rodape: [[esc(L.curto.seguir), fmt.num(seguir)], [esc(L.curto.manter), fmt.num(justificadas.length - seguir)],
+        ...(atrasadas ? [["Destes, fora do prazo", fmt.num(atrasadas)]] : [])],
     })}
     ${kpi({
       i: 4, cor: "var(--acento)", ic: "calendario", rotulo: "Prazo para justificar", valor: prazoValor, meta: prazoMeta,
-      dica: "Depois do prazo o supervisor não responde mais; quem completar os dias depois dele entra na lista do mês seguinte",
+      dica: "Depois do prazo o supervisor ainda responde, até o veredito, e a resposta fica marcada como fora do prazo; quem completar os dias depois dele entra na lista do mês seguinte",
     })}
   </div></div>`;
 }
@@ -718,8 +726,12 @@ function celResposta(x) {
     return `<span class="fraco">${x.situacao === "a_justificar" ? "aguardando" : x.situacao === "sem_justificativa" ? "não respondeu" : "—"}</span>`;
   }
   return `<span class="mj-resp ${j.decisao === "seguir" ? "seguir" : "manter"}">${icone(j.decisao === "seguir" ? "certo" : "bandeira")}${esc(LISTAS[x.sugestao].curto[j.decisao] || "")}</span>
-    <small>${esc(j.por || "usuário excluído")} · ${dataCurta(j.em)}</small>${j.texto ? `<span class="mj-trecho" title="${esc(j.texto)}">${esc(j.texto)}</span>` : ""}`;
+    <small>${esc(j.por || "usuário excluído")} · ${dataCurta(j.em)}</small>${foraDoPrazo(j)}${j.texto ? `<span class="mj-trecho" title="${esc(j.texto)}">${esc(j.texto)}</span>` : ""}`;
 }
+
+// A resposta do supervisor dada depois do prazo (o servidor marca ao gravar).
+const foraDoPrazo = (e) => (e?.fora_do_prazo
+  ? `<span class="mj-tag atencao" title="Resposta dada depois do prazo para justificar">${icone("relogio")}fora do prazo</span>` : "");
 
 function celVeredito(x) {
   const v = x.veredito;
@@ -790,7 +802,7 @@ function evento(e, sugestao) {
   const numeros = [e.dias_sem_compra != null ? `${plural(e.dias_sem_compra, "dia", "dias")} sem compra no dia` : "",
     e.ultima_compra ? `última compra em ${data(e.ultima_compra)}` : ""].filter(Boolean).join(" · ");
   return `<li class="mj-ev ${veredito ? "veredito" : "justificativa"}">
-    <span class="mj-ev-cab">${icone(veredito ? "bandeira" : "lapis")}<b>${veredito ? "Veredito" : "Resposta do supervisor"}: ${esc((veredito ? L.veredito : L.justificar)[e.decisao] || "")}</b></span>
+    <span class="mj-ev-cab">${icone(veredito ? "bandeira" : "lapis")}<b>${veredito ? "Veredito" : "Resposta do supervisor"}: ${esc((veredito ? L.veredito : L.justificar)[e.decisao] || "")}</b>${foraDoPrazo(e)}</span>
     <small>${esc(e.por || "usuário excluído")} · ${dataHora(e.em)}${numeros ? ` · ${numeros}` : ""}</small>
     ${e.texto ? `<p>${esc(e.texto)}</p>` : ""}</li>`;
 }
@@ -862,7 +874,6 @@ function porQueNao(x) {
   }
   if (!d.pode_justificar) return "O seu acesso é só de consulta nesta página.";
   if (x.veredito) return "Já tem veredito: a resposta do supervisor não muda mais.";
-  if (d.rodada && !d.rodada.aberta) return `O prazo para justificar terminou em ${prazo}.`;
   return "Esta linha não pode ser respondida agora.";
 }
 
@@ -872,12 +883,16 @@ function formulario(x) {
   const veredito = tipo === "veredito", L = LISTAS[x.sugestao][tipo], r = rascunhoDe(x, tipo);
   const gravado = veredito ? x.veredito : x.justificativa;
   const botao = veredito ? (gravado ? "Trocar o veredito" : "Dar o veredito") : (gravado ? "Corrigir a resposta" : "Gravar a resposta");
+  // a lista na tela é a do mês da linha: passou o prazo dela, a resposta de agora fica marcada como fora do prazo
+  const atrasada = !veredito && !d.rodada.aberta;
   const nota = veredito
     ? "O painel não muda o ERP: depois do veredito, faça a mudança no cadastro. A página marca como feito na cópia seguinte do banco."
-    : `Dá para corrigir a resposta até o fim do dia ${dataCurta(d.rodada.prazo)}, enquanto não houver veredito.`;
+    : atrasada
+      ? `O prazo terminou em ${dataCurta(d.rodada.prazo)}: a resposta fica marcada como fora do prazo. Dá para responder e corrigir enquanto não houver veredito.`
+      : `Até o fim do dia ${dataCurta(d.rodada.prazo)}, a resposta vale no prazo. Depois, ainda dá para responder e corrigir enquanto não houver veredito, marcado como fora do prazo.`;
   return `
     <form class="mj-form" data-form="${x.id}" novalidate>
-      <h4>${icone(veredito ? "bandeira" : "lapis")}${veredito ? "Veredito" : "Sua resposta"}</h4>
+      <h4>${icone(veredito ? "bandeira" : "lapis")}${veredito ? "Veredito" : "Sua resposta"}${atrasada ? foraDoPrazo({ fora_do_prazo: true }) : ""}</h4>
       <div class="mj-escolha" role="radiogroup" aria-label="${veredito ? "Veredito" : "Resposta"} para ${esc(x.cliente.nome)}">
         ${["seguir", "manter"].map((dc) => `<button type="button" role="radio" class="mj-op${r.decisao === dc ? " ativo" : ""}" data-decisao="${dc}" aria-checked="${r.decisao === dc}">
           <span class="marca-caixa">${icone("visto")}</span><span>${esc(L[dc])}</span></button>`).join("")}
@@ -1070,7 +1085,8 @@ function enviarLote() {
     return;
   }
   const L = LISTAS[estado.aba][tipo];
-  if (itens.length > 1 && !confirm(`${tipo === "veredito" ? "Dar o veredito" : "Responder"} “${L[r.decisao]}” para os ${fmt.num(itens.length)} clientes marcados?`)) return;
+  const atrasada = tipo === "justificar" && !d.rodada.aberta ? " O prazo já passou: as respostas ficam marcadas como fora do prazo." : "";
+  if (itens.length > 1 && !confirm(`${tipo === "veredito" ? "Dar o veredito" : "Responder"} “${L[r.decisao]}” para os ${fmt.num(itens.length)} clientes marcados?${atrasada}`)) return;
   enviar(tipo, itens, r.decisao, r.texto, document.getElementById("mj-lote-enviar"), null, true);
 }
 
@@ -1139,14 +1155,14 @@ function metodo(d) {
           <li><b>Uma lista por vez:</b> o cliente que está sem comprar e também é inadimplente aparece só na lista de
             inativação, com os dois motivos.</li>
           <li><b>A lista do mês:</b> o cliente entra assim que completa os dias, a cada chegada de dados. O prazo para
-            justificar é ${esc(prazo)}, até o fim do dia. Depois dele a lista fecha, e quem completar os dias já entra na
-            lista do mês seguinte.</li>
+            justificar é ${esc(prazo)}, até o fim do dia. Depois dele a lista fecha para clientes novos, e quem completar
+            os dias já entra na lista do mês seguinte.</li>
           <li><b>Resposta do supervisor:</b> quem está marcado para justificar diz se pode seguir a sugestão ou se o cliente
-            deve continuar como está. O motivo é obrigatório quando é para continuar. Dá para corrigir até o prazo, enquanto
-            não houver veredito; cada correção fica guardada. Passado o prazo, o cliente sem resposta vai ao veredito como
-            “sem justificativa”.</li>
-          <li><b>Veredito:</b> só o administrador dá, depois da resposta do supervisor ou do prazo. Pode ser trocado, e cada
-            troca fica no histórico.</li>
+            deve continuar como está. O motivo é obrigatório quando é para continuar. Dá para corrigir enquanto não houver
+            veredito; cada correção fica guardada. Passado o prazo, o cliente sem resposta fica “sem justificativa”, mas o
+            supervisor ainda pode responder (ou corrigir) até o veredito: essa resposta fica marcada como “fora do prazo”.</li>
+          <li><b>Veredito:</b> só o administrador dá, depois da resposta do supervisor ou do prazo, sem precisar esperar a
+            resposta atrasada. Pode ser trocado, e cada troca fica no histórico.</li>
           <li><b>Depois do veredito:</b> o painel não muda o ERP. Com “passar para a central” ou “inativar”, a linha fica
             “aguardando o ERP” até o cadastro mostrar a mudança, e então aparece como feita. Com “continua”, o cliente volta
             na lista do mês seguinte se ainda estiver na regra, com o histórico à vista.</li>

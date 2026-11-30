@@ -525,14 +525,64 @@ class TestLista(Base):
         self.assertEqual([(r["mes"], r["aberta"], r["atual"]) for r in d["rodadas"]],
                          [("2026-11", True, True), ("2026-10", False, False)])
         self.assertEqual([(p["mes"], p["aguardando_erp"]) for p in d["pendencias"]], [("2026-10", 0)])
-        self.assertGreaterEqual(d["pendencias"][0]["sem_veredito"], 5)
+        sem_veredito = d["pendencias"][0]["sem_veredito"]
+        self.assertGreaterEqual(sem_veredito, 5)
+        self.assertEqual(d["pendencias"][0]["sem_resposta"], sem_veredito)  # ninguém respondeu em outubro
         i = self.item(20)
         self.assertEqual((i["situacao"], i["pode"]), ("sem_justificativa", {"justificar": False, "veredito": True}))
-        r = self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(20)], "decisao": "seguir"})
-        self.assertEqual((r["gravados"], r["recusados"][0]["motivo"]), (0, "o prazo terminou em 29/10"))
-        # sem justificativa, o veredito já pode sair
+        # quem justifica ainda pode responder, até o veredito
+        self.assertEqual(self.item_de(self.val, DO_ES, 20, "2026-10")["pode"], {"justificar": True, "veredito": False})
+        # sem justificativa, o veredito já pode sair (sem esperar a resposta atrasada)
         self.assertEqual(self.manejo.veredito(self.chefe, {"itens": [self.marcar(20)], "decisao": "seguir"})["gravados"], 1)
         self.assertEqual(self.item(20)["situacao"], "aguardando_erp")
+        r = self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(20)], "decisao": "manter",
+                                                    "texto": "Respondi tarde, mas ele volta a comprar."})
+        self.assertEqual((r["gravados"], r["recusados"][0]["motivo"]), (0, "já tem veredito"))
+
+    def item_de(self, quem: dict, ids, cliente: int, mes: str) -> dict:
+        (i,) = [x for x in self.manejo.listar(quem, ids, mes)["itens"] if x["cliente"]["id"] == cliente]
+        return i
+
+    def test_depois_do_prazo_ainda_justifica_ate_o_veredito(self):
+        self.manejo.sincronizar()
+        texto = "Em reforma, reabre dia 25."
+        self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(23)], "decisao": "manter", "texto": texto})
+        self.assertFalse(self.item(23)["justificativa"]["fora_do_prazo"])  # no prazo
+        self.copia(D(2026, 10, 30))  # o prazo de outubro (29/10) passou
+        self.manejo.sincronizar()
+        # o 20 ficou sem resposta: ainda dá para responder, e a resposta fica marcada fora do prazo
+        r = self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(20, "2026-10")], "decisao": "seguir"})
+        self.assertEqual(r, {"gravados": 1, "recusados": []})
+        i = self.item(20, "2026-10")
+        self.assertEqual((i["situacao"], i["justificativa"]["decisao"], i["justificativa"]["fora_do_prazo"]),
+                         ("justificada", "seguir", True))
+        self.assertEqual(i["pode"], {"justificar": False, "veredito": True})  # o administrador decide como antes
+        # a mesma resposta de novo não muda nada: a do 23, dada no prazo, continua no prazo
+        self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(23, "2026-10")], "decisao": "manter",
+                                                "texto": texto})
+        self.assertFalse(self.item(23, "2026-10")["justificativa"]["fora_do_prazo"])
+        # corrigir depois do prazo: uma linha nova, fora do prazo; a de antes fica no histórico, no prazo
+        self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(23, "2026-10")], "decisao": "seguir"})
+        self.assertTrue(self.item(23, "2026-10")["justificativa"]["fora_do_prazo"])
+        (s,) = self.manejo.historico(self.val, DO_ES, 23)["sugestoes"]
+        self.assertEqual([(e["decisao"], e["fora_do_prazo"]) for e in s["eventos"]], [("manter", False), ("seguir", True)])
+        # na lista de novembro, o aviso de outubro conta só quem ainda está sem resposta (o 26, o 30 e o 34, do ES)
+        (p,) = self.manejo.listar(self.val, DO_ES)["pendencias"]
+        self.assertEqual((p["mes"], p["sem_veredito"], p["sem_resposta"]), ("2026-10", 5, 3))
+        # o veredito encerra as respostas
+        self.manejo.veredito(self.chefe, {"itens": [self.marcar(20, "2026-10")], "decisao": "seguir"})
+        r = self.manejo.justificar(self.val, DO_ES, {"itens": [self.marcar(20, "2026-10")], "decisao": "manter",
+                                                    "texto": "Mudei de ideia depois do veredito."})
+        self.assertEqual((r["gravados"], r["recusados"][0]["motivo"]), (0, "já tem veredito"))
+        # no Excel, a resposta atrasada diz que foi fora do prazo
+        if TEM_XLSX:
+            ids = {x["cliente"]["id"]: x["id"] for x in self.manejo.listar(self.val, DO_ES, "2026-10")["itens"]
+                   if x["sugestao"] == "central"}
+            conteudo, _, _ = self.manejo.exportar(self.val, DO_ES, {"mes": "2026-10", "aba": "central",
+                                                                   "formato": "excel", "itens": [ids[23]]})
+            (x,) = ler_excel(conteudo, {"por": "Respondida por", "resposta": "Resposta do supervisor"})
+            self.assertEqual(x["resposta"], "Pode passar para a central")
+            self.assertTrue(x["por"].startswith("Valdirene, ") and x["por"].endswith(", fora do prazo"), x["por"])
 
     def test_cache_sem_a_frequencia_nao_mexe_na_lista_da_central(self):
         self.manejo.sincronizar()

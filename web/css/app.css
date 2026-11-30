@@ -3573,6 +3573,10 @@ table.dados.mj-tabela tr.mj-detalhe > td, table.dados.mj-tabela tr.mj-detalhe:ho
 .mj-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; background: var(--neutro-bg); color: var(--tinta-2); }
 .mj-tag .ic { width: 12px; height: 12px; }
 .mj-tag.ruim { background: var(--ruim-bg); color: var(--ruim); }
+/* a resposta do supervisor dada depois do prazo: na tabela, no histórico e no formulário */
+.mj-tag.atencao { background: var(--atencao-bg); color: var(--atencao); font-weight: 700; }
+.mj-tag.atencao .ic { width: 12px; height: 12px; margin: 0; color: inherit; }
+td > .mj-tag.atencao { margin-top: 3px; }
 .mj-dias { font-size: 15px; font-variant-numeric: tabular-nums; }
 .mj-motivo { display: block; }
 .mj-motivo + .mj-motivo { margin-top: 6px; }

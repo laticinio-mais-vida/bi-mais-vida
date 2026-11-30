@@ -13,9 +13,12 @@ Como funciona:
   da lista da página (a linha fica no banco e no histórico do cliente). Quem cair depois do prazo já entra na lista do
   mês seguinte.
 - Quem tem a página e a marca "pode justificar" (bi/acesso.py pode_justificar) responde, até o fim do dia do prazo, se
-  o cliente pode seguir a sugestão ou deve continuar como está. Depois o administrador dá o veredito: "seguir" espera o
-  ERP mostrar a mudança (o painel não mexe no ERP); "manter" encerra, e o cliente só volta na lista de outro mês.
-- Cada justificativa e cada veredito é uma linha nova (manejo_eventos), com os números do dia: nada é apagado.
+  o cliente pode seguir a sugestão ou deve continuar como está. Passado o prazo, ainda responde (ou corrige) enquanto
+  não houver veredito, e a resposta fica marcada como fora do prazo. O administrador dá o veredito depois da resposta
+  ou do prazo, sem esperar a resposta atrasada: "seguir" espera o ERP mostrar a mudança (o painel não mexe no ERP);
+  "manter" encerra, e o cliente só volta na lista de outro mês.
+- Cada justificativa e cada veredito é uma linha nova (manejo_eventos), com os números do dia: nada é apagado. A
+  justificativa dada depois do prazo leva "fora_do_prazo": true no retrato (as de antes desta regra foram no prazo).
 - Um cliente tem no máximo uma sugestão em andamento, e a inativação tem prioridade sobre a central.
 - A lista é atualizada (sincronizar) quando uma cópia nova do ERP chega ao site e, por garantia, quando a página é
   lida. Os dias contam até o dia da cópia (cache.dia_da_copia); o mês da lista é o do relógio.
@@ -73,8 +76,10 @@ ATRASO_DIAS = 8
 CADASTRO_NOVO = 7   # dias: entrar na carteira até aqui depois do cadastro é o próprio cadastro, não uma reativação
 MESES = ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
          "novembro", "dezembro")
-_ULTIMO = ("LEFT JOIN LATERAL (SELECT id, decisao, texto, criado_em, criado_por_nome FROM manejo_eventos e "
+_ULTIMO = ("LEFT JOIN LATERAL (SELECT id, decisao, texto, criado_em, criado_por_nome, "
+           "COALESCE((e.retrato->>'fora_do_prazo')::boolean, false) FROM manejo_eventos e "
            "WHERE e.sugestao = s.id AND e.tipo = '{tipo}' ORDER BY e.id DESC LIMIT 1) {apelido} ON true ")
+CAMPOS_EVENTO = 6  # as colunas de cada _ULTIMO em Manejo._linhas
 
 
 # --- as regras da página ------------------------------------------------------------------
@@ -260,10 +265,11 @@ def _motivo_saida(sugestao: str, antes: dict, f: dict, nova: str | None, agora: 
 
 
 def _evento(e) -> dict | None:
-    """(id, decisao, texto, criado_em, criado_por_nome) -> o que a página mostra."""
+    """(id, decisao, texto, criado_em, criado_por_nome, fora_do_prazo) -> o que a página mostra."""
     if e[0] is None:
         return None
-    return {"id": e[0], "decisao": e[1], "texto": e[2], "por": e[4] or "usuário excluído", "em": hora(e[3])}
+    return {"id": e[0], "decisao": e[1], "texto": e[2], "por": e[4] or "usuário excluído", "em": hora(e[3]),
+            "fora_do_prazo": bool(e[5])}
 
 
 def _entrada(retrato: dict) -> dict:
@@ -328,6 +334,7 @@ def _motivo_texto(f: dict) -> str:
 
 
 def _quem(e: dict | None) -> str:
+    """Quem respondeu, quando e, se for o caso, que foi depois do prazo."""
     if not e:
         return ""
     em = e.get("em") or ""
@@ -335,7 +342,7 @@ def _quem(e: dict | None) -> str:
         quando = f"{dt.datetime.fromisoformat(em):%d/%m/%Y %H:%M}"
     except ValueError:
         quando = ""
-    return ", ".join(p for p in (e.get("por"), quando) if p)
+    return ", ".join(p for p in (e.get("por"), quando, "fora do prazo" if e.get("fora_do_prazo") else "") if p)
 
 
 def _tabela_exportada(itens: list[dict], aba: str, excel: bool) -> tuple[list[str], list[list]]:
@@ -708,9 +715,7 @@ class Manejo:
             params = [*params, sorted(ids)]
         return con.execute(
             "SELECT s.id, s.mes, s.id_cliente, s.cliente, s.sugestao, s.id_vendedor, s.vendedor, s.id_vendedor_entrada, "
-            "s.entrou_em, s.retrato, s.fatos, s.encerrada_em, s.encerrada_motivo, r.prazo, "
-            "j.id, j.decisao, j.texto, j.criado_em, j.criado_por_nome, "
-            "v.id, v.decisao, v.texto, v.criado_em, v.criado_por_nome "
+            "s.entrou_em, s.retrato, s.fatos, s.encerrada_em, s.encerrada_motivo, r.prazo, j.*, v.* "
             "FROM manejo_sugestoes s JOIN manejo_rodadas r ON r.mes = s.mes "
             + _ULTIMO.format(tipo="justificativa", apelido="j") + _ULTIMO.format(tipo="veredito", apelido="v")
             + f"WHERE {onde} ORDER BY s.id", params).fetchall()
@@ -756,15 +761,18 @@ class Manejo:
                 anteriores = dict(con.execute(
                     "SELECT s.id_cliente, COUNT(*) FROM manejo_sugestoes s WHERE s.mes <> %s AND s.id_cliente = ANY(%s)"
                     f"{filtro} GROUP BY 1", [escolhido, [x[2] for x in linhas], *acesso]).fetchall())
-                # Os outros meses com cliente esperando: o veredito (a lista já fechou) ou o ERP.
+                # Os outros meses com cliente esperando: o veredito (a lista já fechou), dos quais os ainda sem a
+                # resposta do supervisor (que ele ainda pode dar, fora do prazo), ou o ERP.
                 pendencias = con.execute(
                     "SELECT s.mes, COUNT(*) FILTER (WHERE v.decisao IS NULL AND r.prazo < %s), "
-                    "COUNT(*) FILTER (WHERE v.decisao = 'seguir') "
+                    "COUNT(*) FILTER (WHERE v.decisao = 'seguir'), "
+                    "COUNT(*) FILTER (WHERE v.decisao IS NULL AND r.prazo < %s AND NOT EXISTS (SELECT 1 FROM "
+                    "manejo_eventos j WHERE j.sugestao = s.id AND j.tipo = 'justificativa')) "
                     "FROM manejo_sugestoes s JOIN manejo_rodadas r ON r.mes = s.mes "
                     "LEFT JOIN LATERAL (SELECT decisao FROM manejo_eventos e WHERE e.sugestao = s.id "
                     "AND e.tipo = 'veredito' ORDER BY e.id DESC LIMIT 1) v ON true "
                     f"WHERE s.encerrada_em IS NULL AND s.mes <> %s{filtro} GROUP BY 1 ORDER BY 1",
-                    [hoje, escolhido, *acesso]).fetchall()
+                    [hoje, hoje, escolhido, *acesso]).fetchall()
 
         def rodada(m: dt.date) -> dict:
             return {"mes": f"{m:%Y-%m}", "rotulo": rotulo_mes(m), "prazo": meses[m].isoformat(),
@@ -774,7 +782,8 @@ class Manejo:
         for x in linhas:
             (id_, _mes_linha, id_cliente, cliente, sugestao, id_vendedor, vendedor, entrada, entrou_em, retrato, fatos,
              encerrada_em, motivo, prazo) = x[:14]
-            justificativa, veredito = _evento(x[14:19]), _evento(x[19:24])
+            justificativa = _evento(x[14:14 + CAMPOS_EVENTO])
+            veredito = _evento(x[14 + CAMPOS_EVENTO:14 + 2 * CAMPOS_EVENTO])
             em_andamento = motivo is None
             vendedores[id_vendedor] = {"id": id_vendedor, "nome": self._nome(nomes, id_vendedor, vendedor),
                                        "equipe": equipes.get(id_vendedor)}
@@ -788,7 +797,8 @@ class Manejo:
                 "entrou_em": entrou_em.isoformat(), "fatos": fatos, "entrada": _entrada(retrato),
                 "justificativa": justificativa, "veredito": veredito,
                 "encerrada": None if em_andamento else {"em": encerrada_em.isoformat(), "motivo": motivo},
-                "pode": {"justificar": justifica and em_andamento and not veredito and hoje <= prazo,
+                # depois do prazo, o supervisor ainda responde até o veredito (a resposta fica fora do prazo)
+                "pode": {"justificar": justifica and em_andamento and not veredito,
                          "veredito": admin and (motivo == "mantido" or (em_andamento and bool(
                              justificativa or veredito or hoje > prazo)))},
                 "anteriores": anteriores.get(id_cliente, 0),
@@ -800,8 +810,9 @@ class Manejo:
             "rodada": None if not escolhido else {**rodada(escolhido), "dias_para_o_prazo": (
                 (meses[escolhido] - hoje).days if meses[escolhido] >= hoje else None)},
             "rodadas": [rodada(m) for m, _ in rodadas],
-            "pendencias": [{"mes": f"{m:%Y-%m}", "rotulo": rotulo_mes(m), "sem_veredito": sem, "aguardando_erp": erp}
-                           for m, sem, erp in pendencias if sem or erp],
+            "pendencias": [{"mes": f"{m:%Y-%m}", "rotulo": rotulo_mes(m), "sem_veredito": sem, "aguardando_erp": erp,
+                            "sem_resposta": sem_resposta}
+                           for m, sem, erp, sem_resposta in pendencias if sem or erp],
             "regras": {"dias": cfg["dias"], "prazo_dia_util": cfg["prazo_dia_util"],
                        "central": [self._nome(nomes, v) for v in cfg["central"]]},
             "vendedores": sorted(vendedores.values(), key=lambda v: (v["equipe"] or "", v["nome"].lower())),
@@ -829,7 +840,7 @@ class Manejo:
                 eventos.setdefault(sugestao, []).append({
                     "id": id_, "tipo": tipo, "decisao": decisao, "texto": texto, "por": por or "usuário excluído",
                     "em": hora(em), "dias_sem_compra": retrato.get("dias_sem_compra"),
-                    "ultima_compra": retrato.get("ultima_compra")})
+                    "ultima_compra": retrato.get("ultima_compra"), "fora_do_prazo": bool(retrato.get("fora_do_prazo"))})
         return {
             "cliente": {"id": cliente, "nome": self._nomes_erp([cliente]).get(cliente, linhas[-1][3])},
             "sugestoes": [{
@@ -883,7 +894,8 @@ class Manejo:
             regra = (f"Inadimplente há {dias['inadimplencia']} dias ou mais, ou cliente da central há "
                      f"{dias['central']} dias ou mais sem compra")
         prazo = dt.date.fromisoformat(r["prazo"])
-        regra += f". Prazo para justificar: {prazo:%d/%m/%Y}{'' if r['aberta'] else ' (encerrado)'}."
+        regra += (f". Prazo para justificar: {prazo:%d/%m/%Y}"
+                  f"{'' if r['aberta'] else ' (já passou: a resposta dada depois dele fica marcada como fora do prazo)'}.")
         agora = dt.datetime.now()
         info = " · ".join(p for p in (
             filtros or "Todos os clientes da lista",
@@ -944,17 +956,22 @@ class Manejo:
         return linhas
 
     @staticmethod
-    def _gravar(con, sugestao: int, tipo: str, decisao: str, texto: str, fatos: dict, usuario: dict) -> None:
+    def _gravar(con, sugestao: int, tipo: str, decisao: str, texto: str, fatos: dict, usuario: dict,
+                fora_do_prazo: bool = False) -> None:
+        """Uma linha nova no histórico, com os números do dia (retrato) e, na justificativa depois do prazo, a marca."""
+        retrato = {**fatos, "fora_do_prazo": True} if fora_do_prazo else fatos
         con.execute(
             "INSERT INTO manejo_eventos (sugestao, tipo, decisao, texto, retrato, criado_por, criado_por_nome) "
             "VALUES (%s, %s, %s, %s, %s::jsonb, (SELECT id FROM usuarios WHERE id = %s), %s)",
-            [sugestao, tipo, decisao, texto, json.dumps(fatos, ensure_ascii=False), usuario["id"], usuario["nome"]])
+            [sugestao, tipo, decisao, texto, json.dumps(retrato, ensure_ascii=False), usuario["id"], usuario["nome"]])
 
     def justificar(self, usuario: dict, ids, corpo: dict) -> dict:
         """A resposta de quem pode justificar para um ou vários clientes: {itens: [{id, versao}], decisao, texto}.
-        Quem mudou de situação enquanto a pessoa olhava (saiu da lista, ganhou veredito, o prazo passou, outra pessoa
-        respondeu) é pulado e volta em recusados; um cliente de vendedor fora do acesso recusa o pedido inteiro
-        (PermissionError). A mesma resposta de novo não grava outra linha. Devolve {gravados, recusados}."""
+        Vale até o veredito: depois do fim do dia do prazo, a resposta (ou a correção) fica marcada como fora do prazo.
+        Quem mudou de situação enquanto a pessoa olhava (saiu da lista, ganhou veredito, outra pessoa respondeu) é
+        pulado e volta em recusados; um cliente de vendedor fora do acesso recusa o pedido inteiro (PermissionError).
+        A mesma resposta de novo não grava outra linha (a de antes continua valendo, no prazo ou não). Devolve
+        {gravados, recusados}."""
         if not self.ativo:
             raise ValueError(AVISO_PC)
         if not pode_justificar(usuario):
@@ -978,8 +995,6 @@ class Manejo:
                     recusa = f"saiu da lista: {SAIDAS[x['motivo']]}"
                 elif x["motivo"] or x["veredito"]:
                     recusa = "já tem veredito"
-                elif hoje > x["prazo"]:
-                    recusa = f"o prazo terminou em {x['prazo']:%d/%m}"
                 else:
                     recusa = None
                 if recusa:
@@ -988,7 +1003,8 @@ class Manejo:
                     continue
                 j = x["justificativa"]
                 if not (j and (j["decisao"], j["texto"], j["por"]) == (decisao, texto, usuario["id"])):
-                    self._gravar(con, id_, "justificativa", decisao, texto, x["fatos"], usuario)
+                    self._gravar(con, id_, "justificativa", decisao, texto, x["fatos"], usuario,
+                                 fora_do_prazo=hoje > x["prazo"])
                 gravados += 1
         return {"gravados": gravados, "recusados": recusados}
 

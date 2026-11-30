@@ -343,7 +343,7 @@ function desenharEditorUsuario() {
       <button class="chave ${a.ve && a.justifica ? "ligada" : ""}" id="cm-u-justifica" type="button" role="switch" aria-checked="${a.ve && a.justifica}"
         aria-label="Pode justificar" ${a.ve ? "" : "disabled"}></button>
       <div><b>Pode justificar</b><p>${!a.ve ? "Só quem vê a página pode justificar."
-        : a.justifica ? "Responde, até o prazo do mês, pelos clientes dos vendedores do acesso dela: se pode seguir a sugestão ou se o cliente deve continuar como está."
+        : a.justifica ? "Responde, até o prazo do mês, pelos clientes dos vendedores do acesso dela: se pode seguir a sugestão ou se o cliente deve continuar como está. Passado o prazo, ainda responde até o veredito, marcado como fora do prazo."
         : "Desligado, a pessoa só consulta as listas e o histórico."}</p></div>
     </div>
     <p class="usu-nota ${u.escopo && !semAcesso ? "" : "aviso-nota"}">${icone(u.escopo && !semAcesso ? "pessoas" : "alerta")}<span>Na página, ${esc(u.nome)} vê os clientes de
@@ -381,7 +381,7 @@ function atualizarResumoUsuario(u) {
   if (!a.ve) txt = `${quem} não vê a página Manejo da Base.`;
   else if (!a.justifica) txt = `${quem} só consulta as listas e o histórico dos clientes de ${esc(textoVendedores(u))}.`;
   else if (!alc.length) txt = `${quem} está marcada para justificar, mas nenhum vendedor da campanha está no acesso dela: não terá clientes para responder. Acerte os vendedores em Usuários.`;
-  else txt = `${quem} justifica os clientes de ${alc.length <= 4 ? esc(emLista(alc.map((v) => v.nome))) : `${fmt.num(alc.length)} vendedores da campanha`} até o prazo de cada mês.`;
+  else txt = `${quem} justifica os clientes de ${alc.length <= 4 ? esc(emLista(alc.map((v) => v.nome))) : `${fmt.num(alc.length)} vendedores da campanha`} até o prazo de cada mês (depois dele, até o veredito, fora do prazo).`;
   el.innerHTML = `${icone("olho")}<span>${txt}</span>`;
 }
 
@@ -410,7 +410,7 @@ function secaoRegras(alvo) {
     </div>
 
     <h3 class="usu-titulo">Prazo para justificar</h3>
-    <label class="sug-campo cm-prazo"><span class="r"><b>Dia do prazo</b><small>O supervisor responde até o fim desse dia. Conta de segunda a sexta, sem os feriados
+    <label class="sug-campo cm-prazo"><span class="r"><b>Dia do prazo</b><small>O supervisor responde até o fim desse dia; depois, ainda responde até o veredito, e a resposta fica marcada como fora do prazo. Conta de segunda a sexta, sem os feriados
         do calendário do painel; se o ES e a BA derem dias diferentes, vale o mais cedo.</small></span>
       <span class="campo"><select id="cm-prazo" aria-label="Dia do prazo">
         ${Array.from({ length: MAX_PRAZO }, (_, i) => i + 1).map((n) => `<option value="${n}"${Number(rasc.prazo_dia_util) === n ? " selected" : ""}>${esc(textoPrazo(n))}</option>`).join("")}
