@@ -37,6 +37,12 @@ const SITUACOES = {
 };
 // Quem sai sozinho da lista (voltou a comprar, pagou...) não vem do servidor: só aparece no histórico do cliente.
 const ORDEM_SIT = { a_justificar: 1, sem_justificativa: 2, justificada: 3, aguardando_erp: 4, feita: 5, mantida: 6 };
+// A resposta e o veredito ordenam pelo que a célula mostra (seguir a sugestão, manter, sem resposta), não pela data em
+// que foram dados (o horário fica escondido e misturava as respostas); quem empata segue o nível seguinte da ordem.
+const ORDEM_DECISAO = { seguir: 1, manter: 2 };
+const ordemResposta = (x) => ORDEM_DECISAO[x.justificativa?.decisao]
+  ?? (x.situacao === "a_justificar" || x.situacao === "sem_justificativa" ? 3 : 4); // "aguardando"/"não respondeu", depois "—"
+const ordemVeredito = (x) => ORDEM_DECISAO[x.veredito?.decisao] ?? 3;
 const MOTIVO_SAIDA = {
   comprou: "voltou a comprar", pagou: "pagou", na_central: "já está na central", inativado: "foi inativado no ERP",
   fora_da_regra: "saiu da regra", outra_sugestao: "passou para a lista de inativação", mantido: "continua como está",
@@ -466,8 +472,8 @@ function colunas() {
     { id: "dias", rotulo: "Dias sem compra", val: (x) => x.fatos.dias_sem_compra, cel: celDias },
     { id: "doze", rotulo: "Comprou em 12 meses", val: (x) => x.fatos.compras_12_meses?.valor ?? 0, cel: celDoze },
     { id: "situacao", rotulo: "Situação", esq: true, asc: true, val: (x) => ORDEM_SIT[x.situacao] ?? 9, cel: celSituacao },
-    { id: "resposta", rotulo: "Resposta do supervisor", esq: true, texto: true, val: (x) => x.justificativa?.em || "", cel: celResposta },
-    { id: "veredito", rotulo: "Veredito", esq: true, texto: true, val: (x) => x.veredito?.em || "", cel: celVeredito },
+    { id: "resposta", rotulo: "Resposta do supervisor", esq: true, asc: true, val: ordemResposta, cel: celResposta },
+    { id: "veredito", rotulo: "Veredito", esq: true, asc: true, val: ordemVeredito, cel: celVeredito },
   );
   return cols;
 }
@@ -489,7 +495,10 @@ function colunaDaOrdem(cols, id) {
   if (!c) return null;
   if (id === "frequencia") return { rotulo: c.rotulo, sentidos: ["semanal primeiro", "sem frequência primeiro"] };
   if (id === "situacao") return { rotulo: c.rotulo, sentidos: ["a justificar primeiro", "com veredito primeiro"] };
-  if (id === "ultima" || id === "resposta" || id === "veredito") return { rotulo: c.rotulo, tipo: "data" };
+  const L = LISTAS[estado.aba];
+  if (id === "resposta") return { rotulo: c.rotulo, sentidos: [`${L.curto.seguir.toLowerCase()} primeiro`, "sem resposta primeiro"] };
+  if (id === "veredito") return { rotulo: c.rotulo, sentidos: [`${L.veredito.seguir.toLowerCase()} primeiro`, "sem veredito primeiro"] };
+  if (id === "ultima") return { rotulo: c.rotulo, tipo: "data" };
   return { rotulo: c.rotulo, tipo: c.texto ? "texto" : "numero" };
 }
 
