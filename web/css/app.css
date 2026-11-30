@@ -3116,6 +3116,8 @@ tr.ge-clicavel:hover td, tr.ge-clicavel:focus-visible td { background: var(--sur
 .sug-kpis .kpi-valor { font-size: 34px; }
 .sug-g-produto { font-family: var(--f-texto); font-size: 13px; font-weight: 600; color: var(--tinta-2); padding: 3px 10px; border-radius: 999px; background: var(--surface-3); }
 .sug-g-produto:empty { display: none; }
+.sug-g-acoes { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; }
+@media (max-width: 860px) { .sug-g-acoes { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; } }
 .sug-acoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 table.sug-tabela th, table.sug-tabela td { padding: 8px 10px; }
 .sug-tabela td:first-child { white-space: normal; min-width: 200px; max-width: 290px; }

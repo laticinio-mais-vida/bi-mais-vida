@@ -376,7 +376,8 @@ class Sugestao:
 
     def _dados(self, regras) -> dict:
         """O movimento do cache inteiro ({vendedor do cliente: {(área, produto): {mês: [volume líquido, faturamento
-        bruto, volume vendido]}}}), as carteiras e os nomes; guardado até o cache ou as regras mudarem."""
+        bruto, volume vendido, faturamento líquido]}}}), as carteiras e os nomes; guardado até o cache ou as regras
+        mudarem. Os líquidos descontam as mesmas devoluções (motivos que descontam; canceladas conforme as regras)."""
         cache = self.calc.cache
         chave = (cache.info.get("extraido_em"), cache.info.get("data_ref"), json.dumps(regras.cfg, sort_keys=True))
         with self._trava:
@@ -386,24 +387,25 @@ class Sugestao:
         canceladas = " AND NOT cancelada" if regras.ignorar_canceladas else ""
         linhas = cache.consulta(f"""
             SELECT c.id_vendedor, COALESCE(d.id_area, 0), m.id_produto, year(m.data) * 12 + month(m.data) - 1,
-                   SUM(m.q), SUM(m.bruto), SUM(m.qv)
-            FROM (SELECT data, id_cliente, id_produto, quantidade AS q, valor AS bruto, quantidade AS qv
+                   SUM(m.q), SUM(m.bruto), SUM(m.qv), SUM(m.fat)
+            FROM (SELECT data, id_cliente, id_produto, quantidade AS q, valor AS bruto, quantidade AS qv, valor AS fat
                   FROM vendas_clientes_itens WHERE tipocliente = 'CLIENTE'
                   UNION ALL
-                  SELECT data, id_cliente, id_produto, -quantidade, 0, 0 FROM devolucoes_clientes_itens
+                  SELECT data, id_cliente, id_produto, -quantidade, 0, 0, -valor FROM devolucoes_clientes_itens
                   WHERE tipocliente = 'CLIENTE' AND id_motivo IN ({",".join("?" * len(motivos))}){canceladas}) m
             JOIN clientes c ON c.id = m.id_cliente AND c.id_vendedor > 0
             LEFT JOIN clientes_detalhes d ON d.id = c.id
             GROUP BY ALL""", motivos)
         mov: dict = {}
-        for v, a, p, i, q, b, qv in linhas:
+        for v, a, p, i, q, b, qv, fat in linhas:
             p = regras.produto(p)
             if regras.grupo_produto(p) == "fora":
                 continue
-            x = mov.setdefault(v, {}).setdefault((a, p), {}).setdefault(i, [0.0, 0.0, 0.0])
+            x = mov.setdefault(v, {}).setdefault((a, p), {}).setdefault(i, [0.0, 0.0, 0.0, 0.0])
             x[0] += q
             x[1] += b
             x[2] += qv
+            x[3] += fat or 0.0
         dados = {
             "mov": mov,
             "carteira": dict(cache.consulta("SELECT id_vendedor, COUNT(*) FROM clientes WHERE id_vendedor > 0 GROUP BY 1")),
@@ -491,10 +493,9 @@ class Sugestao:
                         continue
                     alvo = juntos.setdefault((None, p), {})
                     for i, x in meses.items():
-                        y = alvo.setdefault(i, [0.0, 0.0, 0.0])
-                        y[0] += x[0]
-                        y[1] += x[1]
-                        y[2] += x[2]
+                        y = alvo.setdefault(i, [0.0] * len(x))
+                        for j, valor in enumerate(x):
+                            y[j] += valor
                 itens = juntos.items()
             else:
                 itens = [(ap, m) for ap, m in grupos.items() if area is None or ap[0] == area]
@@ -502,7 +503,7 @@ class Sugestao:
                 base = meses.get(ib)
                 if not base or base[0] <= 0:
                     continue
-                vb, bruto, qv = base
+                vb, bruto, qv = base[:3]
                 preco = bruto / qv if qv > 0 else 0.0
                 fb, ft, fbl, ftl = (self._faturamentos(k, a, i)[0] for i in (ib, i_meta, ibl, iml))
                 if not fb:  # área sem dia de atendimento (ou sem faturamento no mês base): fica fora
@@ -692,10 +693,12 @@ class Sugestao:
 
     def _grafico(self, d: dict, k: dict, vendedores: list[int], area, ib: int, produtos: set[int]) -> dict:
         """Volume de cada mês do ano do mês base e do ano anterior (total e por produto da tabela) e a sazonalidade de
-        cada mês para o seguinte, no ano anterior, por dia útil do estado (sem o teto)."""
+        cada mês para o seguinte, no ano anterior, por dia útil do estado (sem o teto). Em "faturamento", o mesmo com o
+        faturamento líquido (vendas − as devoluções que descontam do volume), e a sazonalidade dele."""
         jan = ib - ib % 12
         inicio, ultimo = jan - 12, indice(self.calc.cache.data_ref())
         series: dict = defaultdict(lambda: [0.0] * 25)  # jan do ano anterior até jan do ano seguinte
+        reais: dict = defaultdict(lambda: [0.0] * 25)
         for v in vendedores:
             for (a, p), meses in d["mov"].get(v, {}).items():
                 if area is not None and a != area:
@@ -703,8 +706,10 @@ class Sugestao:
                 for i, x in meses.items():
                     if inicio <= i <= inicio + 24:
                         series["total"][i - inicio] += x[0]
+                        reais["total"][i - inicio] += x[3]
                         if p in produtos:
                             series[p][i - inicio] += x[0]
+                            reais[p][i - inicio] += x[3]
         regiao = k["estado"]
         dias = [sum(x["peso"] for x in k["cal"].dias_do_mes(i // 12, i % 12 + 1, regiao)) for i in range(inicio, inicio + 13)]
 
@@ -718,7 +723,9 @@ class Sugestao:
 
         return {"ano": jan // 12, "base": ib % 12, "meta": (ib + 1) % 12 if (ib + 1) // 12 == jan // 12 else None,
                 "total": serie(series["total"]),
-                "produtos": {str(p): serie(series[p]) for p in produtos if p in series}}
+                "produtos": {str(p): serie(series[p]) for p in produtos if p in series},
+                "faturamento": {"total": serie(reais["total"]),
+                                "produtos": {str(p): serie(reais[p]) for p in produtos if p in reais}}}
 
     def _parametros(self, k: dict, i_meta: int) -> dict:
         ib = i_meta - 1

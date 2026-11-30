@@ -340,8 +340,9 @@ export function projecao(el, { pontos: todos, cor = "var(--s-fat)", nome = "Fatu
 // ---------- colunas de dois anos + linha num segundo eixo (página Sugestão de Metas) ----------
 // meses: os 12 rótulos; atual/anterior: o volume de cada mês nos dois anos (null = mês que ainda não chegou); linha: a
 // variação de cada mês para o seguinte (fração; null = sem dado), no eixo da direita; base/meta: índices dos meses em
-// destaque (mês base e mês da meta); nomes: { atual, anterior, linha }; unidade: texto depois do volume na dica.
-export function colunasLinha(el, { meses, atual, anterior, linha, base = null, meta = null, nomes, unidade = "" }) {
+// destaque (mês base e mês da meta); nomes: { atual, anterior, linha }; unidade: texto depois do volume na dica;
+// formato: o valor na dica quando não é volume (ex.: fmt.moeda; aí a unidade não entra).
+export function colunasLinha(el, { meses, atual, anterior, linha, base = null, meta = null, nomes, unidade = "", formato = null }) {
   let w = 0;
   const cores = { atual: "var(--s-fat)", anterior: "var(--s-ritmo)", linha: "var(--acento)" };
   const desenhar = () => {
@@ -411,7 +412,7 @@ export function colunasLinha(el, { meses, atual, anterior, linha, base = null, m
     el.dataset.desenhado = "1";
 
     const svg = el.querySelector("svg"), mira = el.querySelector(".mira-banda");
-    const volume = (v) => (v == null ? "—" : `${fmt.num(v, 1)}${unidade ? ` ${esc(unidade)}` : ""}`);
+    const volume = (v) => (v == null ? "—" : formato ? formato(v) : `${fmt.num(v, 1)}${unidade ? ` ${esc(unidade)}` : ""}`);
     const mover = (ev) => {
       const r = svg.getBoundingClientRect();
       const px = ((ev.clientX - r.left) / r.width) * W;

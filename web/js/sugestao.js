@@ -17,8 +17,9 @@ let filtroV = null, itensV = [];  // a lista de vendedores (multiselecao.js) e a
 // vendedores: os escolhidos no filtro ([] = todos, a página soma os escolhidos).
 // rasc: os ajustes de volume ainda não salvos ({"vendedor:área:produto": {v, a, p, volume (null = volta à fórmula),
 // formula, salvo, preco, ...}}), do estado e mês de rascDe; linhas: as linhas ajustáveis da tabela desenhada.
+// medida: o que o gráfico Evolução mostra ("volume" ou "faturamento"), guardada como a visão da tabela.
 const estado = { estado: null, mes: null, vendedores: [], area: null, visao: "produtos", produto: null,
-                 abertas: new Set(), dados: null, pedido: 0, rasc: {}, rascDe: null, linhas: {} };
+                 medida: "volume", abertas: new Set(), dados: null, pedido: 0, rasc: {}, rascDe: null, linhas: {} };
 const escolhidos = (d) => d.filtros.vendedores || [];
 
 export function sugestaoTemAlteracoes() { return Object.keys(estado.rasc).length > 0; }
@@ -34,6 +35,7 @@ export function montarSugestao(container, contexto) {
   estado.vendedores = ids(q.get("v"));  // v=98 (o link antigo) ou v=98,113
   estado.area = inteiro(q.get("a"));
   estado.visao = (q.get("t") || salvo.t) === "areas" ? "areas" : "produtos";
+  estado.medida = salvo.g === "faturamento" ? "faturamento" : "volume";
   estado.produto = null;
   estado.dados = null;
   estado.rasc = {};
@@ -87,6 +89,8 @@ export function montarSugestao(container, contexto) {
     ligouDocumento = true;
     document.addEventListener("input", aoDigitar);
     document.addEventListener("click", (e) => {
+      const m = e.target.closest("[data-medida]");  // também em tela cheia, quando o cartão sai de #s-conteudo
+      if (m) return escolherMedida(m.dataset.medida);
       const b = e.target.closest("[data-aj-limpar]");
       if (!b) return;
       definirAjuste(b.dataset.ajLimpar, null);
@@ -123,7 +127,7 @@ function escolherVendedores(lista) {
 }
 
 function atualizarUrl() {
-  guardar("mv-sugestao", { e: estado.estado, t: estado.visao });
+  guardar("mv-sugestao", { e: estado.estado, t: estado.visao, g: estado.medida });
   if (!location.hash.startsWith("#/sugestao")) return; // trocou de página enquanto carregava
   const p = new URLSearchParams();
   if (estado.estado) p.set("e", estado.estado);
@@ -303,6 +307,17 @@ function escolherProduto(id) {
   desenharGrafico(estado.dados);
 }
 
+function escolherMedida(medida) {
+  if (!estado.dados || medida === estado.medida || !["volume", "faturamento"].includes(medida)) return;
+  estado.medida = medida;
+  guardar("mv-sugestao", { e: estado.estado, t: estado.visao, g: estado.medida });
+  document.querySelectorAll("[data-medida]").forEach((b) => {
+    b.classList.toggle("ativo", b.dataset.medida === medida);
+    b.setAttribute("aria-pressed", b.dataset.medida === medida);
+  });
+  desenharGrafico(estado.dados);
+}
+
 // ---------- cartões ----------
 function kpi({ i, cor, ic, rotulo, valor, contar, meta, rodape = [], extra = "" }) {
   return `
@@ -361,7 +376,10 @@ function cartaoGrafico(d, i) {
     <div class="cartao-cab"><div>
       <h3>${icone("grafico")}Evolução<span class="sug-g-produto" id="s-g-produto"></span></h3>
       <p class="sub" id="s-g-sub"></p>
-    </div><div id="s-g-acao"></div></div>
+    </div><div class="sug-g-acoes"><span id="s-g-acao"></span>
+      <div class="seg-mini" role="group" aria-label="Mostrar o gráfico em">${[["volume", "Volume"], ["faturamento", "Faturamento"]].map(([k, n]) =>
+        `<button type="button" data-medida="${k}" class="${estado.medida === k ? "ativo" : ""}" aria-pressed="${estado.medida === k}">${n}</button>`).join("")}
+      </div></div></div>
     <div class="legenda">
       <span class="item"><span class="quadro" style="--c:var(--s-fat)"></span>${d.grafico.ano}</span>
       <span class="item"><span class="quadro" style="--c:var(--s-ritmo)"></span>${d.grafico.ano - 1}</span>
@@ -375,17 +393,23 @@ function desenharGrafico(d) {
   const el = document.getElementById("g-sugestao");
   if (!el || !d.cartoes) return;
   const id = estado.produto;
-  const s = id ? d.grafico.produtos[id] : d.grafico.total;
+  const fat = estado.medida === "faturamento" && d.grafico.faturamento;  // em R$: vendas − devoluções que descontam
+  const g = fat ? d.grafico.faturamento : d.grafico;
+  const s = id ? g.produtos[id] : g.total;
   const prod = id ? d.produtos.find((p) => String(p.id) === id) : null;
   document.getElementById("s-g-produto").textContent = prod ? prod.nome : "";
-  document.getElementById("s-g-sub").textContent = prod
-    ? `Volume de ${prod.nome} em cada mês e a sazonalidade de cada mês para o seguinte no ano anterior (por dia útil, sem o teto)`
-    : "Volume de todos os produtos somados (unidades diferentes, como no Power BI) · clique num produto da tabela para ver só ele";
+  document.getElementById("s-g-sub").textContent = fat
+    ? (prod
+      ? `Faturamento de ${prod.nome} em cada mês (vendas − devoluções que descontam) e a sazonalidade dele de cada mês para o seguinte no ano anterior (por dia útil, sem o teto)`
+      : "Faturamento de todos os produtos somados (vendas − devoluções que descontam) · clique num produto da tabela para ver só ele")
+    : (prod
+      ? `Volume de ${prod.nome} em cada mês e a sazonalidade de cada mês para o seguinte no ano anterior (por dia útil, sem o teto)`
+      : "Volume de todos os produtos somados (unidades diferentes, como no Power BI) · clique num produto da tabela para ver só ele");
   document.getElementById("s-g-acao").innerHTML = prod ? `<button class="btn" type="button" data-limpar-produto>${icone("x")}Todos os produtos</button>` : "";
   el.dataset.desenhado = "";
   colunasLinha(el, {
     meses: MESES_CURTOS, atual: s.atual, anterior: s.anterior, linha: s.sazonalidade,
-    base: d.grafico.base, meta: d.grafico.meta, unidade: prod ? prod.unidade : "",
+    base: d.grafico.base, meta: d.grafico.meta, unidade: prod ? prod.unidade : "", formato: fat ? fmt.moeda : null,
     nomes: { atual: String(d.grafico.ano), anterior: String(d.grafico.ano - 1), linha: "Sazonalidade para o mês seguinte" },
   });
 }

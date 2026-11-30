@@ -437,6 +437,13 @@ class TestSugestao(unittest.TestCase):
         cal = Calendario()
         du = lambda m: sum(x["peso"] for x in cal.dias_do_mes(2025, m, "BA"))  # noqa: E731
         self.assertAlmostEqual(bebida["sazonalidade"][8], (6268 / du(10)) / (5398 / du(9)) - 1)
+        # em R$: vendas − as devoluções que descontam (a cancelada e a do motivo 3 não), com a área sem dia
+        fat, fat_bebida = g["faturamento"]["total"], g["faturamento"]["produtos"][str(BEBIDA)]
+        self.assertAlmostEqual(fat_bebida["atual"][8], 15862 - 215 + 700)
+        self.assertAlmostEqual(fat_bebida["anterior"][9], 20000)
+        self.assertAlmostEqual(fat["atual"][8], 15862 - 215 + 700 + 3900)  # + a mussarela vendida pelo 111
+        self.assertIsNone(fat["atual"][10])
+        self.assertAlmostEqual(fat_bebida["sazonalidade"][8], (20000 / du(10)) / (17000 / du(9)) - 1)
 
     def test_sem_venda_no_mes_base(self):
         r = self.sug.calcular("BA", "2026-09", JAMILLE)  # base ago/26: a Jamille não vendeu
