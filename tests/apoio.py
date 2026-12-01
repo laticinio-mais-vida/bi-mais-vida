@@ -25,7 +25,7 @@ import duckdb
 from bi.assistente import Assistente
 from bi.banco import Banco, BancoForaDoAr
 from bi.cache import (TABELAS, TABELAS_BLOQUEIOS, TABELAS_BRINDES, TABELAS_CARTEIRA, TABELAS_CNPJ, TABELAS_COMISSAO,
-                      TABELAS_CREDITO, TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS, TABELAS_PEDIDOS,
+                      TABELAS_COMISSAO_PROMOTORES, TABELAS_CREDITO, TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS, TABELAS_PEDIDOS,
                       TABELAS_PEDIDOS_DETALHE, TABELAS_REDE, Cache)
 from bi.configuracao import _valida, padrao
 from bi.conversas import DETALHES, id_valido, titulo_de
@@ -96,7 +96,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                redes: dict[int, str] | None = None, rede: bool = True, credito: bool = True,
                parcelas: bool = True, carteira: bool = True, vigencias=(), retratos=(),
                metas_cli: dict | None = None, brindes: bool = True, linhas_brindes=(), comissao: bool = True,
-               linhas_comissao=(), percentuais=(), pedidos_detalhe: bool = True, linhas_pedidos_detalhe=(),
+               linhas_comissao=(), percentuais=(), comissao_promotores: bool = True, linhas_promotores=(),
+               percentuais_promotores=(), promotores=(), pedidos_detalhe: bool = True, linhas_pedidos_detalhe=(),
                pedidos_extras=(), devolucoes_notas: bool = True, bloqueios: bool = True,
                linhas_bloqueios=BLOQUEIOS, vendas_extras=(), titulos_extras=(), parcelas_extras=(),
                clientes_extras=(), vendedores_extras=(), cnpj: bool = True, linhas_cnpj=CNPJS) -> Calculadora:
@@ -109,6 +110,9 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
     cache sem a tabela dos brindes; linhas_brindes: as linhas dela (data, vendedor, cliente, tipo, produto, motivo,
     valor, quantidade). comissao: False = cache sem as tabelas da comissão; linhas_comissao: as vendas com a comissão
     gravada (data, vendedor, tipo, produto, valor, comissão); percentuais: a tabela (vendedor, produto, %).
+    comissao_promotores: False = cache sem as tabelas da comissão de promotor; linhas_promotores: as linhas dela (tipo,
+    data, promotor, vendedor da nota, tipo do cliente, produto, motivo, cancelada, valor, comissão);
+    percentuais_promotores: (promotor, produto, %); promotores: (id, nome, inativo).
     pedidos_detalhe: False = cache sem os pedidos um a um e os itens deles; linhas_pedidos_detalhe: os cabeçalhos
     (vazias quando não vêm). pedidos_extras: mais linhas do resumo dos pedidos (com extras), no formato de lá.
     devolucoes_notas: False = cache sem as devoluções nota a nota (com ela, cada devolução abaixo é uma nota).
@@ -122,6 +126,7 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                           **(TABELAS_REDE if rede else {}), **(TABELAS_CREDITO if credito else {}),
                           **(TABELAS_PARCELAS if credito and parcelas else {}), **(TABELAS_CARTEIRA if carteira else {}),
                           **(TABELAS_BRINDES if brindes else {}), **(TABELAS_COMISSAO if comissao else {}),
+                          **(TABELAS_COMISSAO_PROMOTORES if comissao_promotores else {}),
                           **(TABELAS_PEDIDOS_DETALHE if pedidos_detalhe else {}),
                           **(TABELAS_DEVOLUCOES_NOTAS if devolucoes_notas else {}),
                           **(TABELAS_BLOQUEIOS if bloqueios else {}), **(TABELAS_CNPJ if cnpj else {})}.items():
@@ -230,6 +235,12 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
         con.executemany("INSERT INTO comissoes_vendas VALUES (?, ?, ?, ?, ?, ?)", list(linhas_comissao))
     if comissao and percentuais:
         con.executemany("INSERT INTO comissoes_percentuais VALUES (?, ?, ?)", list(percentuais))
+    if comissao_promotores and linhas_promotores:
+        con.executemany(f"INSERT INTO comissoes_promotores VALUES ({', '.join('?' * 10)})", list(linhas_promotores))
+    if comissao_promotores and percentuais_promotores:
+        con.executemany("INSERT INTO comissoes_percentuais_promotores VALUES (?, ?, ?)", list(percentuais_promotores))
+    if comissao_promotores and promotores:
+        con.executemany("INSERT INTO promotores VALUES (?, ?, ?)", list(promotores))
     if bloqueios and linhas_bloqueios:
         con.executemany("INSERT INTO clientes_bloqueio VALUES (?, ?, ?, ?)", list(linhas_bloqueios))
     if cnpj and linhas_cnpj:

@@ -40,7 +40,14 @@ ganham sobre o recebimento e ficam fora). O % é do vendedor para cada produto (
   mudar a tabela não muda o passado;
 - menos as devoluções não canceladas de todos os motivos (pela data de entrada) e os brindes dos motivos escolhidos
   (padrão: danificado e vencido), cada um × o % de hoje da tabela para o vendedor e o produto (a devolução não traz o
-  valor da comissão e às vezes vem com 0%; o brinde não tem %). Produto sem % na tabela não desconta.
+  valor da comissão e às vezes vem com 0%; o brinde não tem %). Produto sem % na tabela não desconta;
+- mais a comissão como promotor: o promotor da venda serve para a comissão dividida (quem passa um cliente para a central
+  continua ganhando, como "SAMIRA - VENDA CALL CENTER", nas vendas da central a ele) e para as promotoras. É o valor de
+  cada item × o % do promotor gravado nele, como no relatório de comissão do ERP que o RH paga (out/26: Samira, Ricardo
+  EU, Jamille e Michele no centavo); o valor de comissão que o ERP grava para o promotor às vezes vem errado e não é
+  usado. Dela saem as devoluções e os brindes com aquele promotor, pelas mesmas regras, × o % de hoje do promotor.
+  O ERP não liga o promotor ao vendedor: a ligação fica em Configurar (padrão: os promotores "… CALL CENTER" de cada
+  vendedor e as promotoras Jamille e Michele); promotor sem ligação não entra.
 
 Quem vê o quê: as abas e os quadros de supervisor de cada visualizador ficam em Premiações › Configurar › Acesso por
 usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela Usuários. O quadro de um supervisor só
@@ -53,6 +60,7 @@ import datetime as dt
 import math
 import re
 from collections import Counter
+from decimal import ROUND_HALF_UP, Decimal
 
 from . import premiacoes_pdf
 from .configuracao import RegrasNoBanco
@@ -76,6 +84,26 @@ META_DO_INDICADOR = {"faturamento": "fat", "positivacao": "cli", "novos": "novos
 ROTULOS_META = {"fat": "faturamento", "cli": "clientes (positivação)", "novos": "clientes novos",
                 "reativacao": "reativação"}
 MAX_FAIXAS = 10
+MAX_PROMOTORES = 300  # ligações promotor → vendedor da comissão
+# O padrão da ligação promotor (ERP) → vendedor que recebe a comissão como promotor (dez/2026): os "… VENDA CALL CENTER"
+# de cada vendedor e as promotoras Jamille e Michele, as linhas de promotor do relatório de comissão do RH.
+PROMOTORES_PADRAO = (
+    (69, 98),    # JAMILLE PROMOTOR → JAMILLE - PS
+    (70, 115),   # MICHELE PROMOTOR → MICHELE - PS
+    # 81 ROBSON - VENDAS CALL CENTER fica fora: nunca teve venda, e o código 143 (ROBSON - EU) hoje é "Ricardo +" nas metas
+    (82, 124),   # RUBENS ES → RUBENS - ES
+    (83, 126),   # RICARDO ES → RICARDO ES
+    (84, 132),   # ADRIANA ES → ADRIANA ES
+    (85, 138),   # STEPHANIE → STEFANIE - ES
+    (86, 119),   # ANTONIO → ANTONIO-ES
+    (87, 139),   # GESSIMAR → GESSIMAR - ES
+    (88, 128),   # RONALDO → RONALDO - ES
+    (89, 149),   # SAMIRA → SAMIRA - ES
+    (90, 134),   # ROGÉRIO ES → ROGERIO - ES
+    (91, 151),   # JOSE CARLOS → JOSE CARLOS - ES
+    (110, 150),  # RICARDO EUNAPOLIS → RICARDO - EU
+    (111, 157),  # WALDREY → WALDREY - ES
+)
 JANELA_DE, JANELA_ATE = 7, 2  # inadimplência: meses de emissão, contados para trás a partir do mês escolhido
 _EPS = 1e-9
 
@@ -120,8 +148,10 @@ def padrao() -> dict:
             "metas_mes": {},
         },
         # Os brindes que descontam da comissão: "BRINDE - DANIFICADO, PROBLEMA NA PRODUÇÃO", "... NA LOGÍSTICA",
-        # "... NO CLIENTE" e "BRINDE - VENCIDO". As devoluções descontam todas.
-        "comissao": {"motivos_brindes": [10, 11, 12, 16]},
+        # "... NO CLIENTE" e "BRINDE - VENCIDO". As devoluções descontam todas. promotores: quem recebe a comissão de
+        # cada promotor do ERP.
+        "comissao": {"motivos_brindes": [10, 11, 12, 16],
+                     "promotores": [{"promotor": p, "vendedor": v} for p, v in PROMOTORES_PADRAO]},
     }
 
 
@@ -223,6 +253,24 @@ def _supervisor(entrada: dict, base: dict) -> dict:
         v = metas.get(k, base["metas_padrao"][k]) if isinstance(metas, dict) else base["metas_padrao"][k]
         s["metas_padrao"][k] = None if v in (None, "") else _inteiro(v, f"meta de {ROTULOS_META[k]} de {nome}")
     return s
+
+
+def _promotores(lista) -> list[dict]:
+    """A ligação promotor → vendedor da comissão: [{promotor, vendedor}] em ordem de promotor, um vendedor por promotor
+    (um vendedor pode receber de vários promotores)."""
+    if not isinstance(lista, list):
+        raise ValueError("ligação dos promotores: use uma lista")
+    saida = {}
+    for x in lista:
+        x = x if isinstance(x, dict) else {}
+        p = _inteiro(x.get("promotor"), "código do promotor na ligação dos promotores")
+        v = _inteiro(x.get("vendedor"), "código do vendedor na ligação dos promotores")
+        if p in saida:
+            raise ValueError(f"o promotor {p} está ligado a mais de um vendedor; deixe só um")
+        saida[p] = v
+    if len(saida) > MAX_PROMOTORES:
+        raise ValueError(f"use no máximo {MAX_PROMOTORES} promotores na ligação")
+    return [{"promotor": p, "vendedor": v} for p, v in sorted(saida.items())]
 
 
 def _metas_mes(dados: dict | None, nomes: dict[str, str]) -> dict:
@@ -327,10 +375,12 @@ def _valida(cfg: dict) -> dict:
                                        "dias de atraso da inadimplência", 0, 365),
         "metas_mes": _metas_mes(sup_in.get("metas_mes"), {s["id"]: s["nome"] for s in lista}),
     }
-    # As versões salvas antes da aba Comissão não têm a seção: ficam com o padrão.
+    # As versões salvas antes da aba Comissão não têm a seção, e as de antes da comissão de promotor (dez/2026) não têm
+    # a ligação dos promotores: ficam com o padrão.
     com_in = cfg.get("comissao") or {}
     comissao = {"motivos_brindes": _inteiros(com_in.get("motivos_brindes", base["comissao"]["motivos_brindes"]),
-                                             "motivos dos brindes da comissão")}
+                                             "motivos dos brindes da comissão"),
+                "promotores": _promotores(com_in.get("promotores", base["comissao"]["promotores"]))}
     return {"versao": 2, "vendedores": {"faixas": faixas}, "supervisores": sup, "comissao": comissao}
 
 
@@ -345,6 +395,13 @@ class ConfigPremiacoes(RegrasNoBanco):
 
 
 # --- a conta (funções puras) ---------------------------------------------------------------
+def centavos(x: float) -> float:
+    """Em centavos, com o meio centavo para cima, como em dinheiro (R$ 94,50 × 3% = 2,835 → 2,84). O round() do Python
+    leva o meio ao par e, com a conta em binário (2,8349999…), arredondava esses casos ora para cima, ora para baixo. Antes,
+    8 casas tiram só o erro do binário: os valores de verdade têm até 8 (valor com 2 × % com até 4 ÷ 100)."""
+    return float(Decimal(repr(round(x, 8))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def _div(a: float, b: float) -> float | None:
     return a / b if b else None
 
@@ -981,11 +1038,61 @@ class Premiacoes:
                 x(vid, pid)["brindes"] += valor
         return mov
 
+    def _movimento_promotores(self, de: dt.date, ate: dt.date, motivos: list[int],
+                              ligacao: dict[int, int]) -> dict[int, dict[int, dict[int, dict]]]:
+        """{vendedor que recebe: {promotor: {produto: vendido, comissão gravada, devolvido, brindes}}} do mês, só de tipo
+        CLIENTE e só dos promotores ligados a um vendedor (ligacao: {promotor: vendedor}). Sem as tabelas, vazio."""
+        cache = self.calc.cache
+        mov: dict[int, dict[int, dict[int, dict]]] = {}
+        if cache.sem_comissao_promotores or not ligacao:
+            return mov
+        promotores = sorted(ligacao)
+        brinde = f"tipo = 'brinde' AND id_motivo IN ({','.join('?' * len(motivos))})" if motivos else "FALSE"
+        for tipo, pr, pid, valor, com in cache.consulta(
+                "SELECT tipo, id_promotor, id_produto, SUM(valor), SUM(comissao) FROM comissoes_promotores "
+                "WHERE tipocliente = 'CLIENTE' AND data BETWEEN ? AND ? "
+                f"AND id_promotor IN ({','.join('?' * len(promotores))}) "
+                f"AND (tipo = 'venda' OR (tipo = 'devolucao' AND NOT cancelada) OR ({brinde})) GROUP BY 1, 2, 3",
+                [de, ate, *promotores, *motivos]):
+            r = mov.setdefault(ligacao[pr], {}).setdefault(pr, {}).setdefault(
+                pid, {"vendido": 0.0, "comissao": 0.0, "devolvido": 0.0, "brindes": 0.0})
+            if tipo == "venda":
+                r["vendido"] += valor
+                r["comissao"] += com
+            elif tipo == "devolucao":
+                r["devolvido"] += valor
+            else:
+                r["brindes"] += valor
+        return mov
+
+    @staticmethod
+    def _conta_produto(r: dict, pct_tabela: float | None) -> dict:
+        """A comissão de um produto: a gravada menos o devolvido e os brindes × o % de hoje da tabela (em %; None = o
+        produto não tem % na tabela e não desconta)."""
+        taxa = (pct_tabela or 0.0) / 100
+        return {
+            "vendido": r["vendido"], "comissao": r["comissao"], "pct": _div(r["comissao"], r["vendido"]),
+            "devolvido": r["devolvido"], "brindes": r["brindes"],
+            "pct_tabela": None if pct_tabela is None else pct_tabela / 100,
+            "desc_devolucoes": r["devolvido"] * taxa, "desc_brindes": r["brindes"] * taxa,
+            "liquido": r["comissao"] - (r["devolvido"] + r["brindes"]) * taxa,
+            "sem_pct": pct_tabela is None and bool(r["devolvido"] or r["brindes"]),
+        }
+
+    def _nomes_promotores(self, ids) -> dict[int, str]:
+        cache = self.calc.cache
+        ids = sorted(ids)
+        if cache.sem_comissao_promotores or not ids:
+            return {}
+        return {i: nome_bonito(n) for i, n in cache.consulta(
+            f"SELECT id, nome FROM promotores WHERE id IN ({','.join('?' * len(ids))})", ids) if n}
+
     def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
                  equipes: set[str] | None = None, abas: list[str] | None = None) -> dict:
-        """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) menos as devoluções e
-        os brindes escolhidos × o % de hoje da tabela do vendedor para o produto. abas: as que o usuário vê (None =
-        abas_do_acesso só pelos vendedores)."""
+        """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (a
+        gravada nas vendas dos promotores ligados a ele), menos as devoluções e os brindes escolhidos × o % de hoje da
+        tabela (do vendedor ou do promotor) para o produto. abas: as que o usuário vê (None = abas_do_acesso só pelos
+        vendedores)."""
         self._conferir(detalhe=True)
         cache = self.calc.cache
         if cache.sem_comissao:
@@ -993,68 +1100,90 @@ class Premiacoes:
                                "da próxima atualização")
         i, meses = self._escolher_mes(mes, self.meses_dados(), "com dados")
         regras = self.calc.regras()
-        motivos = self.config.atual()["comissao"]["motivos_brindes"]
+        cfg = self.config.atual()["comissao"]
+        motivos = cfg["motivos_brindes"]
+        ligacao = {x["promotor"]: x["vendedor"] for x in cfg["promotores"]}
         pcts = {(v, p): pct for v, p, pct in cache.consulta(
             "SELECT id_vendedor, id_produto, MAX(pct) FROM comissoes_percentuais GROUP BY 1, 2")}
+        pcts_prom = {} if cache.sem_comissao_promotores else {(pr, p): pct for pr, p, pct in cache.consulta(
+            "SELECT id_promotor, id_produto, MAX(pct) FROM comissoes_percentuais_promotores GROUP BY 1, 2")}
         mov = self._movimento_comissao(_inicio(i), _fim(i), motivos)
+        mov_prom = self._movimento_promotores(_inicio(i), _fim(i), motivos, ligacao)
 
         estados = {}
-        for vid in mov:
+        for vid in sorted(set(mov) | set(mov_prom)):
             estado = regras.grupo_conhecido(vid)
             if estado in ESTADOS and (equipes is None or estado in equipes) \
                     and (permitidos is None or vid in permitidos):
                 estados[vid] = estado
         nomes_produtos = {p["id"]: p["nome"] for p in self._nomes_produtos(
-            sorted({pid for vid in estados for pid in mov[vid]}))}
+            sorted({pid for vid in estados for pid in mov.get(vid, {})}))}
+        nomes_prom = self._nomes_promotores({pr for vid in estados for pr in mov_prom.get(vid, {})})
         nomes = self.nomes()
         linhas = []
+        n_sem_pct = 0
         for vid, estado in estados.items():
-            produtos = []
-            for pid, r in mov[vid].items():
-                pct_tabela = pcts.get((vid, pid))
-                taxa = (pct_tabela or 0.0) / 100
-                produtos.append({
-                    "id": pid, "nome": nomes_produtos.get(pid) or f"Produto {pid}",
-                    "vendido": r["vendido"], "comissao": r["comissao"], "pct": _div(r["comissao"], r["vendido"]),
-                    "devolvido": r["devolvido"], "brindes": r["brindes"],
-                    "pct_tabela": None if pct_tabela is None else pct_tabela / 100,
-                    "desc_devolucoes": r["devolvido"] * taxa, "desc_brindes": r["brindes"] * taxa,
-                    "liquido": r["comissao"] - (r["devolvido"] + r["brindes"]) * taxa,
-                    "sem_pct": pct_tabela is None and bool(r["devolvido"] or r["brindes"]),
-                })
+            produtos = [{"id": pid, "nome": nomes_produtos.get(pid) or f"Produto {pid}",
+                         **self._conta_produto(r, pcts.get((vid, pid)))} for pid, r in mov.get(vid, {}).items()]
             soma = lambda k: sum(p[k] for p in produtos)  # noqa: E731
+            # Como promotor: um resumo por promotor ligado a ele (o % de cada produto é o do promotor).
+            promotores, bruto = [], Counter()
+            for pr, por_produto in mov_prom.get(vid, {}).items():
+                contas = [self._conta_produto(r, pcts_prom.get((pr, pid))) for pid, r in por_produto.items()]
+                s = {k: sum(c[k] for c in contas) for k in ("vendido", "comissao", "devolvido", "desc_devolucoes",
+                                                             "brindes", "desc_brindes")}
+                s["sem_pct"] = sum(c["devolvido"] + c["brindes"] for c in contas if c["sem_pct"])
+                if not (s["vendido"] or s["comissao"] or s["devolvido"] or s["brindes"]):
+                    continue
+                bruto.update(s)
+                n_sem_pct += sum(1 for c in contas if c["sem_pct"])
+                promotores.append({
+                    "id": pr, "nome": nomes_prom.get(pr) or "Promotor sem nome no ERP",
+                    **{k: centavos(x) for k, x in s.items()}, "pct": _div(s["comissao"], s["vendido"]),
+                    "liquido": centavos(s["comissao"] - s["desc_devolucoes"] - s["desc_brindes"]),
+                })
             vendido, com_bruta = soma("vendido"), soma("comissao")
-            if not (vendido or soma("devolvido") or soma("brindes")):
+            if not (vendido or soma("devolvido") or soma("brindes") or promotores):
                 continue
             produtos.sort(key=lambda p: (-p["comissao"], -p["devolvido"] - p["brindes"], p["nome"]))
-            c, d, b = round(com_bruta, 2), round(soma("desc_devolucoes"), 2), round(soma("desc_brindes"), 2)
+            promotores.sort(key=lambda p: (-p["comissao"], p["nome"]))
+            n_sem_pct += sum(1 for p in produtos if p["sem_pct"])
+            c, cp = centavos(com_bruta), centavos(bruto["comissao"])
+            d = centavos(soma("desc_devolucoes") + bruto["desc_devolucoes"])
+            b = centavos(soma("desc_brindes") + bruto["desc_brindes"])
             linhas.append({
                 "id": vid, "nome": nomes.get(vid) or f"Vendedor {vid}", "estado": estado,
-                "vendido": round(vendido, 2), "comissao_vendas": c, "pct": _div(com_bruta, vendido),
-                "devolvido": round(soma("devolvido"), 2), "desc_devolucoes": d,
-                "brindes": round(soma("brindes"), 2), "desc_brindes": b, "a_pagar": round(c - d - b, 2),
-                "sem_pct": round(sum(p["devolvido"] + p["brindes"] for p in produtos if p["sem_pct"]), 2),
+                "vendido": centavos(vendido), "comissao_vendas": c, "pct": _div(com_bruta, vendido),
+                "comissao_promotor": cp,
+                "devolvido": centavos(soma("devolvido") + bruto["devolvido"]), "desc_devolucoes": d,
+                "brindes": centavos(soma("brindes") + bruto["brindes"]), "desc_brindes": b,
+                "a_pagar": centavos(c + cp - d - b),
+                "sem_pct": centavos(sum(p["devolvido"] + p["brindes"] for p in produtos if p["sem_pct"])
+                                    + bruto["sem_pct"]),
                 "produtos": produtos,
+                "promotores": promotores,
             })
         linhas.sort(key=lambda v: v["nome"].upper())
 
-        chaves = ("vendido", "comissao_vendas", "devolvido", "desc_devolucoes", "brindes", "desc_brindes", "a_pagar",
-                  "sem_pct")
-        total = {k: round(sum(v[k] for v in linhas), 2) for k in chaves}
+        chaves = ("vendido", "comissao_vendas", "comissao_promotor", "devolvido", "desc_devolucoes", "brindes",
+                  "desc_brindes", "a_pagar", "sem_pct")
+        total = {k: centavos(sum(v[k] for v in linhas)) for k in chaves}
         total.update(pct=_div(total["comissao_vendas"], total["vendido"]), vendedores=len(linhas))
         por_estado = [{"estado": e, "vendedores": sum(1 for v in linhas if v["estado"] == e),
-                       "a_pagar": round(sum(v["a_pagar"] for v in linhas if v["estado"] == e), 2)}
+                       "a_pagar": centavos(sum(v["a_pagar"] for v in linhas if v["estado"] == e))}
                       for e in ESTADOS if any(v["estado"] == e for v in linhas)]
         avisos = []
+        if cache.sem_comissao_promotores:
+            avisos.append("A comissão de promotor ainda não chegou do computador da empresa: a aba mostra só a comissão "
+                          "das vendas até a próxima atualização.")
         if cache.sem_brindes:
-            avisos.append("Os brindes ainda não chegaram do computador da empresa: a comissão está sem o desconto deles "
-                          "até a próxima atualização.")
-        sem_pct = [p for v in linhas for p in v["produtos"] if p["sem_pct"]]
-        if sem_pct:
+            avisos.append("Os brindes ainda não chegaram do computador da empresa: a comissão das vendas está sem o "
+                          "desconto deles até a próxima atualização.")
+        if n_sem_pct:
             valor = f"{total['sem_pct']:,.2f}".replace(",", "§").replace(".", ",").replace("§", ".")
-            avisos.append(f"R$ {valor} em devoluções e brindes ({len(sem_pct)} produto{'s' if len(sem_pct) != 1 else ''} "
-                          "de algum vendedor) não descontam: o vendedor não tem % de comissão para o produto na tabela "
-                          "do ERP. Veja em Comissão por produto.")
+            avisos.append(f"R$ {valor} em devoluções e brindes ({n_sem_pct} produto{'s' if n_sem_pct != 1 else ''} "
+                          "de algum vendedor) não descontam: o vendedor (ou o promotor) não tem % de comissão para o "
+                          "produto na tabela do ERP. Veja em Comissão por produto.")
         return {
             **self._base("comissao", i, meses, abas if abas is not None else self.abas_do_acesso(permitidos, equipes)),
             "vendedores": linhas,
@@ -1062,6 +1191,7 @@ class Premiacoes:
             "por_estado": por_estado,
             "motivos_brindes": self._nomes_motivos(motivos),
             "sem_brindes": bool(cache.sem_brindes),
+            "sem_comissao_promotores": bool(cache.sem_comissao_promotores),
             "avisos": self.calc.avisos() + avisos,
         }
 
@@ -1098,4 +1228,31 @@ class Premiacoes:
             "motivos": [{"id": m, "nome": n} for m, n in sorted(cache.consulta("SELECT id, nome FROM motivos"))],
             "produtos": produtos,
             "automatico": {sid: {"fat": m["auto"]["fat"], "cli": m["auto"]["cli"]} for sid, m in metas.items()},
+            **self._config_promotores(cfg, regras, desde),
         }
+
+    def _config_promotores(self, cfg: dict, regras, desde: dt.date) -> dict:
+        """Para Configurar › Comissão: os promotores que dá para ligar (os já ligados, os do padrão e os com comissão
+        gravada desde `desde`, com ela) e os vendedores que podem receber (os das equipes BA e ES que não estão inativos
+        e os já ligados)."""
+        cache = self.calc.cache
+        ligados = {x["promotor"]: x["vendedor"] for x in cfg["comissao"]["promotores"]}
+        sem = bool(cache.sem_comissao_promotores)
+        com_ano = {} if sem else dict(cache.consulta(
+            "SELECT id_promotor, SUM(comissao) FROM comissoes_promotores WHERE tipo = 'venda' AND tipocliente = 'CLIENTE' "
+            "AND data >= ? GROUP BY 1", [desde]))
+        cadastro = {} if sem else {i: (n, ina) for i, n, ina in cache.consulta("SELECT id, nome, inativo FROM promotores")}
+        ids = set(ligados) | {p for p, _ in PROMOTORES_PADRAO} | {p for p, v in com_ano.items() if (v or 0) >= 0.005}
+        promotores = sorted(({
+            "id": p, "nome": nome_bonito(cadastro[p][0]) if cadastro.get(p, (None,))[0] else f"Promotor {p}",
+            "inativo": bool(cadastro.get(p, (None, 0))[1]), "comissao_12m": round(com_ano.get(p) or 0, 2),
+        } for p in ids), key=lambda x: (-x["comissao_12m"], x["nome"]))
+        nomes = self.nomes()
+        vendedores = []
+        for v, nome, inativo in cache.consulta("SELECT id, nome, inativo FROM vendedores"):
+            estado = regras.grupo_conhecido(v)
+            if (estado in ESTADOS and not inativo) or v in ligados.values():
+                vendedores.append({"id": v, "nome": nomes.get(v) or nome_bonito(nome or f"Vendedor {v}"),
+                                   "estado": estado, "inativo": bool(inativo)})
+        vendedores.sort(key=lambda x: x["nome"].upper())
+        return {"promotores": promotores, "vendedores_comissao": vendedores, "sem_comissao_promotores": sem}

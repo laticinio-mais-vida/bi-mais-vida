@@ -19,7 +19,7 @@ import duckdb
 
 from bi import premiacoes_pdf
 from bi.configuracao import Regras, padrao as padrao_metas
-from bi.premiacoes import (ConfigPremiacoes, Premiacoes, _valida, adicional_inadimplencia, alcance, clientes_para,
+from bi.premiacoes import (ConfigPremiacoes, Premiacoes, _valida, adicional_inadimplencia, alcance, centavos, clientes_para,
                            conta_supervisor, faixa_vendedor, janela, nome_cliente, padrao, pct_bonus, pct_devolucao,
                            pct_faixa, proxima, proxima_faixa)
 from bi.sugestao import ler_mes, texto_mes
@@ -28,6 +28,7 @@ from tests.apoio import BA, EDIR, ES, BaseBanco, ConfiguracaoFixa, criar_calc
 D = dt.date
 SET = D(2026, 9, 1)
 FAIXAS = padrao()["vendedores"]["faixas"]
+LIGACAO_PADRAO = padrao()["comissao"]["promotores"]  # promotor → vendedor da comissão de promotor
 REGRAS = padrao()["supervisores"]
 # (data, vendedor, cliente, tipo, produto, motivo, valor, quantidade)
 BRINDES = [
@@ -51,6 +52,24 @@ COMISSAO_VENDAS = [
 ]
 PERCENTUAIS = [(ES, 32, 2.0), (ES, 27, 3.0), (BA, 32, 1.5), (EDIR, 32, 10.0)]
 BRINDE_SEM_PCT = (D(2026, 9, 10), BA, 2, "CLIENTE", 999, 12, 40.0, 1.0)  # danificado no cliente; sem % na tabela
+# Comissão de promotor: (tipo, data, promotor, vendedor da nota, tipo do cliente, produto, motivo, cancelada, valor,
+# comissão gravada). O 89 ("SAMIRA - VENDA CALL CENTER") é de quem passou clientes para a central (aqui a Thais vende
+# a eles); a 70 é uma promotora; o 77 não está ligado a ninguém.
+VENDAS_PROMOTORES = [
+    ("venda", D(2026, 9, 4), 89, BA, "CLIENTE", 32, None, False, 600.0, 18.0),      # 3% gravado
+    ("venda", D(2026, 9, 4), 89, BA, "CLIENTE", 27, None, False, 100.0, 0.0),       # saiu sem % de promotor
+    ("venda", D(2026, 9, 6), 89, BA, "FUNCIONARIO", 32, None, False, 50.0, 1.5),    # funcionário: fora
+    ("devolucao", D(2026, 9, 14), 89, BA, "CLIENTE", 32, 2, False, 100.0, 3.0),     # 100 × 3% de hoje
+    ("devolucao", D(2026, 9, 15), 89, BA, "CLIENTE", 32, 2, True, 400.0, 12.0),     # cancelada: não desconta
+    ("brinde", D(2026, 9, 16), 89, BA, "CLIENTE", 27, 16, False, 20.0, 0.0),        # vencido; manteiga sem % do promotor
+    ("brinde", D(2026, 9, 16), 89, BA, "CLIENTE", 32, 26, False, 30.0, 0.0),        # degustação: não desconta
+    ("venda", D(2026, 8, 20), 89, BA, "CLIENTE", 32, None, False, 300.0, 9.0),      # agosto
+    ("venda", D(2026, 9, 7), 77, BA, "CLIENTE", 32, None, False, 200.0, 4.0),       # promotor sem ligação: fora
+    ("venda", D(2026, 9, 8), 70, ES, "CLIENTE", 32, None, False, 1000.0, 10.0),     # promotora
+]
+PERCENTUAIS_PROMOTORES = [(89, 32, 3.0), (70, 32, 1.0)]
+PROMOTORES = [(89, "SAMIRA - VENDA CALL CENTER", 0), (70, "MICHELE PROMOTOR", 0), (77, "A CONFIRMAR", 0)]
+SAMIRA = 149  # o vendedor do 89 na ligação do padrão
 
 # As regras salvas antes dos regulamentos de nov/2026 (versão 1, como o painel gravava), com alguns valores mudados.
 V1 = {
@@ -340,18 +359,28 @@ class TestRegras(unittest.TestCase):
         # as metas trocadas do ES valem para os dois supervisores do estado
         self.assertEqual(s["metas_mes"], {"2026-09": {"marcos": {"fat": 2000000}, "ronaldo": {"cli": 990},
                                                       "valdirene": {"cli": 990}}})
-        self.assertEqual((v["vendedores"], v["comissao"]), (V1["vendedores"], {"motivos_brindes": [10, 16]}))
+        self.assertEqual((v["vendedores"], v["comissao"]),
+                         (V1["vendedores"], {"motivos_brindes": [10, 16], "promotores": LIGACAO_PADRAO}))
         self.assertEqual([x["variavel"] for x in s["lista"]], [6000, 6000, 9000])  # o resto vem do padrão
         sem_supervisores = {k: x for k, x in V1.items() if k != "supervisores"}
         self.assertEqual(_valida(sem_supervisores)["supervisores"], padrao()["supervisores"])
         sem_comissao = {k: x for k, x in V1.items() if k != "comissao"}
-        self.assertEqual(_valida(sem_comissao)["comissao"], {"motivos_brindes": [10, 11, 12, 16]})
+        self.assertEqual(_valida(sem_comissao)["comissao"],
+                         {"motivos_brindes": [10, 11, 12, 16], "promotores": LIGACAO_PADRAO})
 
     def test_comissao_nas_regras(self):
-        self.assertEqual(_valida(padrao())["comissao"], {"motivos_brindes": [10, 11, 12, 16]})
+        com_padrao = {"motivos_brindes": [10, 11, 12, 16], "promotores": LIGACAO_PADRAO}
+        self.assertEqual(_valida(padrao())["comissao"], com_padrao)
         antiga = padrao()
         del antiga["comissao"]  # versão salva antes da aba Comissão
-        self.assertEqual(_valida(antiga)["comissao"], {"motivos_brindes": [10, 11, 12, 16]})
+        self.assertEqual(_valida(antiga)["comissao"], com_padrao)
+        antiga = padrao()
+        del antiga["comissao"]["promotores"]  # salva antes da comissão de promotor: fica com a ligação do padrão
+        antiga["comissao"]["motivos_brindes"] = [16]
+        self.assertEqual(_valida(antiga)["comissao"], {"motivos_brindes": [16], "promotores": LIGACAO_PADRAO})
+        # os "… VENDA CALL CENTER" e as promotoras Jamille e Michele, cada um com o seu vendedor
+        self.assertEqual({x["promotor"]: x["vendedor"] for x in LIGACAO_PADRAO}[89], 149)  # Samira
+        self.assertEqual(len(LIGACAO_PADRAO), 14)
         cfg = padrao()
         cfg["comissao"]["motivos_brindes"] = ["16", 12, 16]
         self.assertEqual(_valida(cfg)["comissao"]["motivos_brindes"], [12, 16])
@@ -360,6 +389,17 @@ class TestRegras(unittest.TestCase):
         cfg["comissao"]["motivos_brindes"] = ["vencido"]
         with self.assertRaises(ValueError):
             _valida(cfg)
+        cfg = padrao()
+        cfg["comissao"]["promotores"] = [{"promotor": "89", "vendedor": 149}, {"promotor": 70, "vendedor": "115"}]
+        self.assertEqual(_valida(cfg)["comissao"]["promotores"],  # em ordem de promotor, como números
+                         [{"promotor": 70, "vendedor": 115}, {"promotor": 89, "vendedor": 149}])
+        cfg["comissao"]["promotores"] = []
+        self.assertEqual(_valida(cfg)["comissao"]["promotores"], [])  # nenhum promotor entra
+        for ruim in ([{"promotor": 89, "vendedor": 149}, {"promotor": 89, "vendedor": 151}],  # um promotor, dois vendedores
+                     [{"promotor": "Samira", "vendedor": 149}], [{"promotor": 89}], {"89": 149}):
+            cfg["comissao"]["promotores"] = ruim
+            with self.assertRaises(ValueError):
+                _valida(cfg)
 
 
 class TestPremiacoes(unittest.TestCase):
@@ -740,6 +780,14 @@ class TestPremiacoes(unittest.TestCase):
         self.assertIn(12551, produtos)  # na lista, mesmo sem venda
 
 
+class TestCentavos(unittest.TestCase):
+    def test_centavos(self):
+        # meio centavo para cima, como em dinheiro, mesmo quando a conta em binário dá 2,8349999…
+        self.assertEqual([centavos(x) for x in (94.5 * 3 / 100, 1.575, 2.565, 2.025, -2.835, 0.0049999, 0.1 + 0.2)],
+                         [2.84, 1.58, 2.57, 2.03, -2.84, 0.0, 0.3])
+        self.assertEqual(round(94.5 * 3 / 100, 2), 2.83)  # o round() do Python erraria
+
+
 class TestComissao(unittest.TestCase):
     """Setembro/26: o Rubens (ES) e a Thais (BA). Devoluções do cache sintético: ES 100 de mussarela (motivo 1) e 50 de
     manteiga (motivo 3), BA 250 de mussarela (e 500 cancelada)."""
@@ -752,10 +800,16 @@ class TestComissao(unittest.TestCase):
         self.calc.cache._con.close()
         self._tmp.cleanup()
 
-    def montar(self, cfg=None, comissao=True, brindes=True):
+    def montar(self, cfg=None, comissao=True, brindes=True, promotores=False, comissao_promotores=True,
+               vendedores_extras=()):
+        """promotores: com as vendas, devoluções e brindes de VENDAS_PROMOTORES."""
         pasta = Path(tempfile.mkdtemp(dir=self.pasta))  # um cache novo a cada montagem
         self.calc = criar_calc(pasta, brindes=brindes, linhas_brindes=[*BRINDES, BRINDE_SEM_PCT] if brindes else (),
-                               comissao=comissao, linhas_comissao=COMISSAO_VENDAS, percentuais=PERCENTUAIS)
+                               comissao=comissao, linhas_comissao=COMISSAO_VENDAS, percentuais=PERCENTUAIS,
+                               comissao_promotores=comissao_promotores,
+                               linhas_promotores=VENDAS_PROMOTORES if promotores else (),
+                               percentuais_promotores=PERCENTUAIS_PROMOTORES, promotores=PROMOTORES,
+                               vendedores_extras=vendedores_extras)
         self.p = Premiacoes(self.calc, ConfigFixa(cfg), lambda: {ES: "Rubens", BA: "Thais", EDIR: "Edir"})
         return self.p
 
@@ -847,6 +901,86 @@ class TestComissao(unittest.TestCase):
                                                         {"id": 26, "nome": "BRINDE - DEGUSTAÇÃO"}]),
                          "dos motivos vencido e degustação")
 
+    def ligar(self, *pares):
+        cfg = padrao()
+        cfg["comissao"]["promotores"] = [{"promotor": p, "vendedor": v} for p, v in pares]
+        return cfg
+
+    def test_comissao_de_promotor(self):
+        # o 89 recebe pelo Rubens (ES) e a 70 pela Thais (BA)
+        r = self.montar(self.ligar((89, ES), (70, BA)), promotores=True).comissao("2026-09")
+        linhas = {v["id"]: v for v in r["vendedores"]}
+        es, ba = linhas[ES], linhas[BA]
+        self.assertEqual(len(es["promotores"]), 1)
+        sam = es["promotores"][0]
+        # a gravada (18 + 0; o funcionário fica fora); devolução 100 × 3% de hoje (a cancelada não); o brinde vencido de
+        # manteiga não desconta (o promotor não tem % para ela) e a degustação não é dos motivos
+        self.assertEqual((sam["nome"], sam["vendido"], sam["comissao"], sam["devolvido"], sam["desc_devolucoes"],
+                          sam["brindes"], sam["desc_brindes"], sam["sem_pct"], sam["liquido"]),
+                         ("Samira - Venda Call Center", 700, 18, 100, 3, 20, 0, 20, 15))
+        self.assertAlmostEqual(sam["pct"], 18 / 700)
+        # na linha do Rubens: a das vendas não muda; a de promotor soma, e os descontos juntam os dois
+        self.assertEqual((es["vendido"], es["comissao_vendas"], es["comissao_promotor"], es["devolvido"],
+                          es["desc_devolucoes"], es["brindes"], es["desc_brindes"], es["a_pagar"], es["sem_pct"]),
+                         (1500, 14, 18, 250, 6.5, 50, 0.9, 24.6, 20))
+        self.assertEqual((ba["comissao_vendas"], ba["comissao_promotor"], ba["a_pagar"]), (75, 10, 81.25))
+        self.assertEqual([p["nome"] for p in ba["promotores"]], ["Michele Promotor"])
+        t = r["total"]
+        self.assertEqual((t["comissao_vendas"], t["comissao_promotor"], t["a_pagar"], t["sem_pct"]), (89, 28, 105.85, 60))
+        self.assertEqual(r["por_estado"], [{"estado": "BA", "vendedores": 1, "a_pagar": 81.25},
+                                           {"estado": "ES", "vendedores": 1, "a_pagar": 24.6}])
+        self.assertFalse(r["sem_comissao_promotores"])
+        self.assertTrue(any("R$ 60,00" in a and "2 produtos" in a and "promotor" in a for a in r["avisos"]))
+        # agosto: só a venda daquele mês
+        es = next(v for v in self.p.comissao("2026-08")["vendedores"] if v["id"] == ES)
+        self.assertEqual((es["comissao_promotor"], es["a_pagar"]), (9, 6.9))  # 9 − o brinde vencido de 70 × 3%
+
+    def test_promotor_so_com_a_ligacao(self):
+        # sem ligação, nada de promotor; com a do padrão (89 → Samira), ela entra só com a comissão de promotor
+        r = self.montar(self.ligar(), promotores=True).comissao("2026-09")
+        self.assertEqual([(v["id"], v["comissao_promotor"], v["promotores"]) for v in r["vendedores"]],
+                         [(ES, 0, []), (BA, 0, [])])
+        self.assertEqual(next(v for v in r["vendedores"] if v["id"] == ES)["a_pagar"], 9.6)  # como antes
+        self.calc.cache._con.close()
+        r = self.montar(promotores=True, vendedores_extras=[(SAMIRA, "SAMIRA - ES", 3, "VALDIRENE", 0)]).comissao("2026-09")
+        sam = next(v for v in r["vendedores"] if v["id"] == SAMIRA)
+        self.assertEqual((sam["estado"], sam["vendido"], sam["comissao_vendas"], sam["pct"], sam["comissao_promotor"],
+                          sam["a_pagar"], sam["produtos"]), ("ES", 0, 0, None, 18, 15, []))
+        # a vendedora do acesso: a comissão de promotor vai junto com ela
+        self.assertEqual([v["id"] for v in self.p.comissao("2026-09", {SAMIRA})["vendedores"]], [SAMIRA])
+        self.assertEqual(self.p.comissao("2026-09", {ES})["total"]["comissao_promotor"], 0)
+
+    def test_sem_comissao_de_promotor(self):
+        # PC com o código anterior: a aba sai só com a comissão das vendas e avisa
+        r = self.montar(self.ligar((89, ES)), comissao_promotores=False).comissao("2026-09")
+        es = next(v for v in r["vendedores"] if v["id"] == ES)
+        self.assertEqual((r["sem_comissao_promotores"], es["comissao_promotor"], es["a_pagar"]), (True, 0, 9.6))
+        self.assertTrue(any("comissão de promotor ainda não chegou" in a for a in r["avisos"]))
+
+    def test_config_dos_promotores(self):
+        p = self.montar(self.ligar((89, ES), (77, 9999)), promotores=True,
+                        vendedores_extras=[(SAMIRA, "SAMIRA - ES", 3, "VALDIRENE", 0),
+                                           (150, "VENDEDOR INATIVO", 3, "VALDIRENE", 1)])
+        c = p.config_dados()
+        prom = {x["id"]: x for x in c["promotores"]}
+        # os ligados, os do padrão (mesmo sem nome no cache) e os com comissão no último ano, pela comissão
+        self.assertEqual((prom[89]["nome"], prom[89]["comissao_12m"]), ("Samira - Venda Call Center", 27))
+        self.assertEqual((prom[77]["comissao_12m"], prom[70]["comissao_12m"], prom[111]["nome"]), (4, 10, "Promotor 111"))
+        self.assertEqual(c["promotores"][0]["id"], 89)
+        # quem pode receber: BA e ES ativos, mais os já ligados (o 9999 nem existe no cache: fica de fora da lista)
+        vend = {x["id"] for x in c["vendedores_comissao"]}
+        self.assertTrue({ES, BA, SAMIRA} <= vend)
+        self.assertNotIn(150, vend)  # inativo
+        self.assertNotIn(EDIR, vend)
+        self.assertFalse(c["sem_comissao_promotores"])
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF, "precisa do fpdf2 e do pypdf")
+    def test_pdf_com_promotor(self):
+        conteudo, _ = self.montar(self.ligar((89, ES)), promotores=True).pdf("comissao", "2026-09")
+        texto = texto_pdf(conteudo)
+        for trecho in ("Como promotor", "R$ 18,00", "R$ 24,60"):
+            self.assertIn(trecho, texto)
+
     def test_sem_comissao_ou_sem_brindes(self):
         with self.assertRaises(RuntimeError):
             self.montar(comissao=False).comissao("2026-09")
@@ -884,7 +1018,7 @@ class TestConfigNoBanco(BaseBanco):
         cfg = ConfigPremiacoes(self.banco)
         atual = cfg.atual()
         self.assertEqual((atual["versao"], atual["comissao"], atual["supervisores"]["lista"][0]["nome"]),
-                         (2, {"motivos_brindes": [10, 11, 12, 16]}, "Marcos Vinicius"))
+                         (2, {"motivos_brindes": [10, 11, 12, 16], "promotores": LIGACAO_PADRAO}, "Marcos Vinicius"))
         self.assertEqual(atual["supervisores"]["metas_mes"]["2026-09"]["valdirene"], {"cli": 990})
         cfg.salvar(atual)  # salvar grava no formato novo
         with self.banco.conexao() as con:

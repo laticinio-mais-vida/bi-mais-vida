@@ -136,6 +136,22 @@ TABELAS_COMISSAO = {
                          "comissao DOUBLE"),
     "comissoes_percentuais": "id_vendedor INTEGER, id_produto INTEGER, pct DOUBLE",
 }
+# A comissão de promotor (também da aba Comissão). A empresa usa o promotor da venda para a comissão dividida: o vendedor
+# que passa um cliente para a central continua ganhando, como promotor ("SAMIRA - VENDA CALL CENTER"), nas vendas que a
+# central faz a ele; e há as promotoras ("JAMILLE PROMOTOR"). O ERP grava em cada item de venda o % do promotor
+# (LISTAVENDA.COMISSAOPROMOTOR) e um valor (VALORCOMISSAOPROMOTOR) que às vezes vem errado; o relatório de comissão, que o
+# RH paga, usa valor do item × o %, e comissao também. tipo: venda (não cancelada), devolucao (pela data de entrada, com a marca de cancelada, como devolucoes_clientes_itens) ou
+# brinde (não cancelado, com cliente, como brindes_clientes_itens): só as de cliente com promotor, e só dos promotores com
+# comissão (% na tabela ou algum valor gravado). id_vendedor é o vendedor da nota (a central). Vêm também a tabela de % de hoje dos promotores (CONFIGCOMISSAOVENDEDOR, linhas de promotor), para as
+# devoluções e os brindes, e os nomes: a ligação do promotor ao vendedor que recebe fica em Premiações › Configurar, porque
+# o ERP não tem. Grupo à parte da comissão das vendas: o site com o código anterior aceita o pacote. Opcional como os
+# pedidos: sem ele, a aba mostra só a comissão das vendas e avisa.
+TABELAS_COMISSAO_PROMOTORES = {
+    "comissoes_promotores": ("tipo VARCHAR, data DATE, id_promotor INTEGER, id_vendedor INTEGER, tipocliente VARCHAR, "
+                             "id_produto INTEGER, id_motivo INTEGER, cancelada BOOLEAN, valor DOUBLE, comissao DOUBLE"),
+    "comissoes_percentuais_promotores": "id_promotor INTEGER, id_produto INTEGER, pct DOUBLE",
+    "promotores": "id INTEGER, nome VARCHAR, inativo INTEGER",
+}
 # O bloqueio do cliente no cadastro do ERP (CLIENTES.BLOQUEADO, DATABLOQUEADO e OBSBLOQUEADO), para a Reavaliação de
 # Crédito: só os clientes bloqueados ou com alguma observação no campo do bloqueio (quem foi desbloqueado costuma ficar com
 # a observação). O ERP não guarda o histórico: é o de agora. data é a DATABLOQUEADO (o "zero" do ERP, 30/12/1899, vira
@@ -235,6 +251,7 @@ class Cache:
         self.sem_carteira = False  # falta o histórico da carteira (só a cobertura da positivação precisa)
         self.sem_brindes = False  # faltam os brindes: a premiação dos supervisores conta sem eles
         self.sem_comissao = False  # falta a comissão das vendas e os percentuais (só a aba Comissão precisa)
+        self.sem_comissao_promotores = False  # falta a comissão de promotor: a aba Comissão mostra só a das vendas
         self.sem_devolucoes_notas = False  # faltam as devoluções nota a nota: a página Devoluções conta por cliente e dia
         self.sem_bloqueio = False  # falta o bloqueio dos clientes no ERP (só a Reavaliação de Crédito mostra)
         self.sem_cnpj = False  # falta o CNPJ dos clientes: a análise de um cadastro novo não liga ao cliente
@@ -279,6 +296,7 @@ class Cache:
         sem_carteira = _tabela_diferente(con, TABELAS_CARTEIRA) is not None
         sem_brindes = _tabela_diferente(con, TABELAS_BRINDES) is not None
         sem_comissao = _tabela_diferente(con, TABELAS_COMISSAO) is not None
+        sem_comissao_promotores = _tabela_diferente(con, TABELAS_COMISSAO_PROMOTORES) is not None
         sem_devolucoes_notas = _tabela_diferente(con, TABELAS_DEVOLUCOES_NOTAS) is not None
         sem_bloqueio = _tabela_diferente(con, TABELAS_BLOQUEIOS) is not None
         sem_cnpj = _tabela_diferente(con, TABELAS_CNPJ) is not None
@@ -297,6 +315,7 @@ class Cache:
             self.sem_carteira = sem_carteira
             self.sem_brindes = sem_brindes
             self.sem_comissao = sem_comissao
+            self.sem_comissao_promotores = sem_comissao_promotores
             self.sem_devolucoes_notas = sem_devolucoes_notas
             self.sem_bloqueio = sem_bloqueio
             self.sem_cnpj = sem_cnpj
@@ -318,9 +337,9 @@ class Cache:
     @staticmethod
     def conferir(arquivo: Path) -> dict[str, str]:
         """Abre um cache vindo de fora e confere se tem todas as tabelas; devolve a tabela info. O detalhe por
-        cliente, os pedidos (resumo e um a um), a rede, o crédito, a carteira, os brindes, a comissão, as devoluções
-        nota a nota, o bloqueio e o CNPJ dos clientes podem faltar (pacote do PC com o código anterior), mas, se vierem, têm de
-        estar no formato atual."""
+        cliente, os pedidos (resumo e um a um), a rede, o crédito, a carteira, os brindes, a comissão (das vendas e de
+        promotor), as devoluções nota a nota, o bloqueio e o CNPJ dos clientes podem faltar (pacote do PC com o código
+        anterior), mas, se vierem, têm de estar no formato atual."""
         con = duckdb.connect(str(arquivo), read_only=True)
         try:
             nome = (_tabela_diferente(con) or _tabela_diferente(con, TABELAS_DETALHE, faltar_pode=True)
@@ -332,6 +351,7 @@ class Cache:
                     or _tabela_diferente(con, TABELAS_CARTEIRA, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_BRINDES, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_COMISSAO, faltar_pode=True)
+                    or _tabela_diferente(con, TABELAS_COMISSAO_PROMOTORES, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_DEVOLUCOES_NOTAS, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_BLOQUEIOS, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_CNPJ, faltar_pode=True))
@@ -355,11 +375,11 @@ class Cache:
 
     def desatualizado(self) -> bool:
         """True se a cópia do banco é mais nova que a usada no cache, ou se o cache é de uma versão anterior. Pedidos,
-        redes, crédito, parcelas, a carteira, os brindes, a comissão, as notas de devolução, o bloqueio ou o CNPJ que não
-        deu para ler ou registrar (pedidos_erro, pedidos_detalhe_erro, rede_erro, credito_erro, parcelas_erro,
-        carteira_erro, brindes_erro, comissao_erro, devolucoes_notas_erro, bloqueio_erro, cnpj_erro) esperam a próxima
-        cópia, em
-        vez de extrair tudo de novo a cada minuto."""
+        redes, crédito, parcelas, a carteira, os brindes, a comissão (das vendas e de promotor), as notas de devolução, o
+        bloqueio ou o CNPJ que não deu para ler ou registrar (pedidos_erro, pedidos_detalhe_erro, rede_erro,
+        credito_erro, parcelas_erro, carteira_erro, brindes_erro, comissao_erro, comissao_promotores_erro,
+        devolucoes_notas_erro, bloqueio_erro, cnpj_erro) esperam a próxima cópia, em vez de extrair tudo de novo a cada
+        minuto."""
         try:
             mtime = self.banco.stat().st_mtime
         except OSError:
@@ -373,6 +393,7 @@ class Cache:
                 or (self.sem_carteira and not self.info.get("carteira_erro"))
                 or (self.sem_brindes and not self.info.get("brindes_erro"))
                 or (self.sem_comissao and not self.info.get("comissao_erro"))
+                or (self.sem_comissao_promotores and not self.info.get("comissao_promotores_erro"))
                 or (self.sem_devolucoes_notas and not self.info.get("devolucoes_notas_erro"))
                 or (self.sem_bloqueio and not self.info.get("bloqueio_erro"))
                 or (self.sem_cnpj and not self.info.get("cnpj_erro"))
@@ -399,12 +420,12 @@ class Cache:
             if novo.exists():
                 novo.unlink()
             con = duckdb.connect(str(novo))
-            # pedidos, rede, crédito, parcelas, carteira, brindes, comissão, notas de devolução, bloqueio e CNPJ: a
-            # leitura (ou o registro) pode ter falhado
+            # pedidos, rede, crédito, parcelas, carteira, brindes, comissão (das vendas e de promotor), notas de
+            # devolução, bloqueio e CNPJ: a leitura (ou o registro) pode ter falhado
             opcionais = {k: v for k, v in {**TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE,
                                            **TABELAS_CREDITO, **TABELAS_PARCELAS, **TABELAS_CARTEIRA,
-                                           **TABELAS_BRINDES, **TABELAS_COMISSAO, **TABELAS_DEVOLUCOES_NOTAS,
-                                           **TABELAS_BLOQUEIOS, **TABELAS_CNPJ}.items()
+                                           **TABELAS_BRINDES, **TABELAS_COMISSAO, **TABELAS_COMISSAO_PROMOTORES,
+                                           **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ}.items()
                          if k in dados}
             pedidos = "pedidos_venda" in opcionais
             for nome, colunas in {**TABELAS, **TABELAS_DETALHE, **opcionais}.items():
@@ -433,6 +454,8 @@ class Cache:
                 con.execute("CREATE INDEX ix_bci ON brindes_clientes_itens (data)")
             if "comissoes_vendas" in opcionais:
                 con.execute("CREATE INDEX ix_cv ON comissoes_vendas (data)")
+            if "comissoes_promotores" in opcionais:
+                con.execute("CREATE INDEX ix_cp ON comissoes_promotores (data)")
             self._conferir_detalhe(con)
             con.close()
             self.trocar(novo)
@@ -695,6 +718,58 @@ class Cache:
             except Exception as e:
                 log.warning("não deu para ler as comissões (a aba Comissão das Premiações fica sem dados): %s", e)
                 comissao_erro = str(e)[:300]
+            # A comissão de promotor (vendas, devoluções e brindes com promotor), a tabela de % dos promotores (VENDEDOR =
+            # 0) e os nomes deles, também à parte: as três vêm juntas ou nenhuma. Só de cliente (a aba só usa essas) e só
+            # dos promotores com comissão, com % na tabela ou algum valor gravado: o promotor que o ERP põe por padrão
+            # nas vendas (0, sem comissão) sozinho teria ~140 mil linhas.
+            self.estado["etapa"] = "Lendo a comissão dos promotores"
+            comissao_promotores_erro = None
+            try:
+                percentuais_promotores = [(pr, p, float(c or 0)) for pr, p, c in bd.consulta(
+                    "SELECT ID_PROMOTOR, ID_PRODUTO, COMISSAO FROM CONFIGCOMISSAOVENDEDOR "
+                    "WHERE VENDEDOR = 0 AND ID_PROMOTOR IS NOT NULL AND ID_PRODUTO IS NOT NULL")]
+                # A comissão é o valor do item × o % do promotor gravado nele, e não o VALORCOMISSAOPROMOTOR: o % vem
+                # certo, mas o valor às vezes não (zero, ou 1/6 do certo; ~10 itens por mês), e o relatório de comissão
+                # do ERP, que o RH paga, recalcula assim (out/26: Jamille R$ 999,45 e Michele R$ 998,83 no centavo).
+                vendas = [
+                    ("venda", _data(d), pr, v, t, p, None, False, float(val or 0), float(c or 0))
+                    for d, pr, v, t, p, val, c in bd.consulta(
+                        "SELECT CAST(v.DATA AS DATE), v.ID_PROMOTOR, COALESCE(v.ID_VENDEDOR, 0), v.TIPOCLIENTE, "
+                        "COALESCE(l.ID_ITEM, 0), SUM(l.VALORTOTALITEM), "
+                        "SUM(CAST(l.VALORTOTALITEM AS DOUBLE PRECISION) * COALESCE(l.COMISSAOPROMOTOR, 0)) / 100 "
+                        "FROM VENDAS v JOIN LISTAVENDA l ON l.ID_VENDA = v.ID_VENDA "
+                        "WHERE v.DATA >= ? AND v.DATA < ? AND v.DATACANCELAMENTO IS NULL AND v.ID_PROMOTOR IS NOT NULL "
+                        "AND v.TIPOCLIENTE = 'CLIENTE' GROUP BY 1, 2, 3, 4, 5", (de, ate))]
+                com_comissao = {x[0] for x in percentuais_promotores} | {x[2] for x in vendas if x[9]}
+                linhas = [x for x in vendas if x[2] in com_comissao]
+                del vendas
+                linhas += [
+                    ("devolucao", _data(d), pr, v, t, p, m, bool(cc), float(val or 0), float(c or 0))
+                    for d, pr, v, t, p, m, cc, val, c in bd.consulta(
+                        "SELECT CAST(d.ENTRADA AS DATE), d.ID_PROMOTOR, COALESCE(d.ID_VENDEDOR, 0), d.TIPOCLIENTE, "
+                        "COALESCE(l.ID_ITEM, 0), COALESCE(l.ID_MOTIVODEVOLUCAO, 0), "
+                        "CASE WHEN d.DATACANCELAMENTO IS NULL THEN 0 ELSE 1 END, "
+                        "SUM(l.VALORTOTALITEM), "
+                        "SUM(CAST(l.VALORTOTALITEM AS DOUBLE PRECISION) * COALESCE(l.COMISSAOPROMOTOR, 0)) / 100 "
+                        "FROM DEVOLUCOESVENDA d JOIN LISTADEVOLUCAOVENDA l ON l.ID_DEVOLUCAO = d.ID_DEVOLUCAO "
+                        "WHERE d.ENTRADA >= ? AND d.ENTRADA < ? AND d.ID_PROMOTOR IS NOT NULL AND d.TIPOCLIENTE = 'CLIENTE' "
+                        "GROUP BY 1, 2, 3, 4, 5, 6, 7", (de, ate)) if pr in com_comissao]
+                linhas += [
+                    ("brinde", _data(d), pr, v, t, p, m, False, float(val or 0), 0.0)
+                    for d, pr, v, t, p, m, val in bd.consulta(
+                        "SELECT CAST(b.DATA AS DATE), b.ID_PROMOTOR, COALESCE(b.ID_VENDEDOR, 0), b.TIPOCLIENTE, "
+                        "COALESCE(l.ID_ITEM, 0), COALESCE(b.ID_MOTIVO, 0), SUM(l.VALORTOTALITEM) "
+                        "FROM BRINDES b JOIN LISTABRINDE l ON l.ID_BRINDE = b.ID_BRINDE "
+                        "WHERE b.DATA >= ? AND b.DATA < ? AND b.DATACANCELAMENTO IS NULL AND b.ID_CLIENTE IS NOT NULL "
+                        "AND b.ID_PROMOTOR IS NOT NULL AND b.TIPOCLIENTE = 'CLIENTE' GROUP BY 1, 2, 3, 4, 5, 6", (de, ate))
+                    if pr in com_comissao]
+                promotores = [(i, " ".join(str(n or "").split()) or None, int(ina or 0)) for i, n, ina in bd.consulta(
+                    "SELECT ID_PROMOTOR, NOME, COALESCE(INATIVO, 0) FROM PROMOTORES")]
+                dados.update(comissoes_promotores=linhas, comissoes_percentuais_promotores=percentuais_promotores,
+                             promotores=promotores)
+            except Exception as e:
+                log.warning("não deu para ler a comissão dos promotores (a aba Comissão fica só com a das vendas): %s", e)
+                comissao_promotores_erro = str(e)[:300]
             # As devoluções nota a nota (página Devoluções), também à parte. O número e a série vazios viram nulo.
             self.estado["etapa"] = "Lendo as notas de devolução"
             devolucoes_notas_erro = None
@@ -755,6 +830,7 @@ class Cache:
             *([("parcelas_erro", parcelas_erro)] if parcelas_erro else []),
             *([("brindes_erro", brindes_erro)] if brindes_erro else []),
             *([("comissao_erro", comissao_erro)] if comissao_erro else []),
+            *([("comissao_promotores_erro", comissao_promotores_erro)] if comissao_promotores_erro else []),
             *([("devolucoes_notas_erro", devolucoes_notas_erro)] if devolucoes_notas_erro else []),
             *([("bloqueio_erro", bloqueio_erro)] if bloqueio_erro else []),
             *([("cnpj_erro", cnpj_erro)] if cnpj_erro else []),

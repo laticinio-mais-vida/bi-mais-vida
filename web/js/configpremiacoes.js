@@ -2,7 +2,7 @@
 // pesos, meta do mix, prêmio da inadimplência e as metas de todo mês de clientes novos e de reativação); as regras dos
 // supervisores (as faixas, a trava, o bônus, o desconto pelo vencido, os dias sem comprar da reativação, os produtos
 // fora do mix e os dias de atraso da inadimplência); as metas de um supervisor num mês; os motivos dos brindes que
-// descontam da comissão; e, em "Acesso por usuário", as abas e os quadros de supervisor que cada visualizador vê (os
+// descontam da comissão e quem recebe a comissão de cada promotor; e, em "Acesso por usuário", as abas e os quadros de supervisor que cada visualizador vê (os
 // vendedores dele, em todas as páginas, ficam em Usuários; aqui só aparecem, para avisar do quadro que ficaria de fora).
 // Tudo vale depois de Salvar; as regras, para todos os meses.
 import { api, esc, fmt, icone, toast } from "./util.js";
@@ -83,8 +83,16 @@ function folhas(o, prefixo = "", saida = {}) {
   return saida;
 }
 
+// A ligação dos promotores é uma lista em ordem de promotor: para contar, vira {promotor: vendedor}, senão ligar um
+// promotor de código baixo empurraria os outros e contaria uma alteração por linha.
+function paraContar(cfg) {
+  const x = clone(cfg);
+  if (x.comissao?.promotores) x.comissao.promotores = Object.fromEntries(x.comissao.promotores.map((p) => [p.promotor, p.vendedor]));
+  return x;
+}
+
 function contarAlteracoesRegras() {
-  const a = folhas(rasc), b = folhas(orig);
+  const a = folhas(paraContar(rasc)), b = folhas(paraContar(orig));
   let n = 0;
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!Object.is(a[k], b[k])) n++;
   return n;
@@ -153,7 +161,7 @@ function ligarPadrao(alvo) {
     const metasMes = rasc.supervisores.metas_mes;
     rasc = clone(dados.padrao);
     rasc.supervisores.metas_mes = metasMes; // as metas trocadas em cada mês ficam
-    toast("Padrão aplicado (faixas dos vendedores, supervisores, regras e brindes da comissão); as metas de cada mês ficam. Confira e salve");
+    toast("Padrão aplicado (faixas dos vendedores, supervisores, regras, brindes da comissão e promotores); as metas de cada mês ficam. Confira e salve");
     renderSecao();
   });
 }
@@ -395,19 +403,45 @@ function secaoRegras(alvo) {
 }
 
 // ======================================================================================
-// Comissão: os brindes que descontam
+// Comissão: os brindes que descontam e quem recebe a comissão de cada promotor
 // ======================================================================================
 function secaoComissao(alvo) {
   const c = rasc.comissao;
+  const recebe = Object.fromEntries(c.promotores.map((x) => [x.promotor, x.vendedor]));
+  const vendedores = dados.vendedores_comissao || [];
+  const opcoes = (p) => {
+    const atual = recebe[p.id];
+    const lista = vendedores.map((v) => `<option value="${v.id}"${v.id === atual ? " selected" : ""}>${esc(v.nome)}${v.estado ? ` (${esc(v.estado)})` : ""}${v.inativo ? " · inativo" : ""}</option>`);
+    if (atual != null && !vendedores.some((v) => v.id === atual)) {
+      lista.unshift(`<option value="${atual}" selected>Vendedor ${atual} (fora das equipes BA e ES)</option>`);
+    }
+    return `<option value="">— não entra —</option>${lista.join("")}`;
+  };
+  const linhas = (dados.promotores || []).map((p) => `<tr>
+      <td class="esq">${esc(p.nome)} <small class="fraco">${p.id}</small>${p.inativo ? ` <span class="chip">inativo</span>` : ""}</td>
+      <td>${p.comissao_12m ? fmt.moeda2(p.comissao_12m) : "—"}</td>
+      <td><label class="campo"><select data-promotor="${p.id}" aria-label="Quem recebe a comissão de ${esc(p.nome)}">${opcoes(p)}</select></label></td></tr>`).join("");
   alvo.innerHTML = `
   <section class="cartao secao entra" style="--i:1">
     <div class="cartao-cab"><div><h2>${icone("moeda")}Comissão dos vendedores</h2>
       <p class="sub">A comissão das vendas é a que o ERP gravou em cada venda (o % do vendedor para o produto no dia da
-        venda). Dela saem todas as devoluções do mês e os brindes dos motivos marcados abaixo, × o % de hoje da tabela do
-        ERP. Os % de cada vendedor e produto ficam no ERP: para mudar um %, mude lá. Entram só as equipes BA e ES.</p></div></div>
+        venda); a de promotor, o valor de cada item × o % do promotor gravado nele. Delas saem todas as devoluções do mês e os brindes
+        dos motivos marcados abaixo, × o % de hoje da tabela do ERP. Os % de cada vendedor, promotor e produto ficam no ERP:
+        para mudar um %, mude lá. Entram só as equipes BA e ES.</p></div></div>
     <h3 class="pr-config-tit">Brindes que descontam da comissão <small class="fraco">padrão: danificado (10, 11 e 12) e vencido (16); as devoluções descontam todas</small></h3>
     <div class="pr-config-motivos">
       ${dados.motivos.map((m) => `<label><input type="checkbox" data-motivo-com="${m.id}"${c.motivos_brindes.includes(m.id) ? " checked" : ""}>${m.id} · ${esc(m.nome)}</label>`).join("")}
+    </div>
+    <h3 class="pr-config-tit">Comissão como promotor <small class="fraco">quem recebe a comissão que o ERP grava para cada promotor (o ERP não liga o promotor ao vendedor); promotor sem vendedor não entra</small></h3>
+    <p class="sub">A comissão dividida usa o promotor da venda: quem passa um cliente para a central continua ganhando, como
+      "… Venda Call Center", nas vendas da central a ele. As promotoras também entram aqui. Padrão: os "… Venda Call
+      Center" de cada vendedor e as promotoras Jamille e Michele.</p>
+    ${dados.sem_comissao_promotores ? `<div class="aviso">${icone("info")}<span>A comissão de promotor ainda não chegou do computador da empresa: os nomes e os valores do último ano aparecem depois da próxima atualização.</span></div>` : ""}
+    <div class="tabela-rolagem">
+      <table class="dados pr-config-prom">
+        <thead><tr><th>Promotor no ERP</th><th>Comissão no último ano</th><th>Recebe</th></tr></thead>
+        <tbody>${linhas || `<tr><td class="esq" colspan="3">Nenhum promotor com comissão.</td></tr>`}</tbody>
+      </table>
     </div>
     ${rodapePadrao()}
   </section>`;
@@ -415,6 +449,13 @@ function secaoComissao(alvo) {
     const id = Number(cx.dataset.motivoCom);
     c.motivos_brindes = cx.checked ? [...new Set([...c.motivos_brindes, id])].sort((a, b) => a - b)
       : c.motivos_brindes.filter((m) => m !== id);
+    atualizarBarra();
+  }));
+  alvo.querySelectorAll("[data-promotor]").forEach((sel) => sel.addEventListener("change", () => {
+    const p = Number(sel.dataset.promotor);
+    const outros = c.promotores.filter((x) => x.promotor !== p);
+    c.promotores = (sel.value === "" ? outros : [...outros, { promotor: p, vendedor: Number(sel.value) }])
+      .sort((a, b) => a.promotor - b.promotor);
     atualizarBarra();
   }));
   ligarPadrao(alvo);

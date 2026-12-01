@@ -1,7 +1,7 @@
 """A tabela de cada aba da página Premiações em PDF (fpdf2), em A4 deitado:
 - Vendedores: a tabela da premiação (a mesma que vira imagem para o WhatsApp), com as faixas no cabeçalho;
 - Supervisores: a tabela dos indicadores de cada quadro, com as parcelas e o valor a receber;
-- Comissão: a tabela da comissão de cada vendedor, com os totais por estado no cabeçalho.
+- Comissão: a tabela da comissão de cada vendedor (das vendas e como promotor), com os totais por estado no cabeçalho.
 Só as tabelas (decisão do usuário): sem a conta passo a passo dos supervisores, as listas de clientes ou o detalhe por
 produto da comissão. As observações da página vão no fim. Os dados vêm prontos de bi/premiacoes.py
 (Premiacoes.calcular), já com o acesso de quem baixa; o PDF não mostra códigos internos do ERP, só nomes.
@@ -28,9 +28,9 @@ COL_VENDEDORES = [("Vendedor", 70, "L"), ("Estado", 16, "C"), ("Meta clientes", 
                   ("% da meta", 24, "R"), ("Faixa", 18, "C"), ("Prêmio", 30, "R"), ("Próxima faixa", 65, "L")]
 COL_SUPERVISOR = [("Indicador", 92, "L"), ("Realizado", 36, "R"), ("Meta", 40, "R"), ("Alcance", 36, "R"),
                   ("Faixa", 30, "C"), ("Parcela", 39, "R")]
-COL_COMISSAO = [("Vendedor", 58, "L"), ("Estado", 14, "C"), ("Vendido", 28, "R"), ("Comissão das vendas", 28, "R"),
-                ("% médio", 18, "R"), ("Devolvido", 26, "R"), ("- Comissão", 22, "R"), ("Brindes", 24, "R"),
-                ("- Comissão", 22, "R"), ("A pagar", 33, "R")]
+COL_COMISSAO = [("Vendedor", 50, "L"), ("Estado", 13, "C"), ("Vendido", 27, "R"), ("Comissão das vendas", 27, "R"),
+                ("% médio", 16, "R"), ("Como promotor", 26, "R"), ("Devolvido", 25, "R"), ("- Comissão", 21, "R"),
+                ("Brindes", 23, "R"), ("- Comissão", 21, "R"), ("A pagar", 24, "R")]
 
 
 # --- formatos (os mesmos da página: web/js/util.js fmt) --------------------------------------------
@@ -340,21 +340,23 @@ def _comissao(doc, d: dict) -> None:
     estados = " · ".join(f"{e['estado']}: {_plural(e['vendedores'], 'vendedor', 'vendedores')}, {moeda(e['a_pagar'])}"
                          for e in d.get("por_estado") or [])
     _cabecalho(doc, f"Comissão dos vendedores · {mes_titulo(d)}",
-               [_situacao(d), f"A comissão das vendas a clientes, menos as devoluções e os brindes {brindes}. Só as "
-                "equipes BA e ES.", *([estados] if estados else [])],
-               ["Vendas: comissão gravada no ERP", f"Descontos: devoluções e brindes {brindes}",
+               [_situacao(d), f"A comissão das vendas a clientes e a de promotor, menos as devoluções e os brindes "
+                f"{brindes}. Só as equipes BA e ES.", *([estados] if estados else [])],
+               ["Vendas e promotor: o % gravado no ERP", f"Descontos: devoluções e brindes {brindes}",
                 "× o % de hoje da tabela do ERP"])
     if not d["vendedores"]:
         _vazio(doc, f"Nenhum vendedor das equipes BA e ES do seu acesso vendeu em {d['mes']['rotulo']}.")
         return
     traco = lambda v: moeda(v) if v else "—"  # noqa: E731
     desconto = lambda v: f"- {moeda(v)}" if v else "—"  # noqa: E731
-    sem_brindes = d.get("sem_brindes")
+    sem_brindes, sem_promotor = d.get("sem_brindes"), d.get("sem_comissao_promotores")
     linhas = [[v["nome"], v["estado"], moeda(v["vendido"]), moeda(v["comissao_vendas"]), pct(v["pct"], 2),
-               traco(v["devolvido"]), desconto(v["desc_devolucoes"]), "…" if sem_brindes else traco(v["brindes"]),
+               "…" if sem_promotor else traco(v.get("comissao_promotor")), traco(v["devolvido"]),
+               desconto(v["desc_devolucoes"]), "…" if sem_brindes else traco(v["brindes"]),
                desconto(v["desc_brindes"]), moeda(v["a_pagar"])] for v in d["vendedores"]]
     t = d["total"]
     _tabela(doc, COL_COMISSAO, linhas,
             [["Total", str(t["vendedores"]), moeda(t["vendido"]), moeda(t["comissao_vendas"]), pct(t["pct"], 2),
-              traco(t["devolvido"]), desconto(t["desc_devolucoes"]), "…" if sem_brindes else traco(t["brindes"]),
+              "…" if sem_promotor else traco(t.get("comissao_promotor")), traco(t["devolvido"]),
+              desconto(t["desc_devolucoes"]), "…" if sem_brindes else traco(t["brindes"]),
               desconto(t["desc_brindes"]), moeda(t["a_pagar"])]])

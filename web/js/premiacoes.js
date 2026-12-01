@@ -683,7 +683,8 @@ function renderComissao(d) {
   const vendas = kpi({
     i: 2, cor: "var(--s-fat)", ic: "recibo", rotulo: "Comissão das vendas", valor: fmt.moeda2(0), contar: t.comissao_vendas,
     meta: `sobre <b>${fmt.moeda(t.vendido)}</b> vendidos a clientes (${pctComissao(t.pct)} em média)`,
-    rodape: [["como o ERP gravou em cada venda", ""]],
+    rodape: [["+ como promotor", d.sem_comissao_promotores ? "…" : fmt.moeda2(t.comissao_promotor || 0)],
+      ["como o ERP gravou em cada venda", ""]],
   });
   const devolucoes = kpi({
     i: 3, cor: "var(--ruim-forte)", ic: "devolucao", rotulo: "Desconto das devoluções", valor: fmt.moeda2(0), contar: t.desc_devolucoes,
@@ -703,12 +704,14 @@ function renderComissao(d) {
 
 function tabelaComissao(d, i, brindes) {
   const t = d.total;
+  const promotor = (v) => (d.sem_comissao_promotores ? "…" : valorOuTraco(v.comissao_promotor));
   const linhas = d.vendedores.map((v, k) => `<tr style="--i:${k}" data-vendedor="${v.id}" title="Ver a comissão por produto">
       <td class="rotulo">${esc(v.nome)}</td>
       <td class="centro">${esc(v.estado)}</td>
       <td>${fmt.moeda2(v.vendido)}</td>
       <td>${fmt.moeda2(v.comissao_vendas)}</td>
       <td>${pctComissao(v.pct)}</td>
+      <td>${promotor(v)}</td>
       <td>${valorOuTraco(v.devolvido)}</td>
       <td class="pr-desc">${desconto(v.desc_devolucoes)}</td>
       <td>${d.sem_brindes ? "…" : valorOuTraco(v.brindes)}</td>
@@ -721,14 +724,14 @@ function tabelaComissao(d, i, brindes) {
         <div class="rt">Comissão dos vendedores · ${esc(d.mes.rotulo)}</div>
         <div class="rs">${d.situacao === "final" ? "Mês fechado" : "Prevista (mês em andamento)"} · dados até ${fmt.semana(d.data_ref)}, ${fmt.data(d.data_ref)}</div>
       </div>
-      <div class="rl"><span>Vendas: comissão gravada no ERP</span><span>Descontos: devoluções e brindes ${esc(brindes)}</span></div>
+      <div class="rl"><span>Vendas e promotor: o % gravado no ERP</span><span>Descontos: devoluções e brindes ${esc(brindes)}</span></div>
     </div>
     <table class="relatorio-tabela pr-tabela pr-com">
       <thead><tr><th>Vendedor</th><th>Estado</th><th>Vendido</th><th>Comissão das vendas</th><th>% médio</th>
-        <th>Devolvido</th><th>− Comissão</th><th>Brindes</th><th>− Comissão</th><th class="total">A pagar</th></tr></thead>
+        <th>Como promotor</th><th>Devolvido</th><th>− Comissão</th><th>Brindes</th><th>− Comissão</th><th class="total">A pagar</th></tr></thead>
       <tbody>${linhas}</tbody>
       <tfoot><tr><td class="rotulo">Total</td><td class="centro">${t.vendedores}</td><td>${fmt.moeda2(t.vendido)}</td>
-        <td>${fmt.moeda2(t.comissao_vendas)}</td><td>${pctComissao(t.pct)}</td><td>${valorOuTraco(t.devolvido)}</td>
+        <td>${fmt.moeda2(t.comissao_vendas)}</td><td>${pctComissao(t.pct)}</td><td>${promotor(t)}</td><td>${valorOuTraco(t.devolvido)}</td>
         <td class="pr-desc">${desconto(t.desc_devolucoes)}</td><td>${d.sem_brindes ? "…" : valorOuTraco(t.brindes)}</td>
         <td class="pr-desc">${desconto(t.desc_brindes)}</td><td class="total${t.a_pagar < 0 ? " pr-neg" : ""}">${fmt.moeda2(t.a_pagar)}</td></tr></tfoot>
     </table>`;
@@ -737,7 +740,7 @@ function tabelaComissao(d, i, brindes) {
   <section class="cartao secao entra" style="--i:${i}">
     <div class="cartao-cab">
       <div><h3>${icone("moeda")}Comissão dos vendedores</h3>
-        <p class="sub">Comissão das vendas a clientes − devoluções − brindes ${esc(brindes)} · clique num vendedor para ver por produto</p></div>
+        <p class="sub">Comissão das vendas a clientes + como promotor − devoluções − brindes ${esc(brindes)} · clique num vendedor para ver por produto</p></div>
       <div class="acoes-relatorio">
         <button class="btn" data-captura="copiar" data-arquivo="${arquivo}" title="Copia a tabela como imagem para colar no WhatsApp">${icone("disco")}Copiar imagem</button>
         <button class="btn icone" data-captura="baixar" data-arquivo="${arquivo}" title="Baixar a tabela como imagem (PNG)">${icone("abaixo")}</button>
@@ -775,6 +778,38 @@ function detalheComissao(d, i, entrar = true) {
       <td class="pr-desc">${desconto(p.desc_devolucoes + p.desc_brindes)}</td>
       <td class="total${p.liquido < -0.005 ? " pr-neg" : ""}">${fmt.moeda2(p.liquido)}</td></tr>`;
   }).join("");
+  // As vendas dele (só a tabela por produto) e, à parte, como promotor: o "A pagar" soma os dois líquidos.
+  const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
+  const vendas = {
+    devolvido: soma(v.produtos, (p) => p.devolvido), brindes: soma(v.produtos, (p) => p.brindes),
+    desc: soma(v.produtos, (p) => p.desc_devolucoes + p.desc_brindes), liquido: soma(v.produtos, (p) => p.liquido),
+  };
+  const promotores = v.promotores || [];
+  const liqPromotor = soma(promotores, (p) => p.liquido);
+  const neg = (x) => (x < -0.005 ? " pr-neg" : "");
+  const linhasPromotor = promotores.map((p) => `<tr>
+      <td class="esq">${esc(p.nome)}${p.sem_pct ? ` <span class="pr-sem-pct" data-tt="${esc(`<div class='tt-t'>Sem % na tabela</div>${fmt.moeda2(p.sem_pct)} em devoluções e brindes de produtos sem % de comissão do promotor na tabela do ERP não descontam.`)}">sem % na tabela</span>` : ""}</td>
+      <td>${valorOuTraco(p.vendido)}</td>
+      <td>${p.vendido ? pctComissao(p.pct) : "—"}</td>
+      <td>${valorOuTraco(p.comissao)}</td>
+      <td>${valorOuTraco(p.devolvido)}</td>
+      <td>${valorOuTraco(p.brindes)}</td>
+      <td class="pr-desc">${desconto(p.desc_devolucoes + p.desc_brindes)}</td>
+      <td class="total${neg(p.liquido)}">${fmt.moeda2(p.liquido)}</td></tr>`).join("");
+  const blocoPromotor = !promotores.length ? "" : `
+    <h4 class="pr-det-tit">${icone("pessoas")}Como promotor <small class="fraco">o valor de cada item × o % do promotor ligado a ${esc(v.nome)} (clientes passados à central, promotora), nas vendas de outro vendedor; descontos × o % de hoje do promotor</small></h4>
+    <div class="tabela-rolagem">
+      <table class="dados pr-com-prod">
+        <thead><tr><th>Promotor no ERP</th><th>Vendido</th><th>% médio</th><th>Comissão</th><th>Devolvido</th><th>Brindes</th>
+          <th>− Descontos</th><th>Líquido</th></tr></thead>
+        <tbody>${linhasPromotor}</tbody>
+      </table>
+    </div>
+    <div class="pr-conta">
+      <div class="passo"><span>Vendas de ${esc(v.nome)} (líquido)</span><em></em><b class="${neg(vendas.liquido).trim()}">${fmt.moeda2(vendas.liquido)}</b></div>
+      <div class="passo"><span>Como promotor (líquido)</span><em>+</em><b class="${neg(liqPromotor).trim()}">${fmt.moeda2(liqPromotor)}</b></div>
+      <div class="passo total"><span>A pagar</span><em>=</em><b class="${neg(v.a_pagar).trim()}">${fmt.moeda2(v.a_pagar)}</b></div>
+    </div>`;
   return `
   <section class="cartao secao${entrar ? " entra" : ""}" style="--i:${i}" id="p-com-det">
     <div class="cartao-cab">
@@ -786,12 +821,13 @@ function detalheComissao(d, i, entrar = true) {
       <table class="dados pr-com-prod">
         <thead><tr><th>Produto</th><th>Vendido</th><th>% médio</th><th>Comissão</th><th>Devolvido</th><th>Brindes</th>
           <th>% da tabela</th><th>− Descontos</th><th>Líquido</th></tr></thead>
-        <tbody>${linhas || `<tr><td class="esq" colspan="9">Nenhum movimento no mês.</td></tr>`}</tbody>
-        <tfoot><tr><td class="esq">Total de ${esc(v.nome)}</td><td>${fmt.moeda2(v.vendido)}</td><td>${pctComissao(v.pct)}</td>
-          <td>${fmt.moeda2(v.comissao_vendas)}</td><td>${valorOuTraco(v.devolvido)}</td><td>${valorOuTraco(v.brindes)}</td><td></td>
-          <td class="pr-desc">${desconto(v.desc_devolucoes + v.desc_brindes)}</td><td class="total${v.a_pagar < 0 ? " pr-neg" : ""}">${fmt.moeda2(v.a_pagar)}</td></tr></tfoot>
+        <tbody>${linhas || `<tr><td class="esq" colspan="9">Nenhuma venda, devolução ou brinde dele no mês.</td></tr>`}</tbody>
+        <tfoot><tr><td class="esq">${promotores.length ? "Vendas" : "Total"} de ${esc(v.nome)}</td><td>${fmt.moeda2(v.vendido)}</td><td>${pctComissao(v.pct)}</td>
+          <td>${fmt.moeda2(v.comissao_vendas)}</td><td>${valorOuTraco(vendas.devolvido)}</td><td>${valorOuTraco(vendas.brindes)}</td><td></td>
+          <td class="pr-desc">${desconto(vendas.desc)}</td><td class="total${neg(promotores.length ? vendas.liquido : v.a_pagar)}">${fmt.moeda2(promotores.length ? vendas.liquido : v.a_pagar)}</td></tr></tfoot>
       </table>
     </div>
+    ${blocoPromotor}
   </section>`;
 }
 
@@ -815,12 +851,18 @@ function comoComissao(d, i) {
           <li><b>Comissão das vendas:</b> a que o ERP gravou em cada item de venda a cliente não cancelada: o valor do item
             × o % do vendedor para o produto no dia da venda. Mudar a tabela depois não muda o que já foi vendido; venda feita
             antes de o produto ter % na tabela fica sem comissão.</li>
+          <li><b>+ Como promotor:</b> o promotor da venda serve para a comissão dividida (quem passa um cliente para a
+            central continua ganhando, como "Samira - Venda Call Center", nas vendas da central a esse cliente) e para as
+            promotoras. É o valor de cada item × o % do promotor gravado nele, a mesma conta do relatório de comissão do ERP
+            que o RH paga. Cada promotor é ligado ao vendedor que recebe em Premiações › Configurar › Comissão (o ERP não
+            tem essa ligação); promotor sem ligação não entra.</li>
           <li><b>− Devoluções:</b> todas as devoluções não canceladas do mês (todos os motivos, pela data de entrada), do
-            vendedor que está na devolução, × o % de hoje da tabela para o produto.</li>
-          <li><b>− Brindes:</b> os brindes do mês com motivo ${motivos}, × o % de hoje da tabela. Os motivos ficam em
-            Premiações › Configurar › Comissão.</li>
-          <li><b>A pagar:</b> a comissão das vendas menos os dois descontos. Fica negativa quando as devoluções do mês passam
-            da comissão.</li>
+            vendedor que está na devolução, × o % de hoje da tabela para o produto; e as que têm o promotor dele, × o % de
+            hoje do promotor.</li>
+          <li><b>− Brindes:</b> os brindes do mês com motivo ${motivos}, × o % de hoje da tabela (do vendedor, ou do
+            promotor nos brindes com o promotor dele). Os motivos ficam em Premiações › Configurar › Comissão.</li>
+          <li><b>A pagar:</b> a comissão das vendas mais a de promotor, menos os dois descontos. Fica negativa quando as
+            devoluções do mês passam da comissão.</li>
         </ol>
         <h4>Bom saber</h4>
         <ul class="metodo-passos">

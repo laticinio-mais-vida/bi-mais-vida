@@ -552,6 +552,17 @@ todos os meses com dados, mesmo sem META.
 - Na devolução, o ERP grava só o %, às vezes 0, e não o valor. O brinde não tem %.
 - No cadastro do vendedor, as equipes BA e ES ganham comissão sobre a venda. O Edir e os terceiros ganham sobre o
   recebimento e ficam fora da aba.
+- **Comissão de promotor (conferido no ERP em 01/12/2026):** cada item de venda também grava o % e o valor do promotor
+  da venda (`LISTAVENDA.COMISSAOPROMOTOR` e `VALORCOMISSAOPROMOTOR`), pela tabela de promotores (`CONFIGCOMISSAOVENDEDOR`,
+  linhas de promotor). A empresa usa o promotor para a **comissão dividida**: quem passa um cliente para a central continua
+  ganhando, como "SAMIRA - VENDA CALL CENTER", nas vendas que a central (Lorena no ES, Thais na BA) faz a ele. A central
+  fica com metade do % na tabela dela. O relatório de comissão do ERP (o que o RH paga) traz essa parte em linhas
+  "… PROMOTOR", e o valor bate no centavo com o valor de cada item × o % do promotor gravado nele (out/26: Samira
+  R$ 230,32, Ricardo EU R$ 233,84, Jamille R$ 999,45, Michele R$ 998,83; só o Antonio não bateu: R$ 162,64 no relatório
+  × R$ 163,57 pela conta, sem causa achada no ERP). Na tabela do ERP, a maioria desses promotores está com o % cheio do vendedor, não a metade: é o que o
+  ERP grava e o RH paga. A tabela de promotores tem pares promotor × produto repetidos (Michele: 13, com 0% e 1,5%); vale
+  o maior, que é o que o ERP põe nas vendas. O ERP não liga o promotor ao vendedor (nem por usuário, código, CPF ou
+  funcionário): a ligação fica em Configurar.
 
 **A conta:**
 1. **Comissão das vendas:** a que o ERP gravou em cada item de venda a cliente não cancelada. Mudar a tabela depois não
@@ -561,18 +572,30 @@ todos os meses com dados, mesmo sem META.
    que está na devolução, × o **% de hoje** da tabela para o produto.
 3. **− Brindes:** os brindes do mês com os motivos escolhidos, × o % de hoje da tabela. O padrão é 10, 11 e 12
    ("BRINDE – DANIFICADO…") e 16 ("BRINDE – VENCIDO").
-4. **A pagar** = comissão das vendas − os dois descontos. Fica negativo quando as devoluções do mês passam da comissão.
+4. **+ Como promotor:** o valor de cada item × o % do promotor gravado nele, nas vendas a cliente não canceladas dos
+   promotores ligados ao vendedor (Configurar › Comissão). Não é o valor de comissão que o ERP grava para o promotor
+   (`VALORCOMISSAOPROMOTOR`): o % vem certo, mas esse valor às vezes não (zero, ou 1/6 do certo, uns 10 itens por mês;
+   em nov/26, Waldrey R$ 10,73 gravados × R$ 54,52 pela conta), e o relatório do ERP também faz valor × %. Dela saem as devoluções e os brindes com aquele promotor, pelas mesmas regras
+   (todas as devoluções, os brindes dos motivos escolhidos), × o % de hoje do promotor. Promotor sem ligação não entra.
+5. **A pagar** = comissão das vendas + a de promotor − os descontos. Fica negativo quando as devoluções do mês passam da
+   comissão.
 
 Só entram vendas, devoluções e brindes de cliente: venda a funcionário, fornecedor ou produtor não tem comissão no ERP.
-Devolução ou brinde de um produto sem % na tabela do vendedor não desconta; a aba avisa e marca o produto.
+Devolução ou brinde de um produto sem % na tabela do vendedor (ou do promotor) não desconta; a aba avisa e marca o produto.
+Quando o próprio vendedor vende ao cliente com o promotor dele (aconteceu com Rubens e Waldrey), o ERP grava as duas
+comissões, e as duas entram.
 
 **Na tela:**
-- **Cartões:** o total a pagar, por estado; a comissão das vendas e o % médio; o desconto das devoluções; o dos brindes.
-- **Tabela por vendedor:** vira imagem para o WhatsApp (Copiar imagem).
-- **Comissão por produto:** do vendedor escolhido (ou clicado na tabela), com o % médio gravado e o % de hoje da tabela.
+- **Cartões:** o total a pagar, por estado; a comissão das vendas, o % médio e a de promotor; o desconto das
+  devoluções; o dos brindes.
+- **Tabela por vendedor:** com a coluna "Como promotor"; vira imagem para o WhatsApp (Copiar imagem).
+- **Comissão por produto:** do vendedor escolhido (ou clicado na tabela), com o % médio gravado e o % de hoje da tabela;
+  abaixo, "Como promotor" (um resumo por promotor ligado a ele) e a soma até o a pagar.
 
-A comissão vem de duas tabelas novas do cache (`comissoes_vendas` e `comissoes_percentuais`). Enquanto o computador da
-empresa não manda os dados com elas (código anterior), a aba avisa que a comissão ainda não chegou.
+A comissão vem de duas tabelas do cache (`comissoes_vendas` e `comissoes_percentuais`). Enquanto o computador da
+empresa não manda os dados com elas (código anterior), a aba avisa que a comissão ainda não chegou. A de promotor vem de
+outro grupo (`comissoes_promotores`, com as vendas, devoluções e brindes que têm promotor; `comissoes_percentuais_promotores`;
+`promotores`, os nomes): sem ele, a aba sai só com a comissão das vendas e avisa.
 
 ### Configurar (Premiações)
 
@@ -590,8 +613,10 @@ valem para **todos os meses**: mudar uma faixa ou um peso recalcula também os m
 - **Metas dos supervisores:** para o mês escolhido e cada supervisor, a meta automática de faturamento, de clientes, de
   novos e de reativação e um campo para trocá-la naquele mês (0 = sem meta; apagar volta à automática). A meta trocada
   aparece marcada como "ajustada" no quadro.
-- **Comissão:** os motivos dos brindes que descontam da comissão (as devoluções descontam todas). Os % de cada vendedor
-  e produto ficam no ERP.
+- **Comissão:** os motivos dos brindes que descontam da comissão (as devoluções descontam todas) e quem recebe a
+  comissão de cada promotor do ERP (a lista mostra os ligados, os do padrão e os com comissão no último ano; "não
+  entra" tira o promotor). O padrão liga os "… VENDA CALL CENTER" de cada vendedor e as promotoras Jamille e Michele. Os %
+  de cada vendedor, promotor e produto ficam no ERP.
 - **Acesso por usuário:** como as "Abas por usuário" de Metas: para cada visualizador, se vê a página, quais abas
   (Vendedores, Supervisores, Comissão) e, com a aba Supervisores, quais quadros (Marcos, Ronaldo, Valdirene). Fica no
   cadastro da pessoa (coluna `premiacoes`, migração 041), não nas regras: salvar só o acesso não grava uma versão nova das
@@ -2157,7 +2182,7 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `bi/metas.py` | cálculo das visões |
 | `bi/projecoes.py` | projeção do faturamento bruto (modelo, faixa e filtros da página Projeções) |
 | `bi/sugestao.py` | página Sugestão de Metas: a conta das páginas de sugestão do Power BI, os faturamentos das áreas, as regras da página (tabela regras), o resumo dos vendedores, a ferramenta do Assistente e a aba de aprovação das metas |
-| `bi/premiacoes.py` | página Premiações: o prêmio de cada vendedor (faixas sobre a META CLIENTE) e de cada supervisor (os regulamentos de nov/2026: parcelas por indicador, trava, bônus e desconto pelo vencido), a comissão dos vendedores (a gravada no ERP − devoluções − brindes), as regras da página (tabela regras) e as metas dos supervisores |
+| `bi/premiacoes.py` | página Premiações: o prêmio de cada vendedor (faixas sobre a META CLIENTE) e de cada supervisor (os regulamentos de nov/2026: parcelas por indicador, trava, bônus e desconto pelo vencido), a comissão dos vendedores (a gravada no ERP, das vendas e como promotor, − devoluções − brindes), as regras da página (tabela regras) e as metas dos supervisores |
 | `bi/devolucoes.py` | página Devoluções: o que voltou na entrega (nota a nota) e o vencido e danificado no cliente por causa e responsável, a comparação com a média dos 6 meses anteriores, os produtos, segmentos, frequência de visita e clientes, a tabela dos vendedores e os dados do Parecer (blocos dos vendedores, limites dos produtos e rankings) |
 | `bi/parecer_pdf.py` | o Parecer de Devoluções em PDF (fpdf2), no formato do documento de antes, e o zip com as pastas BA, ES e TERCEIRIZADOS |
 | `bi/aprovacao.py` | metas aprovadas (tabela metas_aprovadas): a distribuição do volume pelo R$ aprovado e as planilhas de metas com as aprovadas por cima, que a Calculadora lê, e a diferença de um ajuste de volume somada na aprovada |

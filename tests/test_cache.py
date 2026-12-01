@@ -28,10 +28,11 @@ class TestPedidosNoCache(unittest.TestCase):
 
     def cache(self, pedidos=True, extras=False, rede=True, credito=True, parcelas=True, carteira=True,
               brindes=True, comissao=True, pedidos_detalhe=True, devolucoes_notas=True, bloqueios=True,
-              cnpj=True) -> Path:
+              cnpj=True, comissao_promotores=True) -> Path:
         calc = criar_calc(self.pasta, pedidos=pedidos, extras=extras, rede=rede, credito=credito, parcelas=parcelas,
                           carteira=carteira, brindes=brindes, comissao=comissao, pedidos_detalhe=pedidos_detalhe,
-                          devolucoes_notas=devolucoes_notas, bloqueios=bloqueios, cnpj=cnpj)
+                          devolucoes_notas=devolucoes_notas, bloqueios=bloqueios, cnpj=cnpj,
+                          comissao_promotores=comissao_promotores)
         calc.cache._con.close()
         return self.pasta / "cache.duckdb"
 
@@ -114,6 +115,36 @@ class TestPedidosNoCache(unittest.TestCase):
         with self.assertRaises(ValueError) as e:
             Cache.conferir(arquivo)
         self.assertIn("comissoes_percentuais", str(e.exception))
+
+    def test_comissao_promotores_opcional(self):
+        # sem a comissão de promotor (PC com o código anterior): vale, a comissão das vendas continua, e o PC extrai de
+        # novo uma vez para trazê-la; se a leitura falhou, espera a próxima cópia
+        arquivo = self.cache(comissao_promotores=False)
+        Cache.conferir(arquivo)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        os.utime(banco, (time.time() - 3600, time.time() - 3600))
+        ini = configparser.ConfigParser()
+        ini.read_dict({"cache": {"arquivo": arquivo.name}, "banco": {"arquivo": str(banco)}})
+        con = duckdb.connect(str(arquivo))
+        con.execute("UPDATE info SET valor = ? WHERE chave = 'banco_mtime'", [str(time.time())])
+        con.close()
+        c = Cache(ini, self.pasta)
+        self.assertEqual((c.sem_comissao_promotores, c.sem_comissao, c.desatualizado()), (True, False, True))
+        c.info["comissao_promotores_erro"] = "Column unknown VALORCOMISSAOPROMOTOR"
+        self.assertFalse(c.desatualizado())
+        c._con.close()
+        con = duckdb.connect(str(arquivo))
+        con.execute("CREATE TABLE promotores (id INTEGER, nome VARCHAR)")
+        con.close()
+        with self.assertRaises(ValueError) as e:
+            Cache.conferir(arquivo)
+        self.assertIn("promotores", str(e.exception))
+        arquivo.unlink()
+        self.cache()
+        c = Cache(ini, self.pasta)
+        self.assertFalse(c.sem_comissao_promotores)
+        c._con.close()
 
     def test_devolucoes_notas_opcionais(self):
         # sem as devoluções nota a nota (PC com o código anterior): vale, e o PC extrai de novo uma vez para trazê-las;
