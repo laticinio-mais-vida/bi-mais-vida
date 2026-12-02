@@ -23,13 +23,15 @@ import { montarManejo, recarregarManejo } from "./manejo.js";
 import { montarConfigManejo, configManejoTemAlteracoes } from "./configmanejo.js";
 import { montarCrm, recarregarCrm } from "./crm.js";
 import { montarConfigCrm, configCrmTemAlteracoes } from "./configcrm.js";
+import { montarInadimplencia, recarregarInadimplencia } from "./inadimplencia.js";
 import { montarUsuarios, usuariosTemAlteracoes } from "./usuarios.js";
 import { ligarMenuUsuario, mostrarUsuario } from "./conta.js";
 import { ligarLateral, marcarPagina, mostrarPaginas } from "./lateral.js";
 import { ligarAvisos } from "./avisos.js";
 
 const app = { opcoes: null, estado: null, rota: null, montadas: new Set(), remontar: new Set(), usuario: null, dados: {} };
-const PAGINAS_DE_DADOS = ["metas", "projecoes", "sugestao", "premiacoes", "devolucoes", "gestao", "credito", "manejo", "crm"];
+const PAGINAS_DE_DADOS = ["metas", "projecoes", "sugestao", "premiacoes", "devolucoes", "gestao", "credito", "manejo", "crm",
+  "inadimplencia"];
 
 const ehAdmin = () => app.usuario?.papel === "admin";
 
@@ -214,6 +216,12 @@ const PAGINAS = {
     pendente: configCrmTemAlteracoes,
     montar: (el) => montarConfigCrm(el, { aoSalvar: () => app.remontar.add("crm") }),
   },
+  inadimplencia: {
+    nome: "Inadimplência",
+    titulo: "Inadimplência",
+    montar: (el) => montarInadimplencia(el, { admin: ehAdmin(), subtitulo: (d) => subtitulo("inadimplencia", d) }),
+    recarregar: recarregarInadimplencia,
+  },
   usuarios: {
     titulo: "Usuários e acessos",
     fixo: "Quem entra no painel, quais páginas e quais vendedores cada pessoa vê",
@@ -240,6 +248,7 @@ const TEXTO_SUBTITULO = {
     ? `Lista de ${d.rodada.rotulo} · ${d.rodada.aberta ? `prazo ${fmt.dataCurta(d.rodada.prazo)}` : `prazo encerrado em ${fmt.dataCurta(d.rodada.prazo)}`}`
     : "Sugestões para a central e para inativação"),
   crm: (d) => `Nota de 0 a 100 · semestre de ${fmt.dataCurta(d.regras.periodo.ini)} a ${fmt.dataCurta(d.regras.periodo.fim)}`,
+  inadimplencia: (d) => `${{ geral: "Visão geral", cobranca: "Lista de cobrança", vendedores: "Vendedores", pagamento: "Pagamento" }[d.aba]} · ${d.modo === "titulos" ? "títulos em aberto vencidos" : "parcelas em aberto vencidas"} há mais de ${d.tolerancia} dias · posição de ${fmt.dataCurta(d.hoje)}`,
 };
 
 // O subtítulo do topo mostra o filtro e a data dos dados da página aberta.

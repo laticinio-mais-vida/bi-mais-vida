@@ -1,5 +1,6 @@
 // Gráficos em SVG desenhados à mão (sem bibliotecas): anel de progresso, corrida da meta, ranking, barras,
-// histórico com projeção, colunas de dois anos com uma linha num segundo eixo e colunas empilhadas por categoria.
+// histórico com projeção, colunas de dois anos com uma linha num segundo eixo, colunas empilhadas por categoria e
+// linhas por mês.
 import { esc, fmt, icone, MESES, STATUS, corStatus, mostrarTooltip, esconderTooltip, linhaTT, reduzMovimento } from "./util.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -441,14 +442,16 @@ export function colunasLinha(el, { meses, atual, anterior, linha, base = null, m
 // ---------- colunas empilhadas por categoria, num eixo só (página Devoluções) ----------
 // meses: os rótulos; series: [{ id, nome, cor }] na ordem da pilha (de baixo para cima); valores: um objeto por mês com
 // o valor de cada série ({ [id]: número }); formato: o valor na dica; eixo: o rótulo do eixo; extra(i): HTML a mais na
-// dica do mês i; destaque: o índice do mês em destaque. Uma fresta da cor do fundo separa as partes da coluna.
+// dica do mês i; destaque: o índice do mês em destaque; total: false tira a linha "Total" da dica (série única, ou partes
+// que somam sempre 100%); teto: o topo fixo do eixo (1 nas partes que somam 100%; sem ele, sai do maior valor). Uma
+// fresta da cor do fundo separa as partes da coluna.
 function topoRedondo(x, y, w, h, r) {
   const q = Math.max(0, Math.min(r, w / 2, h));
   return `M${x},${y + h}V${y + q}Q${x},${y} ${x + q},${y}H${x + w - q}Q${x + w},${y} ${x + w},${y + q}V${y + h}Z`;
 }
 
 export function colunasEmpilhadas(el, { meses, series, valores, formato = fmt.moedaC, eixo = fmt.eixo, extra = null,
-  destaque = null, rotulo = "Valores por mês", vazio = "Nada para mostrar." }) {
+  destaque = null, rotulo = "Valores por mês", vazio = "Nada para mostrar.", total = true, teto = null }) {
   let w = 0;
   const desenhar = () => {
     w = el.clientWidth;
@@ -463,11 +466,11 @@ export function colunasEmpilhadas(el, { meses, series, valores, formato = fmt.mo
       el.innerHTML = `<div class="vazio">${icone("grafico")}<p>${esc(vazio)}</p></div>`;
       return;
     }
-    const tk = ticks(Math.max(...totais) * 1.06, 4);
+    const tk = teto != null ? [0, 0.25, 0.5, 0.75, 1].map((p) => p * teto) : ticks(Math.max(...totais) * 1.06, 4);
     const yMax = tk[tk.length - 1];
     const banda = (W - m.e - m.d) / n;
     const xc = (i) => m.e + banda * (i + 0.5);
-    const y = (v) => H - m.b - (v / yMax) * (H - m.t - m.b);
+    const y = (v) => H - m.b - (Math.min(v, yMax) / yMax) * (H - m.t - m.b);
     const larg = Math.max(6, Math.min(34, banda * 0.56));
     const ap = el.dataset.desenhado ? "" : " cresce";
 
@@ -477,8 +480,10 @@ export function colunasEmpilhadas(el, { meses, series, valores, formato = fmt.mo
       s += `<line class="grade-l" x1="${m.e}" x2="${W - m.d}" y1="${y(v)}" y2="${y(v)}"/>`;
       s += `<text class="eixo-t" x="${m.e - 8}" y="${y(v) + 4}" text-anchor="end">${esc(eixo(v))}</text>`;
     });
+    // celular: um rótulo sim, outro não; com muitos meses (os 24 da Inadimplência), só os que cabem, e sempre o último
+    const passo = n > 14 ? Math.max(1, Math.ceil((n * 40) / (W - m.e - m.d))) : (curto && n > 8 ? 2 : 1);
     meses.forEach((r, i) => {
-      if (curto && n > 8 && i % 2 && i !== n - 1) return; // celular: um rótulo sim, outro não
+      if (passo > 1 && i !== n - 1 && (i % passo || n - 1 - i < passo)) return;
       s += `<text class="eixo-t" x="${xc(i)}" y="${H - 9}" text-anchor="middle">${esc(r)}</text>`;
     });
     valores.forEach((v, i) => {
@@ -509,7 +514,87 @@ export function colunasEmpilhadas(el, { meses, series, valores, formato = fmt.mo
       mira.setAttribute("x", m.e + banda * i);
       let html = `<div class="tt-t">${esc(meses[i])}</div>`;
       [...series].reverse().forEach((x) => { if ((valores[i][x.id] || 0) > 0) html += linhaTT(x.nome, formato(valores[i][x.id]), x.cor); });
-      html += linhaTT("Total", formato(totais[i]));
+      if (total) html += linhaTT("Total", formato(totais[i]));
+      if (extra) html += extra(i);
+      mostrarTooltip(html, ev.clientX, ev.clientY);
+    };
+    const sair = () => { el.classList.remove("ativo"); esconderTooltip(); };
+    const cap = el.querySelector(".captura");
+    cap.addEventListener("mousemove", mover);
+    cap.addEventListener("mouseleave", sair);
+  };
+  desenhar();
+  el._redesenhar = desenhar;
+  if (el._ro) el._ro.disconnect();
+  el._ro = new ResizeObserver(() => { if (Math.abs(el.clientWidth - w) > 4) desenhar(); });
+  el._ro.observe(el);
+}
+
+// ---------- linhas por mês, num eixo só que começa no zero (página Inadimplência) ----------
+// meses: os rótulos; series: [{ id, nome, cor }]; valores: um objeto por mês com o valor de cada série ({ [id]: número
+// ou null, que interrompe a linha }); formato: o valor na dica; eixo: o rótulo do eixo; extra(i): HTML a mais na dica do
+// mês i; destaque: o índice do mês em destaque.
+export function linhas(el, { meses, series, valores, formato = fmt.num, eixo = fmt.num, extra = null, destaque = null,
+  rotulo = "Valores por mês", vazio = "Nada para mostrar." }) {
+  let w = 0;
+  const desenhar = () => {
+    w = el.clientWidth;
+    const tela = el.closest(".tela-cheia");
+    const W = Math.max(300, el.clientWidth);
+    const curto = W < 560;
+    const H = tela ? Math.max(340, Math.min(820, tela.clientHeight - 250)) : (curto ? 240 : 290);
+    const m = { e: curto ? 44 : 56, d: 14, t: 14, b: 30 };
+    const n = meses.length;
+    const tem = (v) => v != null && isFinite(v);
+    const todos = valores.flatMap((v) => series.map((x) => v[x.id])).filter(tem);
+    if (!todos.length || Math.max(...todos) <= 0) {
+      el.innerHTML = `<div class="vazio">${icone("grafico")}<p>${esc(vazio)}</p></div>`;
+      return;
+    }
+    const tk = ticks(Math.max(...todos) * 1.08, 4);
+    const yMax = tk[tk.length - 1];
+    const banda = (W - m.e - m.d) / n;
+    const xc = (i) => m.e + banda * (i + 0.5);
+    const y = (v) => H - m.b - (Math.max(0, v) / yMax) * (H - m.t - m.b);
+    const ap = el.dataset.desenhado ? "" : " aparece";
+
+    let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="${esc(rotulo)}">`;
+    if (destaque != null) s += `<rect class="banda-destaque meta" x="${m.e + banda * destaque + 2}" y="${m.t - 8}" width="${banda - 4}" height="${H - m.b - m.t + 8}" rx="8"/>`;
+    tk.forEach((v) => {
+      s += `<line class="grade-l" x1="${m.e}" x2="${W - m.d}" y1="${y(v)}" y2="${y(v)}"/>`;
+      s += `<text class="eixo-t" x="${m.e - 8}" y="${y(v) + 4}" text-anchor="end">${esc(eixo(v))}</text>`;
+    });
+    meses.forEach((r, i) => {
+      if (curto && n > 8 && i % 2 && i !== n - 1) return; // celular: um rótulo sim, outro não
+      s += `<text class="eixo-t" x="${xc(i)}" y="${H - 9}" text-anchor="middle">${esc(r)}</text>`;
+    });
+    series.forEach((x) => {
+      const trechos = [];
+      let trecho = [];
+      valores.forEach((v, i) => {
+        if (!tem(v[x.id])) { if (trecho.length) trechos.push(trecho); trecho = []; } else trecho.push([xc(i), y(v[x.id])]);
+      });
+      if (trecho.length) trechos.push(trecho);
+      trechos.forEach((t) => {
+        s += `<path class="linha-2${ap}" d="M${t.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join("L")}" style="--c:${x.cor}"/>`;
+        t.forEach(([a, b]) => { s += `<circle class="ponto-2${ap}" cx="${a}" cy="${b}" r="3.5" style="--c:${x.cor}"/>`; });
+      });
+    });
+    s += `<rect class="mira-banda" x="0" y="${m.t}" width="${banda}" height="${H - m.t - m.b}" rx="6"/>`;
+    s += `<rect class="captura" x="${m.e}" y="${m.t - 8}" width="${W - m.e - m.d}" height="${H - m.t - m.b + 8}" fill="transparent"/>`;
+    s += "</svg>";
+    el.innerHTML = s;
+    el.dataset.desenhado = "1";
+
+    const svg = el.querySelector("svg"), mira = el.querySelector(".mira-banda");
+    const mover = (ev) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((ev.clientX - r.left) / r.width) * W;
+      const i = Math.max(0, Math.min(n - 1, Math.floor((px - m.e) / banda)));
+      el.classList.add("ativo");
+      mira.setAttribute("x", m.e + banda * i);
+      let html = `<div class="tt-t">${esc(meses[i])}</div>`;
+      series.forEach((x) => { if (tem(valores[i][x.id])) html += linhaTT(x.nome, formato(valores[i][x.id]), x.cor); });
       if (extra) html += extra(i);
       mostrarTooltip(html, ev.clientX, ev.clientY);
     };

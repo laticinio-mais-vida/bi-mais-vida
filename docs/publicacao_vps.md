@@ -940,6 +940,33 @@ não está no nome dele, preenchido na tela, guardado e baixado em PDF igual ao 
   `DELETE FROM migracoes WHERE versao = '050_credito_avalistas'`.
 - **PC:** recebe a 050 quando o código for atualizado lá; os contratos ficam só no site (no PC, a página avisa).
 
+#### Inadimplência (sem migração)
+
+Página nova, no PC e no site (veja o README, "Página Inadimplência"): as parcelas vencidas há mais de 7 dias, parcela a
+parcela, com a visão geral, a lista de cobrança, os vendedores e o comportamento de pagamento.
+
+- **Ordem:** qualquer uma; não há migração nem tela de configuração.
+  - As duas tabelas novas do cache (`parcelas_receber` e `titulos_detalhes`) só chegam ao site depois que o painel do PC
+    roda o código novo. Para isso, feche e abra o `iniciar.bat`: ele vê que as tabelas faltam, extrai de novo sozinho em
+    até 1 minuto (sem precisar de cópia nova do ERP) e manda ao site. A leitura das parcelas leva uns 20 segundos a mais
+    em cada extração, e o arquivo do cache cresce cerca de 9 MB.
+  - Até lá, a página abre contando por título (o vencimento da última parcela e o que falta do título), com o aviso no
+    topo; o prazo combinado, a nota, os juros e os abatimentos ficam de fora.
+  - O código anterior do site aceita o cache com as tabelas novas.
+- **Depois de publicar:** em Usuários, libere a página Inadimplência para quem vai usá-la (os vendedores que cada pessoa
+  vê valem aqui também; os administradores já veem). Abra como administrador e confira, na Visão geral, que a soma das
+  faixas de atraso é o valor do cartão e que a vencer + vencido + inadimplente é o total em aberto; na aba Vendedores,
+  que o Total é o mesmo valor. Abra como uma pessoa de acesso limitado e confira que só aparecem as carteiras dos
+  vendedores dela e que o Excel e o PDF saem com as linhas da tela.
+- **Para conferir com o ERP** depois que as parcelas chegarem (com a cópia de 02/12/2026: R$ 346.352,87 em 259 parcelas de
+  167 clientes): no banco do ERP, a soma de `VALORRECEBER − VALORRECEBIDO` das parcelas com `QUITADO = 0` e vencimento
+  há mais de 7 dias do dia da cópia, dos títulos de venda a cliente não cancelados.
+- **O número não é o do cartão do Crédito nem o do Manejo:** lá o título conta inteiro, pelo vencimento da última
+  parcela (o README tem a tabela com os três).
+- **Voltar atrás:** basta o código anterior; nada foi gravado no banco. As tabelas novas do cache podem ficar (o código
+  anterior não as lê).
+- **PC:** a página funciona lá também, depois de reabrir o `iniciar.bat`.
+
 #### Voltar as regras para uma versão anterior
 
 Cada Salvar em Metas › Configurar, em Projeções › Configurar, em Sugestão de Metas › Configurar e em Premiações ›

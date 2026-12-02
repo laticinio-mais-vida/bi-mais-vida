@@ -28,11 +28,11 @@ class TestPedidosNoCache(unittest.TestCase):
 
     def cache(self, pedidos=True, extras=False, rede=True, credito=True, parcelas=True, carteira=True,
               brindes=True, comissao=True, pedidos_detalhe=True, devolucoes_notas=True, bloqueios=True,
-              cnpj=True, comissao_promotores=True) -> Path:
+              cnpj=True, comissao_promotores=True, parcelas_detalhe=True) -> Path:
         calc = criar_calc(self.pasta, pedidos=pedidos, extras=extras, rede=rede, credito=credito, parcelas=parcelas,
                           carteira=carteira, brindes=brindes, comissao=comissao, pedidos_detalhe=pedidos_detalhe,
                           devolucoes_notas=devolucoes_notas, bloqueios=bloqueios, cnpj=cnpj,
-                          comissao_promotores=comissao_promotores)
+                          comissao_promotores=comissao_promotores, parcelas_detalhe=parcelas_detalhe)
         calc.cache._con.close()
         return self.pasta / "cache.duckdb"
 
@@ -236,6 +236,37 @@ class TestPedidosNoCache(unittest.TestCase):
         self.assertFalse(c.sem_cnpj)
         c._con.close()
 
+    def test_parcelas_uma_a_uma_opcionais(self):
+        # sem as parcelas uma a uma (PC com o código anterior): vale, o crédito funciona e o PC extrai de novo uma vez
+        # para trazê-las; se a leitura falhou, espera a próxima cópia
+        arquivo = self.cache(parcelas_detalhe=False)
+        Cache.conferir(arquivo)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        os.utime(banco, (time.time() - 3600, time.time() - 3600))
+        ini = configparser.ConfigParser()
+        ini.read_dict({"cache": {"arquivo": arquivo.name}, "banco": {"arquivo": str(banco)}})
+        con = duckdb.connect(str(arquivo))
+        con.execute("UPDATE info SET valor = ? WHERE chave = 'banco_mtime'", [str(time.time())])
+        con.close()
+        c = Cache(ini, self.pasta)
+        self.assertEqual((c.sem_parcelas_detalhe, c.sem_credito, c.sem_parcelas, c.desatualizado()),
+                         (True, False, False, True))
+        c.info["parcelas_detalhe_erro"] = "Column unknown VENCIMENTOANTERIOR"
+        self.assertFalse(c.desatualizado())
+        c._con.close()
+        con = duckdb.connect(str(arquivo))
+        con.execute("CREATE TABLE parcelas_receber (id INTEGER, valor DOUBLE)")
+        con.close()
+        with self.assertRaises(ValueError) as e:
+            Cache.conferir(arquivo)
+        self.assertIn("parcelas_receber", str(e.exception))
+        arquivo.unlink()
+        self.cache()
+        c = Cache(ini, self.pasta)
+        self.assertFalse(c.sem_parcelas_detalhe)
+        c._con.close()
+
     def test_carteira_opcional(self):
         # sem o histórico da carteira (PC com o código anterior): vale, e o PC extrai de novo uma vez para registrá-la;
         # se o registro falhou (banco fora do ar), espera a próxima cópia
@@ -302,6 +333,8 @@ class TestPedidosNoCache(unittest.TestCase):
         c.info["credito_erro"] = "Table unknown CONTASRECEBER"
         self.assertTrue(c.desatualizado())  # as parcelas também faltam e não têm erro registrado
         c.info["parcelas_erro"] = "Table unknown CONTASRECEBER"
+        self.assertTrue(c.desatualizado())  # e as parcelas uma a uma, da Inadimplência
+        c.info["parcelas_detalhe_erro"] = "Table unknown CONTASRECEBER"
         self.assertFalse(c.desatualizado())
         c._con.close()
         con = duckdb.connect(str(arquivo))
@@ -372,11 +405,12 @@ class TestPedidosNoCache(unittest.TestCase):
 
 class _ErpFalso:
     """No lugar de bi.fb.BancoSomenteLeitura: responde vazio a tudo, menos aos pedidos um a um e aos itens deles, às
-    devoluções nota a nota e ao bloqueio dos clientes."""
+    devoluções nota a nota, ao bloqueio e ao CNPJ dos clientes e às parcelas uma a uma."""
     falhar_itens = False
     falhar_notas = False
     falhar_bloqueio = False
     falhar_cnpj = False
+    falhar_detalhes = False
     chamadas: list = []
 
     def __init__(self, *a, **k):
@@ -432,6 +466,20 @@ class _ErpFalso:
                 raise RuntimeError("Column unknown CGC")
             return [(11734, "11.222.333/0001-81"), (9300, "123.456.789-09"),  # CPF fica de fora
                     (10908, b"22333444000155"), (5754, "   "), (4765, "00.000.000/0000-00"), (4766, "11222333000181")]
+        if sql.startswith("SELECT p.ID_PARCELA,"):
+            # (parcela, título, número, vencimento, vencimento anterior, quitação, quitado, paga em parte, valor,
+            #  recebido, juros, abatimento), como o ERP guarda
+            return [
+                (7002, 500, 2, dt.datetime(2026, 11, 21), dt.datetime(2026, 11, 21), dt.datetime(1899, 12, 30), 0, 0,
+                 100.0, None, None, None),                                   # em aberto: o "zero" do ERP na quitação
+                (7001, 500, 1, dt.datetime(2026, 11, 14), dt.datetime(2026, 11, 10), dt.datetime(2026, 11, 20), 1, None,
+                 100.0, 100.0, 1.5, 0.0),                                    # vencimento alterado; paga com juros
+                (7003, 501, None, dt.datetime(2026, 10, 1), None, None, 0, 1, 50.0, 20.0, 0, 2.5),  # paga em parte
+            ]
+        if sql.startswith("SELECT c.ID_CONTARECEBER, c.ID_VENDA,"):
+            if type(self).falhar_detalhes:
+                raise RuntimeError("Column unknown ID_VENDA")
+            return [(500, 749743, " 055770 ", "14  E 21 DIAS"), (501, None, "", None), (502, 749750, "055771", "14 E 21 DIAS")]
         if "FROM LISTAPEDIDOVENDA" in sql:
             if type(self).falhar_itens:
                 raise RuntimeError("Table unknown LISTAPEDIDOVENDA")
@@ -453,6 +501,7 @@ class TestPedidosUmAUm(unittest.TestCase):
                             "banco": {"arquivo": str(banco), "usuario": "SYSDBA", "senha": "x"}})
         _ErpFalso.falhar_itens, _ErpFalso.falhar_notas, _ErpFalso.falhar_bloqueio = False, False, False
         _ErpFalso.falhar_cnpj = False
+        _ErpFalso.falhar_detalhes = False
         _ErpFalso.chamadas = []
 
     def tearDown(self):
@@ -556,6 +605,33 @@ class TestPedidosUmAUm(unittest.TestCase):
         self.assertTrue(c.sem_cnpj)
         self.assertIn("CGC", c.info["cnpj_erro"])
         self.assertIn("clientes_bloqueio", {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")})
+        self.assertFalse(c.desatualizado())  # espera a próxima cópia
+        c._con.close()
+
+    def test_parcelas_uma_a_uma(self):
+        c = self.atualizar()
+        self.assertFalse(c.sem_parcelas_detalhe)
+        # gravadas por vencimento (sem índice, como os pedidos); número e valores vazios viram zero
+        self.assertEqual(c.consulta("SELECT * FROM parcelas_receber"), [
+            (7003, 501, 0, dt.date(2026, 10, 1), None, None, 0, 1, 50.0, 20.0, 0.0, 2.5),
+            (7001, 500, 1, dt.date(2026, 11, 14), dt.date(2026, 11, 10), dt.date(2026, 11, 20), 1, 0, 100.0, 100.0, 1.5, 0.0),
+            (7002, 500, 2, dt.date(2026, 11, 21), dt.date(2026, 11, 21), None, 0, 0, 100.0, 0.0, 0.0, 0.0),
+        ])
+        # a nota em texto, com o zero da frente e sem espaços; o prazo sem os espaços repetidos; vazios viram nulo
+        self.assertEqual(c.consulta("SELECT * FROM titulos_detalhes"), [
+            (500, 749743, "055770", "14 E 21 DIAS"), (501, None, None, None), (502, 749750, "055771", "14 E 21 DIAS")])
+        self.assertNotIn("parcelas_detalhe_erro", c.info)
+        c._con.close()
+
+    def test_falha_nas_parcelas_uma_a_uma(self):
+        # as duas tabelas vêm juntas ou nenhuma: a falha na segunda leitura deixa as parcelas de fora também
+        _ErpFalso.falhar_detalhes = True
+        c = self.atualizar()
+        self.assertTrue(c.sem_parcelas_detalhe)
+        self.assertIn("ID_VENDA", c.info["parcelas_detalhe_erro"])
+        nomes = {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")}
+        self.assertFalse(nomes & {"parcelas_receber", "titulos_detalhes"})
+        self.assertTrue({"titulos_receber", "titulos_parcelas"} <= nomes)  # o crédito segue
         self.assertFalse(c.desatualizado())  # espera a próxima cópia
         c._con.close()
 

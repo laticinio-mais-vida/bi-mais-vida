@@ -74,6 +74,8 @@ const ICONES = {
   foguete:'<path d="M12 15c-2-2-3-5-1-9 2-3 6-3.5 9-3.5 0 3-.5 7-3.5 9-4 2-7 1-9-1"/><path d="M9 13 5 14l2-4M11 15l-1 4 4-2"/><circle cx="15.5" cy="8.5" r="1.4"/>',
   // elo de corrente: a agenda ligada de fora (o Google Agenda, só leitura)
   elo: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  // ampulheta: o prazo que passou (página Inadimplência)
+  ampulheta: '<path d="M6 3h12M6 21h12"/><path d="M7.5 3v3.2c0 2 1.3 3.4 4.5 5.8 3.2-2.4 4.5-3.8 4.5-5.8V3"/><path d="M7.5 21v-3.2c0-2 1.3-3.4 4.5-5.8 3.2 2.4 4.5 3.8 4.5 5.8V21"/>',
 };
 
 export function icone(nome, classe = "") {

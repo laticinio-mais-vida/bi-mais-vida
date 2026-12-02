@@ -25,8 +25,8 @@ import duckdb
 from bi.assistente import Assistente
 from bi.banco import Banco, BancoForaDoAr
 from bi.cache import (TABELAS, TABELAS_BLOQUEIOS, TABELAS_BRINDES, TABELAS_CARTEIRA, TABELAS_CNPJ, TABELAS_COMISSAO,
-                      TABELAS_COMISSAO_PROMOTORES, TABELAS_CREDITO, TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS, TABELAS_PEDIDOS,
-                      TABELAS_PEDIDOS_DETALHE, TABELAS_REDE, Cache)
+                      TABELAS_COMISSAO_PROMOTORES, TABELAS_CREDITO, TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS,
+                      TABELAS_PARCELAS_DETALHE, TABELAS_PEDIDOS, TABELAS_PEDIDOS_DETALHE, TABELAS_REDE, Cache)
 from bi.configuracao import _valida, padrao
 from bi.conversas import DETALHES, id_valido, titulo_de
 from bi.metas import Calculadora
@@ -83,6 +83,17 @@ LIMITES = [(1, 5000.0, "28 DIAS"), (2, 2000.0, "A VISTA"), (3, 1000.0, "07 DIAS"
 # não têm nada pago em parte. O 102 foi pago em 2 parcelas; o 103 é um boleto em 2 com a 1ª paga; o 105 recebeu
 # R$ 100 numa parcela paga em parte.
 PARCELAS = [(102, 2, 2, 500.0), (103, 2, 1, 650.0), (105, 1, 0, 100.0)]
+# As mesmas parcelas uma a uma, para a página Inadimplência (id, título, número, vencimento, vencimento anterior, quitação,
+# quitado, paga em parte, valor, recebido, juros, abatimento). O título que não está aqui tem uma parcela só, igual a ele
+# (id = título × 10 + 1). O 102 pagou a 2ª com 8 dias de atraso e juros; o 103 deve a 2ª há 8 dias; o 105 teve o
+# vencimento alterado (era 19/10) e R$ 100 pagos em parte.
+PARCELAS_UMA_A_UMA = [
+    (1021, 102, 1, D(2026, 8, 31), D(2026, 8, 31), D(2026, 9, 1), 1, 0, 250.0, 250.0, 0.0, 0.0),
+    (1022, 102, 2, D(2026, 9, 7), D(2026, 9, 7), D(2026, 9, 15), 1, 0, 250.0, 250.0, 5.0, 0.0),
+    (1031, 103, 1, D(2026, 9, 16), D(2026, 9, 16), D(2026, 9, 16), 1, 0, 650.0, 650.0, 0.0, 0.0),
+    (1032, 103, 2, D(2026, 9, 23), D(2026, 9, 23), None, 0, 0, 650.0, 0.0, 0.0, 0.0),
+    (1051, 105, 1, D(2026, 10, 26), D(2026, 10, 19), None, 0, 1, 400.0, 100.0, 0.0, 0.0),
+]
 # O bloqueio no cadastro do ERP (cliente, bloqueado, data, observação): a padaria (2) está bloqueada; o açougue (3) foi
 # desbloqueado e ficou com a observação do bloqueio antigo. Quem não está aqui não tem bloqueio nem observação.
 BLOQUEIOS = [(2, True, D(2026, 9, 20), "BLOQUEADO POR PERDA DE RECEBIMENTO DA NF 640001."),
@@ -100,7 +111,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                percentuais_promotores=(), promotores=(), pedidos_detalhe: bool = True, linhas_pedidos_detalhe=(),
                pedidos_extras=(), devolucoes_notas: bool = True, bloqueios: bool = True,
                linhas_bloqueios=BLOQUEIOS, vendas_extras=(), titulos_extras=(), parcelas_extras=(),
-               clientes_extras=(), vendedores_extras=(), cnpj: bool = True, linhas_cnpj=CNPJS) -> Calculadora:
+               clientes_extras=(), vendedores_extras=(), cnpj: bool = True, linhas_cnpj=CNPJS,
+               parcelas_detalhe: bool = True, linhas_parcelas=None, prazos_titulos: dict | None = None) -> Calculadora:
     """extras: mais clientes (hotel, padaria, bloqueado, inativo, área sem dia), vendas de julho e pedidos de
     setembro, para os indicadores das campanhas. pedidos: False = cache sem a tabela de pedidos (versão anterior).
     redes: {cliente: nome da rede} (padrão: todos SEMANAL); rede: False = cache sem a tabela das redes.
@@ -120,7 +132,10 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
     cnpj: False = cache sem o CNPJ dos clientes; linhas_cnpj: as linhas dele (ver CNPJS).
     Para o Manejo da Base: vendas_extras (no formato das vendas daqui), titulos_extras e parcelas_extras (como TITULOS
     e PARCELAS), vendedores_extras (id, nome, id do supervisor, supervisor, inativo) e clientes_extras (id, nome,
-    vendedor, cidade, UF, inativo, data do cadastro)."""
+    vendedor, cidade, UF, inativo, data do cadastro).
+    parcelas_detalhe: False = cache sem as parcelas uma a uma (a Inadimplência conta por título); linhas_parcelas: as
+    parcelas dos títulos divididos (padrão: PARCELAS_UMA_A_UMA; os outros títulos ganham uma parcela igual a eles);
+    prazos_titulos: {título: prazo combinado} (padrão: "28 DIAS" em todos)."""
     con = duckdb.connect(str(pasta / "cache.duckdb"))
     for nome, colunas in {**TABELAS, **TABELAS_DETALHE, **(TABELAS_PEDIDOS if pedidos else {}),
                           **(TABELAS_REDE if rede else {}), **(TABELAS_CREDITO if credito else {}),
@@ -129,7 +144,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                           **(TABELAS_COMISSAO_PROMOTORES if comissao_promotores else {}),
                           **(TABELAS_PEDIDOS_DETALHE if pedidos_detalhe else {}),
                           **(TABELAS_DEVOLUCOES_NOTAS if devolucoes_notas else {}),
-                          **(TABELAS_BLOQUEIOS if bloqueios else {}), **(TABELAS_CNPJ if cnpj else {})}.items():
+                          **(TABELAS_BLOQUEIOS if bloqueios else {}), **(TABELAS_CNPJ if cnpj else {}),
+                          **(TABELAS_PARCELAS_DETALHE if credito and parcelas_detalhe else {})}.items():
         con.execute(f"CREATE TABLE {nome} ({colunas})")
     # (data, vendedor, cliente, tipo, produto, valor, quantidade)
     vendas = [
@@ -223,6 +239,15 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
         con.executemany("INSERT INTO clientes_credito VALUES (?, ?, ?)", LIMITES)
         if parcelas:
             con.executemany("INSERT INTO titulos_parcelas VALUES (?, ?, ?, ?)", [*PARCELAS, *parcelas_extras])
+        if parcelas_detalhe:
+            divididas = list(PARCELAS_UMA_A_UMA if linhas_parcelas is None else linhas_parcelas)
+            com_parcelas = {p[1] for p in divididas}
+            unicas = [(t * 10 + 1, t, 1, venc, venc, quit_, quitado, 0, total, total if quitado else 0.0, 0.0, 0.0)
+                      for t, _, _, _, venc, quit_, quitado, total in [*TITULOS, *titulos_extras] if t not in com_parcelas]
+            con.executemany(f"INSERT INTO parcelas_receber VALUES ({', '.join('?' * 12)})", [*divididas, *unicas])
+            con.executemany("INSERT INTO titulos_detalhes VALUES (?, ?, ?, ?)", [
+                (t[0], 9000 + t[0], f"{t[0]:06d}", (prazos_titulos or {}).get(t[0], "28 DIAS"))
+                for t in [*TITULOS, *titulos_extras]])
     if carteira and vigencias:
         con.executemany("INSERT INTO clientes_vigencias VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", list(vigencias))
     if carteira and retratos:

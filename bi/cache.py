@@ -167,6 +167,22 @@ TABELAS_BLOQUEIOS = {
 TABELAS_CNPJ = {
     "clientes_cnpj": "id INTEGER, cnpj VARCHAR",
 }
+# As parcelas uma a uma (PARCELASCONTASRECEBER), para a página Inadimplência: cada parcela conta pelo próprio vencimento e
+# pelo que falta pagar (valor − recebido), e não pelo vencimento da última parcela do título. São as dos mesmos títulos de
+# titulos_receber (id_titulo), que dá o cliente, o vendedor e a emissão. quitacao só vale com quitado = 1; parcial é a
+# marca do ERP de parcela paga em parte (o ERP não guarda a data desse pagamento); vencimento_anterior é o vencimento de
+# antes da última alteração (o ERP só guarda um); juros e abatimento são os do pagamento. titulos_detalhes traz, por
+# título, a venda de origem (VENDAS.ID_VENDA, a mesma de pedidos_venda_detalhe.id_venda), o número da nota em texto e o
+# prazo combinado (o nome da OPCAOPAGAMENTO do título: "14 E 21 DIAS"). Grupo à parte do crédito, para não mudar as colunas
+# de titulos_receber (o site com o código anterior recusaria o pacote). Opcional como os pedidos: sem ele, a página conta
+# por título e avisa. Gravadas em ordem e sem índice, como os pedidos um a um.
+TABELAS_PARCELAS_DETALHE = {
+    "parcelas_receber": ("id INTEGER, id_titulo INTEGER, numero INTEGER, vencimento DATE, vencimento_anterior DATE, "
+                         "quitacao DATE, quitado INTEGER, parcial INTEGER, valor DOUBLE, recebido DOUBLE, juros DOUBLE, "
+                         "abatimento DOUBLE"),
+    "titulos_detalhes": "id INTEGER, id_venda INTEGER, nota VARCHAR, prazo VARCHAR",
+}
+ORDEM.update({"parcelas_receber": "vencimento, id", "titulos_detalhes": "id"})
 MAX_OBSERVACAO = 2000  # caracteres da observação do bloqueio (no ERP, a maior tem menos de 300)
 
 
@@ -255,6 +271,7 @@ class Cache:
         self.sem_devolucoes_notas = False  # faltam as devoluções nota a nota: a página Devoluções conta por cliente e dia
         self.sem_bloqueio = False  # falta o bloqueio dos clientes no ERP (só a Reavaliação de Crédito mostra)
         self.sem_cnpj = False  # falta o CNPJ dos clientes: a análise de um cadastro novo não liga ao cliente
+        self.sem_parcelas_detalhe = False  # faltam as parcelas uma a uma: a página Inadimplência conta por título
         # O registro da carteira na extração (bi/carteira.py Carteira, que o painel do PC entrega depois de criar o
         # banco): (ativos, cadastro, data, tabelas do cache anterior) -> as tabelas para o cache novo. None: leva as do
         # cache anterior.
@@ -300,6 +317,7 @@ class Cache:
         sem_devolucoes_notas = _tabela_diferente(con, TABELAS_DEVOLUCOES_NOTAS) is not None
         sem_bloqueio = _tabela_diferente(con, TABELAS_BLOQUEIOS) is not None
         sem_cnpj = _tabela_diferente(con, TABELAS_CNPJ) is not None
+        sem_parcelas_detalhe = _tabela_diferente(con, TABELAS_PARCELAS_DETALHE) is not None
         with self._trava:
             if self._con is not None:
                 self._con.close()
@@ -319,6 +337,7 @@ class Cache:
             self.sem_devolucoes_notas = sem_devolucoes_notas
             self.sem_bloqueio = sem_bloqueio
             self.sem_cnpj = sem_cnpj
+            self.sem_parcelas_detalhe = sem_parcelas_detalhe
 
     def data_ref(self) -> dt.date | None:
         v = self.info.get("data_ref")
@@ -338,8 +357,8 @@ class Cache:
     def conferir(arquivo: Path) -> dict[str, str]:
         """Abre um cache vindo de fora e confere se tem todas as tabelas; devolve a tabela info. O detalhe por
         cliente, os pedidos (resumo e um a um), a rede, o crédito, a carteira, os brindes, a comissão (das vendas e de
-        promotor), as devoluções nota a nota, o bloqueio e o CNPJ dos clientes podem faltar (pacote do PC com o código
-        anterior), mas, se vierem, têm de estar no formato atual."""
+        promotor), as devoluções nota a nota, o bloqueio, o CNPJ dos clientes e as parcelas uma a uma podem faltar (pacote
+        do PC com o código anterior), mas, se vierem, têm de estar no formato atual."""
         con = duckdb.connect(str(arquivo), read_only=True)
         try:
             nome = (_tabela_diferente(con) or _tabela_diferente(con, TABELAS_DETALHE, faltar_pode=True)
@@ -354,7 +373,8 @@ class Cache:
                     or _tabela_diferente(con, TABELAS_COMISSAO_PROMOTORES, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_DEVOLUCOES_NOTAS, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_BLOQUEIOS, faltar_pode=True)
-                    or _tabela_diferente(con, TABELAS_CNPJ, faltar_pode=True))
+                    or _tabela_diferente(con, TABELAS_CNPJ, faltar_pode=True)
+                    or _tabela_diferente(con, TABELAS_PARCELAS_DETALHE, faltar_pode=True))
             if nome:
                 raise ValueError(f"a tabela {nome} do cache recebido não tem as colunas esperadas")
             info = dict(con.execute("SELECT chave, valor FROM info").fetchall())
@@ -376,10 +396,10 @@ class Cache:
     def desatualizado(self) -> bool:
         """True se a cópia do banco é mais nova que a usada no cache, ou se o cache é de uma versão anterior. Pedidos,
         redes, crédito, parcelas, a carteira, os brindes, a comissão (das vendas e de promotor), as notas de devolução, o
-        bloqueio ou o CNPJ que não deu para ler ou registrar (pedidos_erro, pedidos_detalhe_erro, rede_erro,
-        credito_erro, parcelas_erro, carteira_erro, brindes_erro, comissao_erro, comissao_promotores_erro,
-        devolucoes_notas_erro, bloqueio_erro, cnpj_erro) esperam a próxima cópia, em vez de extrair tudo de novo a cada
-        minuto."""
+        bloqueio, o CNPJ ou as parcelas uma a uma que não deu para ler ou registrar (pedidos_erro, pedidos_detalhe_erro,
+        rede_erro, credito_erro, parcelas_erro, carteira_erro, brindes_erro, comissao_erro, comissao_promotores_erro,
+        devolucoes_notas_erro, bloqueio_erro, cnpj_erro, parcelas_detalhe_erro) esperam a próxima cópia, em vez de extrair
+        tudo de novo a cada minuto."""
         try:
             mtime = self.banco.stat().st_mtime
         except OSError:
@@ -397,6 +417,7 @@ class Cache:
                 or (self.sem_devolucoes_notas and not self.info.get("devolucoes_notas_erro"))
                 or (self.sem_bloqueio and not self.info.get("bloqueio_erro"))
                 or (self.sem_cnpj and not self.info.get("cnpj_erro"))
+                or (self.sem_parcelas_detalhe and not self.info.get("parcelas_detalhe_erro"))
                 or float(self.info.get("banco_mtime", 0)) < mtime - 1)
 
     # --- extração ------------------------------------------------------------------------
@@ -421,11 +442,12 @@ class Cache:
                 novo.unlink()
             con = duckdb.connect(str(novo))
             # pedidos, rede, crédito, parcelas, carteira, brindes, comissão (das vendas e de promotor), notas de
-            # devolução, bloqueio e CNPJ: a leitura (ou o registro) pode ter falhado
+            # devolução, bloqueio, CNPJ e parcelas uma a uma: a leitura (ou o registro) pode ter falhado
             opcionais = {k: v for k, v in {**TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE,
                                            **TABELAS_CREDITO, **TABELAS_PARCELAS, **TABELAS_CARTEIRA,
                                            **TABELAS_BRINDES, **TABELAS_COMISSAO, **TABELAS_COMISSAO_PROMOTORES,
-                                           **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ}.items()
+                                           **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ,
+                                           **TABELAS_PARCELAS_DETALHE}.items()
                          if k in dados}
             pedidos = "pedidos_venda" in opcionais
             for nome, colunas in {**TABELAS, **TABELAS_DETALHE, **opcionais}.items():
@@ -682,6 +704,34 @@ class Cache:
             except Exception as e:
                 log.warning("não deu para ler as parcelas dos títulos (o crédito conta tudo como não pago): %s", e)
                 parcelas_erro = str(e)[:300]
+            # As parcelas uma a uma e, por título, a venda, a nota e o prazo (página Inadimplência), também à parte: as
+            # duas vêm juntas ou nenhuma. A quitação e o vencimento anterior com o "zero" do ERP viram nulo; o prazo
+            # repete poucos nomes, então todos os títulos apontam para o mesmo texto.
+            self.estado["etapa"] = "Lendo as parcelas uma a uma"
+            parcelas_detalhe_erro = None
+            try:
+                parcelas = [
+                    (i, t, int(n or 0), _data(ve), _data_erp(va), _data_erp(q), int(qt or 0), int(qp or 0),
+                     float(v or 0), float(r or 0), float(j or 0), float(a or 0))
+                    for i, t, n, ve, va, q, qt, qp, v, r, j, a in bd.consulta(
+                        "SELECT p.ID_PARCELA, p.ID_CONTARECEBER, p.NUMEROPARCELA, CAST(p.VENCIMENTO AS DATE), "
+                        "CAST(p.VENCIMENTOANTERIOR AS DATE), CAST(p.DATAQUITACAO AS DATE), p.QUITADO, p.QUITADOPARCIAL, "
+                        "p.VALORRECEBER, p.VALORRECEBIDO, p.JUROS, p.ABATIMENTO "
+                        "FROM PARCELASCONTASRECEBER p JOIN CONTASRECEBER c ON c.ID_CONTARECEBER = p.ID_CONTARECEBER "
+                        "WHERE c.DATACANCELAMENTO IS NULL AND c.TIPOCLIENTE = 'CLIENTE' AND c.ORIGEM = 'VENDA'")]
+                prazos: dict[str, str] = {}
+                detalhes = []
+                for i, venda, nota, prazo in bd.consulta(
+                        "SELECT c.ID_CONTARECEBER, c.ID_VENDA, c.NUMERONOTA, o.NOME FROM CONTASRECEBER c "
+                        "LEFT JOIN OPCAOPAGAMENTO o ON o.ID_OPCAO = c.ID_OPCAOPAGAMENTO "
+                        "WHERE c.DATACANCELAMENTO IS NULL AND c.TIPOCLIENTE = 'CLIENTE' AND c.ORIGEM = 'VENDA'"):
+                    prazo = " ".join(str(prazo or "").split()) or None
+                    detalhes.append((i, venda, (str(nota).strip() or None) if nota is not None else None,
+                                     prazos.setdefault(prazo, prazo) if prazo else None))
+                dados["parcelas_receber"], dados["titulos_detalhes"] = parcelas, detalhes
+            except Exception as e:
+                log.warning("não deu para ler as parcelas uma a uma (a página Inadimplência conta por título): %s", e)
+                parcelas_detalhe_erro = str(e)[:300]
             # Os brindes (premiação dos supervisores), também à parte. Os sem cliente (transferências, consumo
             # interno) não entram em nenhuma carteira.
             self.estado["etapa"] = "Lendo os brindes"
@@ -834,5 +884,6 @@ class Cache:
             *([("devolucoes_notas_erro", devolucoes_notas_erro)] if devolucoes_notas_erro else []),
             *([("bloqueio_erro", bloqueio_erro)] if bloqueio_erro else []),
             *([("cnpj_erro", cnpj_erro)] if cnpj_erro else []),
+            *([("parcelas_detalhe_erro", parcelas_detalhe_erro)] if parcelas_detalhe_erro else []),
         ]
         return dados

@@ -12,7 +12,9 @@ entrega do vencido e danificado no cliente, por causa, produto, cliente e vended
 histórico interno de cada vendedor; no topo, a agenda de cada pessoa, com atividades únicas ou repetidas e o feedback do
 que foi feito, e tarefas com prazo divididas em subtarefas para outras pessoas, também num kanban. O atraso de
 uma tarefa precisa ser justificado, e o **sino** no topo avisa o que acontece nas tarefas. A página **CRM** dá a cada
-cliente uma nota de 0 a 100: aderência à frequência, pontualidade de pagamento, mix ideal do segmento e rentabilidade.
+cliente uma nota de 0 a 100: aderência à frequência, pontualidade de pagamento, mix ideal do segmento e rentabilidade. A
+página **Inadimplência** mostra as parcelas vencidas há mais de 7 dias: quanto é, a evolução, a lista de cobrança, por
+vendedor e como os clientes pagam.
 
 As páginas ficam na **barra lateral** à esquerda. O botão no topo dela recolhe a barra (só os ícones; o nome
 aparece ao passar o mouse) ou expande, e o painel lembra a escolha neste navegador. No celular, a barra vira
@@ -63,8 +65,9 @@ O sistema copia do banco só o que as páginas usam (vendas, clientes atendidos,
 2024) para um cache local em `dados\cache.duckdb`. Por isso os filtros respondem na hora. Para o Assistente, o
 cache também guarda as vendas e devoluções por cliente e por dia, e a cidade, a UF, a área e o segmento de cada
 cliente. Para a Reavaliação de Crédito, guarda os títulos a receber de venda (de todo o histórico), as parcelas de
-cada um (quantas, quantas pagas e quanto já foi pago) e o limite de crédito e o prazo de cada cliente. Também guarda
-os pedidos de venda um a um, com os produtos de cada pedido (ver abaixo).
+cada um (quantas, quantas pagas e quanto já foi pago) e o limite de crédito e o prazo de cada cliente. Para a
+Inadimplência, guarda as parcelas uma a uma (ver abaixo). Também guarda os pedidos de venda um a um, com os produtos de
+cada pedido (ver abaixo).
 
 - **Cópia do banco nova:** o painel percebe sozinho em até 1 minuto, mesmo sem nenhuma página aberta, e
   atualiza o cache em segundo plano (cerca de um minuto e meio). O botão **Atualizar dados** força a leitura na hora.
@@ -147,6 +150,29 @@ O ERP não guarda o histórico do bloqueio: a tabela é o cadastro de agora. Que
 observação e a data do bloqueio antigo. Em nov/2026 eram 1.392 linhas: 1.300 bloqueados (74 ativos) e 92 desbloqueados
 com observação. O grupo é opcional, como os outros: um cache sem a tabela vale para o resto do painel, e
 `cache.sem_bloqueio` faz a página avisar que o bloqueio ainda não chegou (ou que a leitura falhou, com `bloqueio_erro`).
+
+### Parcelas uma a uma no cache
+
+`parcelas_receber` (página Inadimplência): cada parcela da PARCELASCONTASRECEBER dos mesmos títulos de `titulos_receber`
+(venda a cliente, não cancelados, todo o histórico). `titulos_parcelas` continua com o resumo por título, para o crédito.
+
+| Coluna | O que é |
+|---|---|
+| `id`, `id_titulo`, `numero` | a parcela, o título dela (`titulos_receber.id`, que dá o cliente, o vendedor e a emissão) e o número da parcela no título |
+| `vencimento`, `vencimento_anterior` | o vencimento de hoje e o de antes da última alteração (o ERP guarda só um; quando nunca mudou, é o mesmo) |
+| `quitacao`, `quitado` | a data do pagamento e a marca de quitada (0/1). A data só vale com `quitado` = 1 |
+| `parcial` | a marca do ERP de parcela paga em parte (o ERP não guarda a data desse pagamento) |
+| `valor`, `recebido` | o valor da parcela e o que já entrou. O que falta pagar da parcela em aberto é `valor − recebido` |
+| `juros`, `abatimento` | os lançados no pagamento |
+
+`titulos_detalhes` traz, por título, a venda de origem (`id_venda`, a mesma de `pedidos_venda_detalhe`), o número da nota
+em texto (`nota`) e o prazo combinado (`prazo`, o nome da opção de pagamento do título: "14 E 21 DIAS").
+
+Em dez/2026 eram 438 mil parcelas de 384 mil títulos (3,7 mil em aberto); o arquivo do cache cresceu 9 MB e a extração,
+cerca de 20 segundos. As duas tabelas vêm juntas ou nenhuma, e ficam num grupo à parte para as colunas de
+`titulos_receber` não mudarem (o site com o código anterior recusaria o pacote). Um cache sem elas vale para o resto do
+painel, e `cache.sem_parcelas_detalhe` faz a Inadimplência contar por título, com aviso (ou avisar que a leitura falhou,
+com `parcelas_detalhe_erro`).
 
 ## Página Metas
 
@@ -1980,6 +2006,73 @@ Só administradores. Tudo vale depois de Salvar, e cada Salvar vira uma versão 
   substituem os da tabela; mês vazio ou com 0 fica como está, e nada é gravado antes de Salvar. Embaixo ficam os
   produtos que usam o custo de outro e os **vendidos sem custo** (um clique põe o produto na tabela).
 
+## Página Inadimplência
+
+Quanto os clientes devem em atraso, se está melhorando, quem cobrar primeiro, onde está concentrado e como os clientes
+pagam. Funciona no PC e no site, só lendo o cache: não grava nada e não tem tela de configuração.
+
+**O que conta.**
+
+- **Parcela a parcela:** cada parcela conta pelo próprio vencimento e pelo que falta pagar dela (`valor − recebido`).
+- **Inadimplente:** parcela em aberto vencida há mais de 7 dias corridos (a mesma tolerância do crédito, `TOLERANCIA` em
+  `bi/credito.py`). De 1 a 7 dias é **Vencido** e até o dia do vencimento é **A vencer**. A tolerância existe porque só
+  16% do valor é pago até o dia do vencimento, mas 92% até 7 dias depois.
+- **Hoje:** o dia da cópia do banco do ERP, como no Manejo e no CRM.
+- **De quem é:** do vendedor que tem o cliente na carteira hoje, mesmo que outro tenha feito a venda (a lista avisa
+  "vendido por outro vendedor"). O supervisor é o do cadastro do ERP; a região é a das Devoluções (o Edir é da BA; quem
+  não tem equipe é Terceirizado).
+- **Vendas a prazo de 12 meses** (o divisor do %): o total dos títulos emitidos nos 365 dias até o dia.
+
+**Por que o número difere de outras páginas.** As três contas olham os mesmos títulos:
+
+| Página | Como conta | Em 02/12/2026 |
+|---|---|---|
+| Inadimplência | cada parcela, pelo vencimento dela e pelo que falta dela | R$ 346 mil (259 parcelas, 167 clientes) |
+| Reavaliação de Crédito (cartão Inadimplência) | o valor cheio do título, pelo vencimento da última parcela | R$ 383 mil |
+| Manejo da Base (títulos em atraso) | o que falta do título, pelo vencimento da última parcela | R$ 334 mil |
+
+Num título de R$ 3.000 em 3 parcelas, com a 1ª paga e a 2ª atrasada, o crédito e o manejo só enxergam o atraso quando a
+última parcela vence; aqui a 2ª parcela aparece assim que passa dos 7 dias, e só pelos R$ 1.000 dela.
+
+**As abas.** Os filtros do topo (região, supervisor e vendedores) valem para as quatro.
+
+| Aba | O que mostra |
+|---|---|
+| **Visão geral** | Os cartões (valor inadimplente, % das vendas a prazo de 12 meses, % do que está em aberto e clientes), comparados com o fim do mês anterior e com a média dos 12 fins de mês anteriores (subir é vermelho, cair é verde); o que está em aberto (a vencer, vencido de 1 a 7 dias, inadimplente); as faixas de atraso (8 a 15, 16 a 30, 31 a 60, 61 a 90, 91 a 180 e mais de 180 dias); a evolução no fim de cada mês, em 24 meses, em R$ ou em % das vendas; e **Entrou × foi regularizado**: por mês, o valor das parcelas que completaram 8 dias de atraso, quanto já foi pago e quanto segue em aberto |
+| **Lista de cobrança** | Os clientes com parcela inadimplente: valor, parcelas, dias da mais antiga, total em aberto, limite e quanto dele está em uso, bloqueio no ERP, última compra, último pagamento e em quantos dos 12 meses atrasou. Clicar no cliente abre as parcelas ("Nota 055770 · parcela 2 de 3"). Os alertas filtram a lista; a ordem tem até 3 níveis; **Excel** e **PDF** baixam a tabela como está na tela (o código do cliente só vai no Excel) |
+| **Vendedores** | Por supervisor e, à escolha, por vendedor, cidade, área ou prazo combinado: valor inadimplente, % das vendas a prazo, clientes, parcelas, total em aberto, vendas a prazo de 12 meses e pontualidade. Clicar numa linha leva à lista de cobrança daquele recorte |
+| **Pagamento** | De cada R$ 100 que vencem, quanto passa de 7, 15, 30, 60 e 90 dias; como foi pago o que venceu em cada mês (até o vencimento, em 7, 30, 60 dias, depois, ou ainda em aberto); o prazo combinado × o prazo real de recebimento; e, mês a mês, o atraso médio de quem atrasa, os juros recebidos e os abatimentos dados |
+
+**Alertas da lista de cobrança.**
+
+- **Vendeu para inadimplente:** recebeu venda a prazo nos últimos 90 dias quando já tinha parcela vencida há mais de 7
+  dias. O cartão "Vendido a quem já devia" soma todo cliente do recorte, mesmo o que já pagou depois.
+- **Sem bloqueio no ERP:** parcela vencida há mais de 30 dias e cadastro não bloqueado.
+- **Acima do limite:** o total em aberto passa do limite de crédito do cadastro.
+- **Reincidente:** atrasou mais de 7 dias em 3 ou mais meses dos últimos 12.
+- **Mais de 180 dias:** tem parcela vencida há mais de 180 dias.
+
+**O que o histórico não guarda.** O ERP só tem o estado de hoje, então o fim de cada mês é refeito pelas datas: a parcela
+emitida até o dia, ainda não paga no dia e vencida há mais de 7 dias naquele dia. Por isso:
+
+- a parcela que segue em aberto entra pelo que falta hoje (o pagamento em parte não tem data);
+- a carteira é a de hoje, também para os meses passados;
+- o título cancelado depois some do histórico;
+- a parcela com o vencimento alterado conta pelo novo. A lista mostra "vencimento alterado (era dd/mm)" quando ele mudou
+  mais de 3 dias; quase toda parcela tem um acerto de 1 a 3 dias, que não é um adiamento combinado.
+
+**Outras regras.**
+
+- **Pontualidade** (aba Vendedores): do valor que venceu nos últimos 12 meses (há mais de 7 dias), a parte paga até 7
+  dias depois do vencimento. O que segue em aberto conta como não pago em dia.
+- **Datas digitadas erradas no ERP:** a parcela em aberto com vencimento a mais de 2 anos de hoje conta como a vencer,
+  com aviso; nos prazos, a parcela com mais de 2 anos entre a emissão e o vencimento fica de fora.
+- **Acesso:** cada pessoa vê só as carteiras dos vendedores dela (Usuários). Os terceirizados e a conta OCULTO aparecem
+  só para quem vê todos os vendedores. Região de fora do acesso é recusada.
+- **Sem as parcelas uma a uma no cache** (PC com o código anterior): a página conta por título, pelo vencimento da última
+  parcela e pelo que falta do título, com aviso; o prazo, a nota, os juros e os abatimentos ficam de fora até a próxima
+  atualização.
+
 ## Banco de dados
 
 O painel usa dois bancos, cada um para uma coisa:
@@ -2074,7 +2167,7 @@ Na página **Usuários** (só para administradores):
 
 - **Novo:** nome, usuário e senha. O botão **Gerar** cria uma senha aleatória (e copia, quando o navegador
   deixa) para você passar à pessoa.
-- **Páginas que pode ver** (Metas, Projeções, Sugestão de Metas, Premiações, Devoluções, Assistente, Gestão, Reavaliação de Crédito, Manejo da Base, CRM).
+- **Páginas que pode ver** (Metas, Projeções, Sugestão de Metas, Premiações, Devoluções, Assistente, Gestão, Reavaliação de Crédito, Manejo da Base, CRM, Inadimplência).
 - **Vendedores que vê:** todos, só as equipes ou só alguns (veja acima). Embaixo aparece o que muda de uma página
   para outra (as abas de Metas e as de Premiações, com o link **Configurar**, os terceirizados, os clientes do
   Crédito). Um aviso lembra quando a pessoa tem Metas ou Premiações mas ainda nenhuma aba, ou ainda não tem vendedores.
@@ -2178,7 +2271,7 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | Arquivo | O que faz |
 |---|---|
 | `app.py` | servidor local e rotas da API |
-| `bi/cache.py` | leitura do Firebird e cache DuckDB (os pedidos de venda e a rede dos clientes, para a efetividade, os títulos a receber, as parcelas e os limites, para o crédito, os brindes e a comissão, para as premiações, vêm em grupos à parte: se a leitura falhar, o resto segue) |
+| `bi/cache.py` | leitura do Firebird e cache DuckDB (os pedidos de venda e a rede dos clientes, para a efetividade, os títulos a receber, as parcelas e os limites, para o crédito, as parcelas uma a uma, para a inadimplência, os brindes e a comissão, para as premiações, vêm em grupos à parte: se a leitura falhar, o resto segue) |
 | `bi/metas.py` | cálculo das visões |
 | `bi/projecoes.py` | projeção do faturamento bruto (modelo, faixa e filtros da página Projeções) |
 | `bi/sugestao.py` | página Sugestão de Metas: a conta das páginas de sugestão do Power BI, os faturamentos das áreas, as regras da página (tabela regras), o resumo dos vendedores, a ferramenta do Assistente e a aba de aprovação das metas |
@@ -2192,6 +2285,8 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `web/js/manejo.js`, `web/js/configmanejo.js` | a página Manejo da Base e a configuração dela |
 | `bi/crm.py` | página CRM: a nota de cada cliente (aderência, pontualidade, mix e rentabilidade) calculada do cache e guardada na memória até a próxima extração, o detalhe de um cliente, o Excel, as regras da página (tabela regras, com o mix ideal e os custos) e a leitura da planilha de custos |
 | `web/js/crm.js`, `web/js/configcrm.js` | a página CRM e a configuração dela |
+| `bi/inadimplencia.py` | página Inadimplência: as parcelas em aberto de hoje, o fim de cada mês refeito pelas datas, a lista de cobrança com os alertas, os cortes por supervisor, vendedor, cidade, área e prazo, o comportamento de pagamento e o Excel e o PDF da lista |
+| `web/js/inadimplencia.js` | a página Inadimplência (as quatro abas) |
 | `bi/reanalise.py` | as reanálises de crédito (tabela credito_reanalises, só no site): registrar com o retrato, listar, excluir e o que o Assistente lê (por cliente e parecidas); as regras do crédito (tabela regras) e o prazo mínimo entre reanálises |
 | `bi/serasa.py` | os dados do Serasa (tabela credito_serasa, só no site): a leitura do PDF do Relato PJ, enviar, listar, excluir e o último envio para o retrato |
 | `bi/avalista.py` | os contratos de avalista (tabela credito_avalistas, só no site): conferir o que veio da página, o que falta, CNPJ e CPF, salvar, editar, excluir, buscar, o cliente do ERP e os dados da Mais Vida |

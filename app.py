@@ -57,6 +57,7 @@ from bi.capa_credito import CapasCredito  # noqa: E402
 from bi.credito import Credito  # noqa: E402
 from bi.conversas import Conversas, NaoEncontrada, id_valido  # noqa: E402
 from bi.devolucoes import Devolucoes  # noqa: E402
+from bi.inadimplencia import Inadimplencia  # noqa: E402
 from bi.gestao import PRORROGAR, Gestao, SemDados  # noqa: E402
 from bi.google_agenda import GoogleAgenda  # noqa: E402
 from bi.manejo import ConfigManejo, Manejo  # noqa: E402
@@ -198,6 +199,8 @@ class Aplicacao:
         self.premiacoes = Premiacoes(self.calc, self.config_premiacoes, self.projetor._nomes_vendedores)
         # Página Devoluções e o Parecer de Devoluções em PDF: só leem o cache (sem regras próprias no banco).
         self.devolucoes = Devolucoes(self.calc, self.projetor._nomes_vendedores)
+        # Página Inadimplência: as parcelas em atraso, parcela a parcela. Também só lê o cache.
+        self.inadimplencia = Inadimplencia(self.calc, self.projetor._nomes_vendedores)
         # Manejo da Base: as listas do mês, as justificativas e os vereditos ficam só no banco do site (no PC, a página
         # avisa e nada é montado). As regras (a campanha ligada, os dias, o prazo e a central) são do administrador.
         self.config_manejo = ConfigManejo(self.banco)
@@ -1341,6 +1344,14 @@ class Manipulador(BaseHTTPRequestHandler):
                 # Resumo, o mês dos dados, todas as regiões e todos os vendedores)
                 return self._json(self.app.devolucoes.calcular(q.get("aba"), q.get("mes"), q.get("regiao"),
                                                                lista("vendedores"), permitidos, equipes))
+            if url.path == "/api/inadimplencia":
+                if "inadimplencia" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)
+                permitidos, equipes = escopo_vendedores(usuario)
+                # aba=geral|cobranca|vendedores|pagamento&regiao=BA|ES|TERC&supervisor=3&vendedores=98,141 (vazios = a
+                # Visão geral, todas as regiões, todos os supervisores e todos os vendedores do acesso)
+                return self._json(self.app.inadimplencia.calcular(q.get("aba"), q.get("regiao"), q.get("supervisor"),
+                                                                  lista("vendedores"), permitidos, equipes))
             if url.path in ("/api/credito", "/api/credito/busca", "/api/credito/analise", "/api/credito/reanalises",
                             "/api/credito/serasa", "/api/credito/rentabilidade"):
                 if not self._pode_credito(usuario):
@@ -1540,6 +1551,13 @@ class Manipulador(BaseHTTPRequestHandler):
                 if not self._pode_manejo(usuario):
                     return
                 conteudo, nome, formato = self.app.manejo.exportar(usuario, self._ids(usuario), self._corpo_json())
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path == "/api/inadimplencia/exportar":  # a lista de cobrança como está na tela, em Excel ou PDF (só lê)
+                if "inadimplencia" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)
+                permitidos, equipes = escopo_vendedores(usuario)
+                conteudo, nome, formato = self.app.inadimplencia.exportar(usuario, self._corpo_json(), permitidos, equipes)
                 log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                 return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
             if url.path == "/api/manejo/config":
