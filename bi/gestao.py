@@ -1,38 +1,212 @@
-"""Página Gestão ("Gestão da equipe"): campanhas por vendedor e objetivos de cada região, com o histórico interno de cada
-vendedor.
+"""Página Gestão ("Gestão da equipe"): campanhas por vendedor, objetivos da região e histórico interno de cada vendedor.
 
-- Campanha: o que o administrador lança para um ou mais vendedores de uma região (ES ou BA; o Edir é da BA): um dos
-  indicadores de bi/indicadores.py (positivação, mix médio, efetividade, frequência, preço médio por produto ou uma
-  Personalizada montada por blocos), um prazo e uma meta. A base de cada vendedor é o mesmo indicador medido inteiro
-  no período fechado que o administrador escolhe (semana, quinzena, mês, trimestre, semestre ou ano: o último que
-  termina antes do início, indicadores.janela_fechada); nas campanhas de antes da 012 (base_periodo vazio), num
-  período do mesmo tamanho, logo antes do início (indicadores.janela_base). Fica gravada e só é refeita quando muda a
-  janela ou o que a campanha mede. A meta de cada um: Número (alvo_tipo fixo, o valor a atingir) ou Percentual (pct,
-  a base + X%); "base + N" (mais) só nas campanhas de antes. Enquanto a campanha corre, o resultado e as parciais de
-  cada semana são calculados na hora; quando os dados passam do fim (ou o administrador encerra), o resultado de cada
-  vendedor fica congelado. O quadro mostra o % da meta de cada vendedor nas campanhas em vigor e o da campanha
-  (pct_da_campanha); a prévia da base (previa_base) mede a base dos vendedores para o formulário, sem gravar. No preço
-  médio, a meta é o preço-alvo de cada produto e o % da meta é o aumento de preço feito ÷ o pedido, desde o preço de
-  cada produto na base (base_precos, migração 013; indicadores.progresso_preco); a meta própria de um vendedor é o
-  preço-alvo dele nos produtos que ela dá (alvos_precos, migração 015). Na positivação de todos os clientes, a base e o
-  resultado guardam também a cobertura (% da base, base_cobertura e resultado_cobertura, migração 016); a meta pode
-  ser em % da base (meta_em pct_base). A premiação (premiacoes, migração 033) é um prêmio único ou por faixas, as
-  mesmas para todos: cada um ganha a maior faixa que atingir, pelo % do crescimento sobre a base ou do número atingido
-  (pct_premiacao). O prêmio não fica gravado por vendedor: sai do resultado (congelado ou o de agora, como previsto).
-- Objetivo: um indicador da equipe da região num período, contra uma meta da equipe (o total, sem repetir clientes
-  entre os vendedores).
-- Histórico (tabela gestao_eventos): as observações do administrador e o que aconteceu em cada campanha do vendedor
-  (lançada, editada, prorrogada, encerrada, resultado). As parciais e o resultado de uma campanha em vigor entram na hora.
-- Quem mexe: só o administrador. Quem tem a página vê as campanhas, os objetivos e as observações dos vendedores do
-  acesso dela (Gestão › Configurar, como em Projeções e no Assistente).
-- Tudo fica no PostgreSQL (migrações 007, 008, 009, 012, 013, 015, 016 e 033). As contas usam o recorte com todos os vendedores do
-  Assistente, filtrando os vendedores no SQL, e ficam guardadas no próprio recorte (refeito quando os dados, as regras
-  ou as metas mudam). Base pendente e resultado vencido são gravados na leitura seguinte (cálculo preguiçoso), com a
-  coluna versao evitando gravar por cima de uma mudança feita no meio.
-- Dias de atendimento das áreas comerciais (para a efetividade): tabela areas_atendimento, que o administrador
-  ajusta em Gestão › Configurar.
-- O Assistente usa as mesmas funções (ContextoGestao): propor_acao confere um rascunho sem gravar (quem lança é o
-  administrador, no botão), e andamento_acao dá os números da página.
+Campanha: o que o administrador lança para um ou mais vendedores de uma região (ES ou BA; o Edir é da BA). Em cada
+campanha ele escolhe o indicador (positivação, mix médio, efetividade, frequência, preço médio por produto ou uma
+Personalizada montada por blocos; a conta de cada um está no texto dos indicadores, bi/indicadores.py), o prazo (de 1 a
+26 semanas, ou até uma data; no máximo 182 dias), o período da base, a meta e, se quiser, a premiação. Numa campanha
+não existe a forma "crescimento": crescer X% é a meta Percentual. A situação sai das datas, pelo dia de hoje:
+Planejada (antes do início), Em vigor (do início ao fim) e Encerrada (depois do fim, ou quando o administrador encerra
+antes). No quadro da região a campanha Encerrada continua por 30 dias depois do fim (número fixo no código; a que
+ainda não tem o resultado congelado fica até congelar). A etiqueta no quadrado do vendedor só existe enquanto a
+campanha está Em vigor.
+
+Base de cada vendedor: o mesmo indicador da campanha, medido num período fechado que o administrador escolhe em cada
+campanha: semana, quinzena, mês, trimestre, semestre ou ano (sem escolha, mês). Vale o último período que termina antes
+do início da campanha: semana de segunda a domingo; quinzena de 1 a 15 ou de 16 ao fim do mês; trimestre e semestre do
+ano civil (indicadores.janela_fechada). A base usa o período todo, sem ajustar ao tamanho da campanha: uma campanha de
+2 semanas com base "mês" compara as 2 semanas com o mês todo. Nas campanhas de antes da migração 012 (sem período da
+base), a base é um período com o mesmo número de dias da campanha, logo antes do início (indicadores.janela_base). Na
+base, "cliente novo", "recuperado" e "nunca ou já comprava os produtos" contam a partir do começo do período da base, e
+não do início da campanha.
+
+Quando a base é medida e refeita: a base é medida quando os dados chegam ao último dia do período dela e fica gravada.
+Até lá aparece "aguardando os dados" e a meta Percentual ainda não existe. Ela só é medida de novo, para todos os
+vendedores, quando muda o período dela (o início da campanha ou o período da base escolhido; nas campanhas de antes da
+012, também o fim, ao editar, encerrar antes ou prorrogar) ou o que a campanha mede (o indicador, quem conta, os
+filtros, os produtos e, no preço médio, também o preço-alvo de um produto). O vendedor que entra depois ganha a base
+do mesmo período. Fora isso a base não muda: se depois mudarem os dias de atendimento das áreas, as regras das metas
+ou os dados daquele período, o resultado em curso usa o de agora e a base fica como foi gravada.
+
+Meta de cada vendedor (Número, Percentual, meta própria): o tipo é um só para a campanha (sem escolha, Número).
+- Número: o valor que cada vendedor precisa atingir (nos indicadores em %, 80 quer dizer 80%).
+- Percentual: a base de cada um + X%, multiplicando: base 200 + 10% = 220; base 62% + 10% = 68,2% (não 72%).
+- "Base + N" (quanto a mais sobre a base; nos indicadores em %, N em pontos): só nas campanhas antigas que já usavam
+  esse tipo; não se cria mais.
+- Meta própria: o administrador pode dar a um vendedor um valor diferente do padrão da campanha (outro número ou outro
+  percentual, no mesmo tipo). Sem ela, vale a meta padrão.
+- Meta em clientes ou em produtos que sai de uma conta sobre a base (Percentual ou "base + N") arredonda para cima:
+  base 23 clientes + 10% = 25,3; a meta é 26.
+- No preço médio a meta é sempre o preço-alvo de cada produto; no objetivo da equipe, sempre Número.
+
+Quando o vendedor fica sem meta: na meta Percentual (e na "base + N"), enquanto a base dele não foi medida; na
+Percentual, também quando a base dele é zero ou não tem valor (uma média sem cliente no período, por exemplo); em
+qualquer tipo, quando a meta própria dele é zero. Sem meta, o vendedor fica sem % da meta, com a etiqueta sem cor e sem
+número, fora do % da campanha (a barra avisa "N de M com meta"), sem prêmio e com a situação "Sem meta". No preço
+médio a meta existe sempre, mas o % só sai para quem tem, em pelo menos um produto da campanha, venda no período da
+base e venda agora.
+
+Resultado e parciais: enquanto a campanha está Em vigor, o resultado de cada vendedor é calculado na hora, do início da
+campanha até o último dia com dados (o "dados até" da página: o último dia com venda nos dados recebidos). As parciais
+são o valor acumulado desde o início até o fim de cada bloco de 7 dias contados do início (semana 1 = os 7 primeiros
+dias; semana 2 = os 14 primeiros), e não o valor da semana sozinha: 12 clientes na semana 1 e 20 na semana 2 quer
+dizer 20 desde o início. A parcial aparece quando os dados chegam ao último dia do bloco. A última semana não tem
+parcial: é o resultado. No preço médio, o resultado e as parciais são o % da meta.
+
+Congelamento do resultado: passada a data do fim, enquanto os dados não passam dela, o resultado é "provisório": vai
+do início até o último dia com dados e ainda pode mudar. Quando os dados chegam ao dia seguinte ao fim (folga de 1
+dia, fixa no código), o resultado e as parciais de cada vendedor são gravados e não mudam mais: é o resultado
+congelado. A gravação acontece na primeira vez que alguém abre o quadro, o detalhe da campanha ou o histórico de um
+vendedor depois disso, com os dados daquele momento. Campanha arquivada não congela enquanto está arquivada. O
+objetivo da equipe nunca congela.
+
+Encerrar, prorrogar e arquivar: só o administrador.
+- Encerrar (antes de congelar, e só depois que a campanha tem dados): o fim passa a ser o último dia com dados, se ele
+  vier antes do fim marcado, e o resultado congela na hora, sem a folga de 1 dia.
+- Prorrogar: empurra o fim. O botão "Prorrogar 2 semanas" dá 14 dias; a conta aceita de 1 a 182 dias, sem passar dos
+  182 dias de campanha. O resultado e as parciais congelados são apagados, a conta volta a correr desde o início e
+  congela de novo no fim novo.
+- Nos dois, a base continua a mesma; nas campanhas de antes da 012 ela é medida de novo, no tamanho novo.
+- Arquivar: tira a campanha do quadro e da lista do Assistente; o histórico dos vendedores continua. Excluir apaga a
+  campanha e os registros dela no histórico (as observações ficam).
+- Com o resultado congelado, só mudam o nome, a etiqueta, a descrição e a premiação (o prazo, só pelo Prorrogar).
+
+Classes do resultado (meta batida, melhorou, não passou da base): comparam o resultado com a meta e com a base.
+- "Meta batida": resultado igual ou acima da meta. Há uma folga fixa no código: a partir de 99,95% da meta já conta.
+- "Melhorou sobre a base": não bateu a meta, mas ficou acima da base. A página mostra quanto do caminho foi feito:
+  (resultado − base) ÷ (meta − base).
+- "Abaixo da base": não bateu a meta e ficou igual ou abaixo da base. Entra aqui também quem não tem base para
+  comparar e não bateu a meta.
+- "Sem meta para comparar": sem base e sem meta. "Sem dados": sem resultado (uma média sem cliente ou sem visita).
+- "Sobre a base" é a diferença resultado − base (em %, essa diferença ÷ a base).
+A página mostra a classe quando a campanha está Encerrada. O servidor calcula a classe também com a campanha correndo
+(é o que o Assistente recebe): aí, nos indicadores de total (positivação em clientes, faturamento, volume, produtos), o
+resultado parcial é comparado com a base do período todo, e "Abaixo da base" no começo da campanha é o esperado.
+
+% da meta e % da campanha (a barra): o % da meta de cada vendedor é o resultado dele ÷ a meta dele (no preço médio, é
+o próprio resultado). O % da campanha, na barra do cartão, junta os vendedores que têm resultado e meta:
+- indicadores de total (positivação em clientes, faturamento, volume, produtos distintos): a soma dos resultados ÷ a
+  soma das metas;
+- indicadores de média (mix médio, efetividade, frequência, por cliente, positivação em % da base): a média simples
+  do % da meta de cada vendedor;
+- preço médio: os aumentos de preço feitos ÷ os pedidos, somados em R$ entre os vendedores.
+Em vigor, usa o resultado até agora; Encerrada, o resultado final (ou o provisório); Planejada, não tem. Não é a mesma
+conta do total do detalhe (a linha "Equipe"; o "total" que o Assistente recebe), calculado enquanto o resultado não
+está congelado: esse é a soma dos vendedores nos indicadores de total (o cliente atendido por dois vendedores conta
+duas vezes; o número sem repetir vem à parte) e, nos de média, o indicador calculado com os vendedores juntos (no
+preço médio, a mesma conta da barra).
+
+O que muda de pessoa para pessoa: cada pessoa vê só os vendedores do acesso dela, e as contas que juntam vendedores
+usam só esses. Por isso o % da campanha, o "N de M na meta", o número de premiados, o total de prêmios em R$ e o total
+do detalhe podem ser diferentes para duas pessoas na mesma campanha (o detalhe avisa quantos vendedores ficaram fora do
+acesso). No objetivo da equipe, quem vê só parte da equipe recebe o indicador só dos vendedores dela, contra a meta da
+equipe toda; a página avisa "conta só os seus N de M vendedores".
+
+Situação pelo ritmo: é calculada vendedor a vendedor, contra a meta dele, enquanto o resultado não está congelado (a
+página mostra com a campanha Em vigor). O ritmo esperado é a parte dos dias úteis da campanha que já passou até o
+último dia com dados (esse dia conta inteiro), pelo calendário da região do vendedor. Os limites são fixos no código.
+- Indicadores de total, frequência e positivação em % da base: "Meta batida" com 100% da meta ou mais (aqui sem a
+  folga dos 99,95%); "No ritmo" quando o % da meta é igual ou maior que o ritmo esperado; "Atenção" a partir de 90% do
+  esperado; "Abaixo do ritmo" abaixo disso. Com os dados já no fim da campanha, o esperado é 100%.
+- Indicadores de média (mix médio, efetividade, preço médio, por cliente): não usam o ritmo. Com 99,95% da meta ou
+  mais, "Na meta" (e "Meta batida" quando os dados chegam ao fim); de 90% para cima, "Atenção"; abaixo, "Abaixo da
+  meta".
+- Só os indicadores de total têm projeção: resultado ÷ dias úteis que passaram × dias úteis da campanha.
+- "Sem meta": vendedor sem meta. "Sem dados": média sem cliente ou sem visita.
+
+Cores: a cor da etiqueta do vendedor, da barra da campanha e da coluna "% da meta" sai só do % da meta, num degradê
+(web/js/indicadores.js corMeta): vermelho até 50%, amarelo em 80%, verde em 100% e um verde mais forte até 150%. Ela
+não considera o ritmo: no começo de uma campanha de total, o vermelho é o esperado. A classe do resultado usa três
+cores: verde ("Meta batida"), amarelo ("Melhorou sobre a base") e vermelho ("Abaixo da base"); a coluna "Evolução" da
+grade do preço médio usa as mesmas três.
+
+Preço médio: a meta é o preço-alvo de cada produto da campanha (até 30 produtos). O % da meta é o aumento de preço
+feito ÷ o aumento pedido, do preço de cada produto na base do vendedor até o preço-alvo, somados em R$ nas quantidades
+vendidas agora (a conta completa está no texto dos indicadores: indicadores.progresso_preco). A base guarda o preço de
+cada produto (base_precos, migração 013). A meta própria de um vendedor é o preço-alvo dele nos produtos em que é
+diferente do da campanha (alvos_precos, migração 015). Classes: verde = chegou ao preço-alvo (% da meta de 99,95% ou
+mais); amarelo = subiu sem chegar; vermelho = não subiu ou caiu. Para quem já estava no alvo na base a meta é manter:
+abaixo de 100% é vermelho. Na grade, o "Ganho/perda" de um produto é (preço de agora − preço da base) × a quantidade
+vendida na campanha, e conta também o produto que já estava no alvo. A linha "Equipe" junta os vendedores da tabela:
+os preços pesam pela quantidade de cada um e o % soma os aumentos em R$, como a barra.
+
+Cobertura da carteira: na positivação que conta todos os clientes, a base e o resultado guardam também a cobertura (o
+"% da base"): os clientes que o vendedor atendeu ÷ os clientes ativos da carteira dele no início (a conta e de onde
+vem a lista de ativos estão no texto dos indicadores, indicadores._cobertura, e em bi/carteira.py). A meta da
+positivação pode ser em clientes ou em % da base; em % da base, o valor do indicador é a própria cobertura. Na campanha
+vale sempre a lista de ativos do início dela; na base de mais de 31 dias (trimestre, semestre, ano), cada mês usa os
+ativos do seu 1º dia. Enquanto o histórico da carteira não chega nos dados, a positivação em % da base fica
+aguardando, com aviso. A "Cobertura da carteira" de antes (% da carteira de hoje) só existe nas campanhas antigas.
+
+Premiação: opcional, só nas campanhas. Um prêmio único (uma faixa) ou por faixas (até 10), as mesmas para todos os
+vendedores. Cada faixa tem um % (de 1 a 500, com uma casa decimal) e um prêmio em texto, em R$ ou os dois. Cada
+vendedor ganha a maior faixa que atingir; as faixas não se somam. O % que decide a faixa é escolhido na campanha:
+- sobre o número atingido: resultado ÷ meta (o padrão na meta Número);
+- sobre o crescimento: (resultado − base) ÷ (meta − base). O administrador pode escolher na meta Número; na meta
+  Percentual (e na "base + N") e no preço médio é sempre este (no preço médio, é o próprio % da meta).
+Casos especiais no crescimento: quem já estava na meta na base (base igual ou acima da meta) ou não tem base usa
+resultado ÷ meta; com a base ainda aguardando os dados, não há %; abaixo da base o % fica negativo ("abaixo da
+base"). A faixa tem uma folga fixa de arredondamento: 79,96% conta como 80%.
+
+Prêmio previsto, final e guardado: enquanto a campanha corre (ou o resultado é provisório), o prêmio de cada um é só o
+previsto com o resultado até agora; nos indicadores de total o detalhe mostra também a faixa "no ritmo", com a
+projeção. Vira o final quando o resultado congela. Nesse momento, o prêmio de cada vendedor e as faixas que valiam
+ficam guardados no registro "Resultado" do histórico dele. O detalhe e o quadro não usam esse registro: recalculam
+sempre com o resultado congelado e as faixas atuais. Se a premiação for mudada depois do resultado, o histórico ganha
+uma linha de alteração com o prêmio novo de cada um, e o registro "Resultado" antigo continua com o prêmio da época.
+O número de premiados conta quem ganhou alguma faixa, e o total em R$ soma os valores (só existe se alguma faixa tem
+valor em R$); os dois contam só os vendedores do acesso de quem vê.
+
+Objetivo da equipe: um indicador da equipe da região num período (até 366 dias), contra uma meta Número da equipe. É o
+total da equipe, sem repetir clientes entre os vendedores (indicadores.total_equipe), do início até o último dia com
+dados; é calculado sempre na hora e nunca congela. Aceita também a forma crescimento (contra o período anterior ou o
+mesmo período do ano anterior) e não tem premiação; no preço médio é um índice contra os preços-alvo (100% = no alvo;
+veja o texto dos indicadores). A equipe são os vendedores da região com meta em algum dos meses do objetivo (as metas
+da página Metas: a planilha, com as aprovadas no painel por cima); se ninguém tem meta nesses meses, vale a equipe do
+mês das metas e, sem ela, quem vendeu nos últimos 12 meses e não está inativo no ERP. A situação usa o ritmo dos dias
+úteis da região, com os mesmos limites das campanhas. O objetivo fica no topo da página até 7 dias depois do fim
+(número fixo no código).
+
+Histórico do vendedor: as observações do administrador e o que aconteceu em cada campanha dele: "Campanha lançada"
+(com a base e a meta dele), alterada, prorrogada, encerrada, saiu da campanha, a parcial de cada semana e o resultado.
+Cada registro guarda o retrato daquele momento (a base, a meta, as faixas da premiação). Com a campanha Em vigor
+entram só as parciais, calculadas na hora (cada uma no dia seguinte ao fim da semana dela). O resultado só aparece
+depois da data do fim: primeiro o provisório, calculado na hora, e depois o congelado, no dia seguinte ao fim.
+
+Meta de venda do dia: é a expectativa diária do painel de desempenho, que a página Metas mostra no lugar do
+"necessário por dia útil" (a conta está no texto de bi/desempenho.py, em "Expectativa diária"). Aqui só se escolhe o
+dia: o primeiro dia útil da região do vendedor contando de hoje, dentro do mês de hoje. Só existe quando o mês de
+hoje está entre os meses escolhidos na página, e para vendedor do ES ou da BA com meta no mês; passado o último dia
+útil do mês, não há meta do dia. O painel de desempenho da própria Gestão (abaixo da equipe) também é calculado em
+bi/desempenho.py.
+
+Quem vê e quem mexe: só o administrador lança, muda, encerra, prorroga, arquiva e exclui campanhas, cria objetivos e
+escreve observações. Quem tem a página acompanha: vê as campanhas em que há pelo menos um vendedor do acesso dela (só
+as linhas desses vendedores), os objetivos das regiões em que tem vendedor e o histórico dos vendedores do acesso. O
+acesso de cada pessoa (todos os vendedores, só as equipes ou só alguns) é escolhido na tela Usuários e vale para
+todas as páginas. Em Gestão › Configurar ficam só os dias de atendimento das áreas. O quadro de uma região tem um
+quadrado por vendedor do acesso: a equipe do mês das metas e quem está numa campanha Planejada ou Em vigor.
+
+Dias de atendimento das áreas: servem para a efetividade (como entram na conta está no texto dos indicadores). Ficam
+na tabela areas_atendimento, que o administrador ajusta em Gestão › Configurar: os dias da semana de cada área
+comercial, a área marcada como não atendida ou a área ainda pendente. O nome da área só sugere os dias ("TEIXEIRA
+(SEXTA)" = sexta); quem decide é o administrador. Sem os pedidos de venda ou sem a frequência de compra dos clientes
+nos dados, a efetividade espera, com aviso.
+
+Arredondamentos: os valores saem do servidor com 2 casas quando são 100 ou mais e com 4 casas abaixo disso (os
+percentuais vão em fração: 0,8123 = 81,23%). A página mostra o % da meta sem casas decimais: 99,6% aparece como
+"100%", mas só é "Meta batida", e só ganha a faixa de 100%, a partir de 99,95%. A meta em clientes ou em produtos que
+sai de uma conta sobre a base arredonda para cima.
+
+Assistente: usa as mesmas funções (ContextoGestao). A lista traz até 30 campanhas e objetivos que a pessoa vê, sem os
+arquivados. O andamento de uma campanha são as linhas do detalhe (base, meta, resultado, % da meta, classe, situação e
+prêmio de cada vendedor) e o total; não traz o % da campanha (a barra) nem as parciais. O rascunho (propor_acao)
+confere a campanha e mede a base de cada vendedor sem gravar: quem lança é o administrador, no botão.
+
+Notas técnicas: tudo fica no PostgreSQL (migrações 007, 008, 009, 012, 013, 015, 016 e 033; o histórico, na tabela
+gestao_eventos). As contas usam o recorte com todos os vendedores do Assistente, filtrando os vendedores no SQL, e
+ficam guardadas no próprio recorte (refeito quando os dados, as regras ou as metas mudam). Base pendente e resultado
+vencido são gravados na leitura seguinte (cálculo preguiçoso), com a coluna versao evitando gravar por cima de uma
+mudança feita no meio.
 """
 from __future__ import annotations
 
@@ -566,8 +740,9 @@ def alvo_de(alvo_tipo: str, desc: dict, base, meta) -> float | None:
 
 
 def classe_resultado(res, base, alvo) -> str:
-    """ok = alvo batido; mid = melhorou sobre a base sem chegar ao alvo; bad = não passou da base; sem_alvo (sem base
-    nem alvo para comparar); sem_dados (sem resultado: média sem divisor)."""
+    """ok = alvo batido (a partir de 99,95% dele); mid = melhorou sobre a base sem chegar ao alvo; bad = não passou da
+    base (ou, sem base, não bateu o alvo); sem_alvo (sem base nem alvo para comparar); sem_dados (sem resultado: média
+    sem divisor)."""
     if res is None:
         return "sem_dados"
     if alvo is not None and (res >= alvo or (alvo and round(res / alvo, 3) >= 1)):
@@ -1280,15 +1455,17 @@ class Gestao:
         return ids is None or any(v["id"] in ids for v in c["vendedores"])
 
     def _ler_regiao(self, regiao: str, hoje: dt.date) -> list[dict]:
-        """As campanhas e os objetivos que o quadro da região mostra (sem as arquivadas; as encerradas, por 30 dias)."""
+        """As campanhas e os objetivos que o quadro da região mostra, sem os arquivados: a campanha encerrada, por 30
+        dias depois do fim (ou até o resultado congelar); o objetivo, por 7 dias depois do fim."""
         with self.banco.conexao() as con:
             return self._ler(con, "NOT c.arquivada AND c.regiao = %s AND ((c.tipo = 'objetivo' AND c.fim >= %s) OR "
                                   "(c.tipo = 'acao' AND (c.fim >= %s OR c.resultado_em IS NULL)))",
                              [regiao, hoje - dt.timedelta(days=DIAS_OBJETIVO), hoje - dt.timedelta(days=DIAS_ENCERRADAS)])
 
     def _time(self, k: _Contas, regiao: str, meses) -> set[int]:
-        """A equipe da região: os vendedores com meta (planilha METAS) em algum dos meses, como na página Metas.
-        Contas da casa (venda interna, funcionário, produtor) não têm meta e ficam fora."""
+        """A equipe da região: os vendedores com meta (a planilha METAS, com as aprovadas no painel por cima) em algum
+        dos meses, como na página Metas. Contas da casa (venda interna, funcionário, produtor) não têm meta e ficam
+        fora."""
         equipes = EQUIPES_REGIAO[regiao]
         return {m["id_vendedor"] for m in self.calc.metas.dados()
                 if m["mes"] in meses and k.regras.grupo_vendedor(m["id_vendedor"]) in equipes}
@@ -1326,8 +1503,9 @@ class Gestao:
         return item
 
     def quadro(self, usuario: dict, escopo, regiao: str | None = None) -> dict:
-        """A página de uma região: os objetivos, as campanhas (com o tempo e quantos ficaram no alvo) e um quadrado por
-        vendedor do acesso (% da meta de faturamento do mês e uma etiqueta por campanha)."""
+        """A página de uma região: os objetivos, as campanhas (com o tempo, o % da campanha e quantos ficaram no alvo) e
+        um quadrado por vendedor do acesso (a equipe do mês das metas e quem está numa campanha que ainda corre), com
+        uma etiqueta por campanha em vigor (o % da meta dele até agora)."""
         admin = usuario["papel"] == "admin"
         hoje = self.hoje()
         saida = {"regiao": None, "regioes": [], "hoje": hoje.isoformat(), "data_ref": self.calc.cache.info.get("data_ref"),
@@ -2010,10 +2188,11 @@ class Gestao:
 
     def atualizar(self, usuario: dict, id_, dados: dict, tipo: str = "acao") -> None:
         """Muda a campanha ou o objetivo. Na campanha: o texto muda sem evento; a meta vira um evento no histórico; a
-        janela da base (o início ou o período da base; nas de antes da 012, também o fim) ou o que ela mede refazem a
-        base de todos; vendedor que entra ganha a base e o evento de lançamento, e o que sai fica com o evento de
-        saída. A premiação também vira um evento. Campanha com resultado só muda o texto e a premiação (o prazo muda
-        pelo Prorrogar): o prêmio de cada um sai de novo do resultado congelado."""
+        janela da base (o início ou o período da base; nas de antes da 012, também o fim) ou o que ela mede (no preço
+        médio, também o preço-alvo de um produto) refazem a base de todos; vendedor que entra ganha a base e o evento
+        de lançamento, e o que sai fica com o evento de saída. A premiação também vira um evento. Campanha com
+        resultado só muda o texto e a premiação (o prazo muda pelo Prorrogar): o prêmio de cada um sai de novo do
+        resultado congelado."""
         self._so_admin(usuario)
         if not isinstance(dados, dict):
             raise ValueError("dados inválidos")

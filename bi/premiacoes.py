@@ -1,57 +1,177 @@
-"""Premiações (página Premiações): quanto cada vendedor e cada supervisor ganha no mês. As regras ficam na tabela regras
-(nome "premiacoes"), editáveis em Premiações › Configurar, e valem para todos os meses (mudar uma regra recalcula o
-histórico).
+"""Premiações (página Premiações): quanto cada vendedor e cada supervisor ganha no mês e a comissão dos vendedores.
 
-Vendedores (como a página "Premiacao Vendedores" do Power BI; uma linha por vendedor com META CLIENTE > 0 no mês, da
-METAS.xlsx ou aprovada no painel):
-- atendidos = clientes distintos com venda válida no mês, pelo vendedor da venda (a mesma conta da página de Metas);
-- % = atendidos ÷ META CLIENTE; o prêmio é o da maior faixa atingida (padrão do Power BI: 91% → R$ 200, 96% → R$ 250,
-  100% → R$ 350; abaixo de 91%, nada). O total é a soma dos prêmios (o Power BI aplicava a faixa ao % do total).
+Geral — regras e números padrão: as regras das três abas (Vendedores, Supervisores e Comissão) ficam na tabela regras
+(nome "premiacoes"), são editadas em Premiações › Configurar e valem para todos os meses: mudar uma regra recalcula
+também os meses que já passaram. Enquanto ninguém salva nada, valem os padrões do código. Neste texto, "padrão" é o
+número de fábrica, que pode ter sido trocado em Configurar (o quadro "Como ... é calculada" de cada aba mostra os
+números em vigor), e "fixo no código" é o que não muda pela tela.
 
-Supervisores (os regulamentos de nov/2026): Marcos (BA) e Ronaldo (ES) pela "segunda versão", com variável de R$ 6.000;
-Valdirene (ES, a mesma carteira do Ronaldo) pela "nova estrutura", com R$ 9.000 e um adicional pela inadimplência. A
-carteira é a de HOJE: os clientes cujo vendedor no cadastro é do estado pelas Configurações das metas ou, sem
-configuração, pelo supervisor do ERP; terceiros, o Edir e contas internas ficam fora. Só vendas, devoluções e brindes
-de tipo CLIENTE, sem os produtos que ficam fora das metas. Os números são do estado: os dois supervisores do ES usam os
-mesmos. Cada indicador tem um peso (a parcela de referência = peso × variável) e paga um % dela pela faixa atingida,
-sem interpolação:
-- faturamento líquido: vendas − devoluções dos motivos que descontam na meta (Metas › Configurar, com as canceladas como
-  lá); brindes não descontam, porque a meta também não desconta. Meta: a soma das METAS FATURAMENTO dos vendedores do
-  estado no mês (ou o ajuste do mês);
-- mix (exceto mussarela): o líquido sem os produtos de fora do mix ÷ o líquido, sobre a meta (55%);
-- positivação: clientes distintos da carteira com venda no mês, sobre a soma das METAS CLIENTE (ou o ajuste);
-- ativação de clientes novos: clientes da carteira cadastrados no ERP no mês que compraram no mesmo mês (meta 40);
-- reativação: clientes da carteira com uma compra no mês feita depois de 60 dias ou mais sem comprar, contados da compra
-  anterior até essa (meta 20). Só conta quem já tinha comprado: a compra anterior é a última venda do cache ou, sem
-  nenhuma, o último título de venda do ERP de antes do início das vendas do cache (os títulos vão até 2012).
-Faturamento e mix (as mesmas faixas): 90% da meta → 30% da parcela, 100% → 100%. Positivação, novos e reativação têm cada
-um as suas faixas (padrão igual para os três: 80% → 40%, 100% → 100%, 120% → 150%; até 12/11/2026 eram uma escala só,
-"escala_clientes", que as regras salvas antes copiam para os três ao abrir). Sobre a soma das parcelas, nesta ordem: a trava pelo % da meta de faturamento (abaixo de 90%, nada; de 90% a 95%, metade), o
-bônus de superação (acima de 100%: +2%; 110%: +5%; 120%: +7%; 150%: +10%) e o desconto pelo vencido (devoluções não
-canceladas e brindes de motivo vencido ÷ vendas: até 0,5%, nada; até 1%, 5%; acima, 10%). Só a Valdirene: mais R$ 450
-com a inadimplência em até 0,45% (títulos de venda a cliente emitidos de 7 a 2 meses antes do mês, vencidos há 30 dias
-ou mais na data dos dados e ainda em aberto, ÷ o faturamento líquido desses 6 meses), fora da trava, do bônus e do
-desconto; não é pago quando a trava zera. A inadimplência é a de hoje: o mês fechado muda quando um cliente paga depois.
-As regras salvas antes desses regulamentos (versão 1: cinco indicadores × um prêmio máximo) são convertidas ao abrir.
+Geral — quem não aparece, o "hoje" da página e Final × Prevista: vendedor marcado como "Oculto" em Metas › Configurar
+não entra em nenhuma das três abas. O "hoje" das contas é o dia em que os dados foram extraídos do ERP, e não o "dados
+até" que a página mostra, que é o último dia com venda. O mês aparece como Final quando o dia da extração já passou do
+último dia do mês; antes disso aparece como Prevista, e os valores ainda mudam.
 
-Comissão (não vem do Power BI; só as equipes BA e ES, que no ERP ganham comissão sobre a venda; o Edir e os terceiros
-ganham sobre o recebimento e ficam fora). O % é do vendedor para cada produto (CONFIGCOMISSAOVENDEDOR no ERP):
-- comissão das vendas: a que o ERP gravou em cada item de venda a cliente (o % do dia da venda × o valor do item), então
-  mudar a tabela não muda o passado;
-- menos as devoluções não canceladas de todos os motivos (pela data de entrada) e os brindes dos motivos escolhidos
-  (padrão: danificado e vencido), cada um × o % de hoje da tabela para o vendedor e o produto (a devolução não traz o
-  valor da comissão e às vezes vem com 0%; o brinde não tem %). Produto sem % na tabela não desconta;
-- mais a comissão como promotor: o promotor da venda serve para a comissão dividida (quem passa um cliente para a central
-  continua ganhando, como "SAMIRA - VENDA CALL CENTER", nas vendas da central a ele) e para as promotoras. É o valor de
-  cada item × o % do promotor gravado nele, como no relatório de comissão do ERP que o RH paga (out/26: Samira, Ricardo
-  EU, Jamille e Michele no centavo); o valor de comissão que o ERP grava para o promotor às vezes vem errado e não é
-  usado. Dela saem as devoluções e os brindes com aquele promotor, pelas mesmas regras, × o % de hoje do promotor.
-  O ERP não liga o promotor ao vendedor: a ligação fica em Configurar (padrão: os promotores "… CALL CENTER" de cada
-  vendedor e as promotoras Jamille e Michele); promotor sem ligação não entra.
+Geral — meses que dá para escolher: nas abas Vendedores e Supervisores, só os meses em que algum vendedor tem META
+CLIENTE maior que zero, entre o início dos dados do painel e o mês dos dados. Na aba Comissão, todos os meses desse
+intervalo, com ou sem meta. Sem mês escolhido, abre o mês dos dados ou, se ele não está na lista, o mais recente dela.
 
-Quem vê o quê: as abas e os quadros de supervisor de cada visualizador ficam em Premiações › Configurar › Acesso por
-usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela Usuários. O quadro de um supervisor só
-aparece para quem vê a carteira inteira do estado dele. O PDF de cada aba (bi/premiacoes_pdf.py) sai com o mesmo acesso.
+Vendedores — quem entra e a conta: uma linha por vendedor com META CLIENTE maior que zero no mês. A meta é a da planilha
+METAS.xlsx ou, se houver, a aprovada no painel, que substitui a da planilha para aquele vendedor naquele mês (linhas
+repetidas do mesmo vendedor no mês somam). Entram os vendedores de todas as equipes das Metas, menos os marcados
+"Oculto"; na coluna Estado, a equipe ES aparece como ES e as outras como BA.
+- Atendidos = compradores distintos com venda não cancelada no mês, pelo vendedor da venda. É a mesma conta dos clientes
+  da página de Metas: conta qualquer tipo de comprador (cliente, funcionário, fornecedor ou produtor), e devolução não
+  tira ninguém da conta.
+- % da meta = atendidos ÷ META CLIENTE.
+- Prêmio = o valor da maior faixa atingida. As faixas não se somam e, abaixo da primeira, não há prêmio. Padrão: a
+  partir de 91% da meta → R$ 200; de 96% → R$ 250; de 100% → R$ 350 (mudam em Configurar › Faixas dos vendedores).
+- A faixa é decidida pelo % exato, sem arredondar: 91% exato atinge a faixa de 91%; 90,96% não atinge.
+
+Vendedores — totais e próxima faixa:
+- Total da premiação = a soma dos prêmios das linhas.
+- Total de atendidos = compradores distintos de todos os vendedores da tabela juntos: quem foi atendido por dois
+  vendedores conta uma vez, então o total pode ser menor que a soma das linhas. O % do total é esse total ÷ a soma das
+  metas.
+- Próxima faixa = quantos atendidos faltam para a faixa seguinte: o menor número inteiro de atendidos que chega ao %
+  dela, menos os atendidos até agora (no mínimo 1). Exemplo: meta 2 e 1 atendido; 91% de 2 = 1,82, então precisa de 2:
+  falta 1. Na última faixa, a coluna mostra "faixa máxima".
+
+Vendedores — nota histórica (não é regra): a aba refaz a página "Premiacao Vendedores" do Power BI, e as faixas padrão
+vieram de lá. O Power BI aplicava a faixa ao % do total; aqui o total é a soma dos prêmios. São informações de quando a
+aba foi feita: o código não confere o Power BI.
+
+Supervisores — quem são, variável e pesos: são três quadros, fixos no código, cada um com o seu estado, que não muda:
+Marcos (BA), Ronaldo (ES) e Valdirene (ES, a mesma carteira do Ronaldo). O nome, o variável, os pesos, a meta do mix,
+as metas de todo mês e o prêmio da inadimplência de cada um mudam em Configurar › Supervisores. Padrão:
+- Marcos e Ronaldo: variável de R$ 6.000; pesos: faturamento 30%, positivação 25%, clientes novos 25%, reativação 20%
+  e mix 0% (não têm mix);
+- Valdirene: variável de R$ 9.000; pesos: faturamento 35%, mix 20%, positivação 15%, clientes novos 15% e reativação
+  15%; e só ela tem o prêmio da inadimplência (R$ 450).
+Os pesos de cada supervisor somam 100%. A parcela de referência de um indicador = peso × variável. Indicador com peso 0
+não aparece no quadro e não paga; o faturamento aparece sempre, porque move a trava e o bônus.
+
+Supervisores — a carteira e o que entra: a carteira é a de HOJE: os clientes cujo vendedor no cadastro é das equipes BA
+ou ES (pelas Configurações das metas ou, para vendedor sem configuração, pelo supervisor dele no ERP). Terceiros, o
+Edir, contas internas, vendedores marcados "Oculto" e clientes sem vendedor ficam fora. A venda conta na carteira em
+que o cliente está hoje, mesmo que outro vendedor tenha vendido. Os números são do estado: os dois supervisores do ES
+usam os mesmos. Só entram vendas, devoluções e brindes de tipo CLIENTE (sem funcionário, fornecedor ou produtor). Nos
+valores em R$ ficam fora os produtos marcados "Não conta" nas Metas, e valem as equivalências de produto de lá.
+
+Supervisores — faturamento, mix, positivação e clientes novos:
+- Faturamento líquido = vendas do mês − devoluções dos motivos que descontam na meta (os de Metas › Configurar, com as
+  canceladas tratadas como lá), pela data de entrada da devolução. Brindes não descontam, porque a meta também não
+  desconta.
+- Mix (exceto mussarela) = o faturamento líquido sem os produtos da lista "Produtos fora do mix" ÷ o faturamento
+  líquido, comparado com a meta do mix do supervisor (padrão 55%). A lista é desta página (padrão: a mussarela) e não
+  é o grupo Mussarela das Metas. Com faturamento líquido zero ou negativo, o mix fica sem valor e a parcela é R$ 0.
+- Positivação = clientes distintos da carteira, de tipo CLIENTE, com venda no mês. É diferente dos Atendidos da aba
+  Vendedores, que contam qualquer tipo de comprador, pelo vendedor da venda.
+- Ativação de clientes novos = clientes da carteira cadastrados no ERP dentro do mês e que compraram no mesmo mês. Quem
+  é cadastrado num mês e só compra no seguinte não conta; quem está inativo hoje conta.
+
+Supervisores — reativação de clientes: clientes da carteira, de tipo CLIENTE, com uma compra no mês feita depois de um
+número de dias ou mais sem comprar, contados da compra anterior até essa (padrão: 60 dias, e 60 exatos já contam; muda
+em Configurar › Regras dos supervisores › Dias). Cada cliente conta uma vez no mês. Só conta quem já tinha comprado: a
+compra anterior é a última venda anterior que está nos dados do painel ou, sem nenhuma, o último título de venda do ERP
+emitido antes do início das vendas do painel. Quem nunca comprou não é reativação. Se os títulos a receber ainda não
+chegaram do computador da empresa, só as vendas do painel contam, e a página avisa.
+
+Supervisores — metas:
+- Faturamento: a soma das METAS FATURAMENTO do mês (planilha ou aprovada no painel) dos vendedores que a página de
+  Metas põe no estado; o Edir é outra equipe e fica fora do BA. Positivação: a soma das METAS CLIENTE dos mesmos
+  vendedores.
+- Clientes novos e reativação: as "Metas de todo mês" do supervisor (padrão: 40 clientes novos e 20 reativações).
+- Mix: a meta do mix do supervisor (padrão 55%).
+- As metas de faturamento, positivação, clientes novos e reativação podem ser trocadas para um mês em Configurar ›
+  Metas dos supervisores. A troca vale só para aquele supervisor naquele mês: o outro do mesmo estado segue com a
+  automática.
+- Meta 0 ou vazia = sem meta: a parcela fica em R$ 0 e a página avisa. Sem meta de faturamento, a trava zera o prêmio.
+
+Supervisores — faixas de cada indicador: alcance = realizado ÷ meta. Cada indicador paga um % da sua parcela de
+referência pela maior faixa atingida, sem interpolação. "A partir de" inclui o valor exato, e o alcance é comparado sem
+arredondar: 89,96% não atinge 90% (a tela mostra o alcance arredondado para baixo). Abaixo da primeira faixa, R$ 0.
+Padrões (mudam em Configurar › Regras dos supervisores):
+- faturamento e mix (as mesmas faixas): a partir de 90% da meta → 30% da parcela; de 100% → 100%;
+- positivação, clientes novos e reativação, cada um com as suas faixas (o padrão é igual nos três): a partir de 80% da
+  meta → 40% da parcela; de 100% → 100%; de 120% → 150%. Por isso a soma das parcelas pode passar do variável.
+Notas de decisão: até 12/11/2026 os três usavam uma escala só ("escala_clientes"); as regras salvas antes copiam essa
+escala para os três ao abrir. As regras salvas antes dos regulamentos de nov/2026 (versão 1: cinco indicadores × um
+prêmio máximo) também são convertidas ao abrir.
+
+Supervisores — da soma das parcelas ao prêmio: sobre a soma das parcelas conquistadas, nesta ordem. Cada passo é
+arredondado ao centavo e o seguinte parte do valor já arredondado (a parcela de referência e cada parcela também).
+1. Trava, pelo alcance do faturamento. Padrão: abaixo de 90% da meta, nada; de 90% até menos de 95%, paga metade; a
+   partir de 95%, paga tudo.
+2. Bônus de superação, sobre o valor depois da trava. Fixo no código: só com o faturamento ACIMA de 100% da meta (100%
+   exato não tem). Padrão das faixas: acima de 100% → +2%; a partir de 110% → +5%; de 120% → +7%; de 150% → +10%.
+3. Desconto pelo vencido, por último. Vencido = devoluções não canceladas + brindes, com os motivos marcados em
+   "Motivos do vencido" (padrão: "Devolução imprópria - vencido" e "Brinde - vencido"). Índice = vencido ÷ vendas do
+   mês (as vendas, antes de tirar as devoluções). Padrão: até 0,5% (inclusive), sem desconto; até 1% (inclusive), tira
+   5%; acima, tira 10%. Mês com vencido e sem vendas: vale o desconto do "acima". Se os brindes ainda não chegaram do
+   computador da empresa, o vencido conta só as devoluções, e a página avisa.
+
+Supervisores — prêmio da inadimplência: no padrão só a Valdirene tem: R$ 450 com a inadimplência em até 0,45%
+(inclusive). Liga, desliga e muda para qualquer supervisor em Configurar › Supervisores. Entra por fora, depois de
+todos os passos: não passa pela trava (com a trava em metade, é pago inteiro), pelo bônus nem pelo desconto; só não é
+pago quando a trava zera o prêmio.
+- Inadimplência = títulos de venda a cliente não cancelados, dos clientes da carteira, emitidos na janela de 7 a 2
+  meses antes do mês escolhido (6 meses; a janela é fixa no código), ainda não quitados e vencidos há um número de dias
+  ou mais (padrão 30), contados do dia da extração dos dados, ÷ o faturamento líquido da carteira nesses 6 meses (a
+  mesma conta do faturamento líquido do mês).
+- É a inadimplência de hoje: o valor de um mês já fechado muda quando um cliente paga depois.
+- Se os títulos a receber ainda não chegaram do computador da empresa, o prêmio não é pago, e a página avisa. Se a
+  janela começa antes do início dos dados do painel, o faturamento dos 6 meses fica menor que o real, e a página avisa.
+
+Supervisores — nota histórica (não é regra): os padrões vêm dos regulamentos de nov/2026: a "segunda versão" para
+Marcos e Ronaldo e a "nova estrutura" para Valdirene. A janela da inadimplência repete a do Power BI (EOMONTH(-8)+1 a
+EOMONTH(-2)). Na reativação, os títulos de venda do ERP vão até 2012. São informações de quando as regras foram feitas:
+o código não as confere.
+
+Comissão — quem entra e a comissão das vendas: só os vendedores das equipes BA e ES (pelas Configurações das metas ou,
+para vendedor sem configuração, pelo supervisor dele no ERP). O Edir, os terceiros e os marcados "Oculto" ficam fora. A
+linha aparece no mês em que o vendedor tem venda, devolução, brinde ou comissão como promotor. Só entram vendas,
+devoluções e brindes de tipo CLIENTE. Entram todos os produtos: a lista "Não conta" e as equivalências das Metas não
+valem aqui.
+- O % é do vendedor para cada produto, na tabela de comissão do ERP (CONFIGCOMISSAOVENDEDOR); para mudar, é no ERP.
+- Comissão das vendas = a soma da comissão que o ERP gravou em cada item de venda não cancelada, pelo vendedor da venda
+  (o % do dia da venda × o valor do item), então mudar a tabela depois não muda o passado.
+- Vendido = só as vendas do próprio vendedor. % médio = comissão das vendas ÷ vendido.
+
+Comissão — descontos e o valor a pagar:
+- Devoluções: todas as não canceladas, de todos os motivos, pela data de entrada, do vendedor que está na devolução.
+- Brindes: só os dos motivos marcados em "Brindes que descontam da comissão" (padrão: os três de danificado e o de
+  vencido), do vendedor que está no brinde.
+- Desconto = o valor devolvido (ou do brinde) × o % de HOJE da tabela para o vendedor e o produto (o da última extração
+  dos dados). É o de hoje porque a devolução não traz o valor da comissão e às vezes vem com 0%, e o brinde não tem %.
+  Produto sem % na tabela não desconta, e a página avisa quanto ficou sem descontar.
+- A pagar = comissão das vendas + como promotor − desconto das devoluções − desconto dos brindes. Pode ficar negativo.
+- Arredondamento: ao centavo, com o meio centavo para cima, no total de cada vendedor (não item a item), em cada um dos
+  quatro valores acima; o A pagar soma os valores já arredondados, e o Total da aba soma as linhas.
+- Se os brindes ainda não chegaram do computador da empresa, não há desconto de brindes, e a página avisa.
+
+Comissão — como promotor: o promotor da venda serve para a comissão dividida (quem passa um cliente para a central
+continua ganhando, como "SAMIRA - VENDA CALL CENTER", nas vendas que a central faz a esse cliente) e para as promotoras.
+- Comissão como promotor = o valor de cada item × o % do promotor gravado nele, nas vendas não canceladas a cliente. O
+  valor de comissão de promotor que o ERP grava não é usado (nota de decisão: às vezes vem errado).
+- Dela saem as devoluções não canceladas e os brindes dos motivos escolhidos que têm aquele promotor, × o % de hoje do
+  promotor para o produto. Produto sem % do promotor na tabela não desconta.
+- O ERP não liga o promotor ao vendedor: a ligação fica em Configurar › Comissão › Comissão como promotor. Cada
+  promotor vai para um vendedor só (um vendedor pode receber de vários). Promotor sem ligação não entra, e só entra se
+  quem recebe é das equipes BA ou ES. Padrão: os promotores "… CALL CENTER" dos vendedores, menos o "ROBSON - VENDAS
+  CALL CENTER", que o padrão deixa de fora, e as promotoras Jamille e Michele.
+- Na linha do vendedor, Devolvido, Brindes e os dois descontos juntam os dele e os dos promotores ligados a ele.
+- Se a comissão de promotor ainda não chegou do computador da empresa, a aba mostra só a das vendas, e a página avisa.
+
+Comissão — nota histórica (não é regra): a aba não vem do Power BI. O Edir e os terceiros ficam fora porque, no ERP,
+ganham comissão sobre o recebimento, e não sobre a venda. A conta do promotor (valor do item × % gravado) é a do
+relatório de comissão do ERP, que o RH paga: em out/26 bateu no centavo para Samira, Ricardo EU, Jamille e Michele. São
+informações de quando a aba foi feita: o código não as confere.
+
+Geral — acesso: as abas e os quadros de supervisor de cada visualizador ficam em Premiações › Configurar › Acesso por
+usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela Usuários: cada aba mostra só esses
+vendedores, e os totais somam só eles. O quadro de um supervisor soma a carteira inteira do estado, então só aparece
+para quem vê todos os vendedores (sem lista de "só alguns") e tem a equipe do estado dele; sem nenhum quadro, a aba
+Supervisores some. O administrador vê tudo. O PDF de cada aba (bi/premiacoes_pdf.py) sai com o mesmo acesso.
 """
 from __future__ import annotations
 
@@ -1042,8 +1162,9 @@ class Premiacoes:
 
     def _movimento_promotores(self, de: dt.date, ate: dt.date, motivos: list[int],
                               ligacao: dict[int, int]) -> dict[int, dict[int, dict[int, dict]]]:
-        """{vendedor que recebe: {promotor: {produto: vendido, comissão gravada, devolvido, brindes}}} do mês, só de tipo
-        CLIENTE e só dos promotores ligados a um vendedor (ligacao: {promotor: vendedor}). Sem as tabelas, vazio."""
+        """{vendedor que recebe: {promotor: {produto: vendido, comissão (valor do item × % gravado), devolvido,
+        brindes}}} do mês, só de tipo CLIENTE e só dos promotores ligados a um vendedor (ligacao: {promotor: vendedor}).
+        Sem as tabelas, vazio."""
         cache = self.calc.cache
         mov: dict[int, dict[int, dict[int, dict]]] = {}
         if cache.sem_comissao_promotores or not ligacao:
@@ -1091,10 +1212,10 @@ class Premiacoes:
 
     def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
                  equipes: set[str] | None = None, abas: list[str] | None = None) -> dict:
-        """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (a
-        gravada nas vendas dos promotores ligados a ele), menos as devoluções e os brindes escolhidos × o % de hoje da
-        tabela (do vendedor ou do promotor) para o produto. abas: as que o usuário vê (None = abas_do_acesso só pelos
-        vendedores)."""
+        """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (o
+        valor de cada item × o % do promotor gravado nele, nas vendas dos promotores ligados a ele), menos as devoluções
+        e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. abas: as que o
+        usuário vê (None = abas_do_acesso só pelos vendedores)."""
         self._conferir(detalhe=True)
         cache = self.calc.cache
         if cache.sem_comissao:

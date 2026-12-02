@@ -1,18 +1,74 @@
-"""Usuários, senhas e sessões do painel (tabela usuarios no PostgreSQL, bi/migracoes/002_usuarios.sql).
+"""Usuários, senhas e sessões do painel: quem entra, quais páginas cada pessoa vê e de quais vendedores.
 
-- Senha: PBKDF2-SHA256 com sal próprio; o banco nunca guarda a senha em si.
+Papéis: cada usuário é administrador ou visualizador. O administrador vê todas as páginas e todos os vendedores,
+mexe nas configurações das páginas e cuida do cadastro (tela Usuários). O visualizador vê só as páginas liberadas
+para ele e, nelas, só os vendedores do acesso dele. Ser administrador não dá acesso à agenda nem às tarefas dos
+outros: cada pessoa só vê as atividades e as tarefas de que faz parte (bi/agenda.py e bi/tarefas.py).
+
+Páginas: Metas, Projeções, Sugestão de Metas, Premiações, Devoluções, Assistente, Gestão, Reavaliação de Crédito,
+Manejo da Base, CRM e Inadimplência. O administrador escolhe na tela Usuários as páginas de cada visualizador (ao
+menos uma); as páginas Metas, Premiações e Manejo da Base também ligam e desligam, por pessoa, na configuração da
+própria página, e ninguém fica sem nenhuma. Página não liberada não abre: o servidor responde que o acesso não
+inclui a página. A agenda, as tarefas, o sino e o Google Agenda ficam na Gestão: só quem tem essa página usa. A
+mudança vale na hora, sem sair e entrar de novo: o acesso é conferido a cada pedido. O visualizador sem nenhuma
+página gravada (cadastro de antes de existir essa escolha) vê só Metas.
+
+Vendedores do acesso: para cada visualizador, o administrador escolhe na tela Usuários quais vendedores ele vê, e a
+escolha vale em todas as páginas dele (também no Assistente, na API pública e no Crédito):
+- Todos: sem limite.
+- Só as equipes marcadas (ES, BA ou Edir; ao menos uma): todos os vendedores dessas equipes, inclusive os que
+  entrarem nelas depois, porque fica guardada a equipe, não a lista de vendedores.
+- Só alguns: os vendedores marcados (ao menos um); vendedor novo não entra sozinho.
+O visualizador que ainda não teve os vendedores escolhidos não vê nenhum vendedor, até o administrador escolher; é
+o caso de quem era administrador e passou a visualizador. Pela tela Usuários, o servidor recusa salvar o
+visualizador com essa escolha em branco. O administrador vê todos, sem escolha.
+
+O que é próprio de cada página: três páginas têm escolhas a mais, feitas na configuração da página, não em Usuários:
+- Metas: as abas que a pessoa vê. O visualizador novo fica sem aba nenhuma até o administrador escolher em Metas ›
+  Configurar. A aba liberada em que ele não tem nenhum vendedor do acesso fica escondida.
+- Premiações: as abas e os quadros de supervisor. Quem ainda não teve nada escolhido não vê nenhuma aba; sem a aba
+  Supervisores, não vê quadro de supervisor.
+- Manejo da Base: quem pode justificar os clientes. Só o visualizador que tem a página e essa marca justifica; o
+  administrador não justifica: dá o veredito.
+Dentro dessas páginas, os vendedores continuam sendo os do acesso, da tela Usuários.
+
+Sessão: entra-se com usuário e senha. O acesso dura até 12 horas (sem marcar nada, ele é só daquela sessão do
+navegador, que pode esquecê-lo ao ser fechado); marcando "Manter conectado neste aparelho", 30 dias. O tempo conta
+do login e não se renova com o uso: passado o prazo, o painel pede o login de novo. Trocar a senha, ser desativado
+ou ser excluído derruba na hora o acesso aberto nos outros aparelhos. Quem troca a própria senha continua conectado
+no aparelho em que trocou; quando o administrador troca a senha de outra pessoa, ela cai em todos os aparelhos. O
+usuário desativado não entra. Mudar só o nome, o usuário, as páginas ou os vendedores não derruba ninguém.
+
+Aplicativos conectados: outro aplicativo pode ler a página Gestão em nome da pessoa (API pública, só leitura). Ele
+entra com o usuário e a senha dela e recebe uma chave própria, uma por aplicativo; só quem tem a página Gestão
+recebe. A chave vale 90 dias por padrão (o servidor pode estar configurado com outro prazo). Entrar de novo pelo
+mesmo aplicativo troca a chave, e a anterior para de valer. Cada pessoa tem até 10 aplicativos conectados: o 11º
+desconecta o mais antigo. A pessoa vê os aplicativos conectados dela e desconecta o que quiser. Trocar a senha, ser
+desativado ou ser excluído desconecta todos. O aplicativo vê o mesmo que a pessoa: a Gestão, com os vendedores do
+acesso dela, conferidos a cada pedido.
+
+Cadastro: só o administrador cria, altera e exclui usuários (tela Usuários). O usuário (login) tem de 3 a 40
+caracteres: letras minúsculas sem acento, números, ponto, hífen ou sublinhado, sem espaço, e não se repete. A senha
+tem pelo menos 6 caracteres. O visualizador precisa de ao menos uma página. Sempre fica pelo menos um administrador
+ativo, e o administrador não tira de si mesmo o papel de administrador nem se desativa (pede a outro). Cada pessoa
+troca a própria senha informando a atual.
+Desativar: a pessoa não entra mais, mas nada dela é apagado (ela continua nas tarefas e atividades). Excluir: apaga
+o usuário e, junto, as conversas dele no Assistente, as atividades e as tarefas que ele criou (somem para todos os
+participantes), as subtarefas em que ele era o responsável, os avisos dele e as contas Google que conectou. As
+campanhas que ele criou na Gestão ficam.
+
+Notas técnicas: tabela usuarios no PostgreSQL (bi/migracoes/002_usuarios.sql); escopo, os vendedores do acesso
+(migração 040); coluna premiacoes (041); coluna manejo (044); chaves_api (039; docs/api_publica.md).
+- Senha: PBKDF2-SHA256 com sal próprio; o banco nunca guarda a senha em si. O login que não existe demora o mesmo
+  para responder, para a resposta não revelar quais logins existem.
 - Sessão: cookie assinado (HMAC, com o segredo da tabela parametros) com o id do usuário, a validade e o contador de
-  sessão do usuário. Trocar a senha, desativar ou excluir o usuário muda o contador (ou apaga o id) e derruba as
-  sessões abertas em outros aparelhos. Um login excluído e recriado ganha outro id: os cookies antigos não servem.
-- Chave da API pública (docs/api_publica.md, tabela chaves_api): outro aplicativo entra com o usuário e a senha da
-  pessoa e recebe uma chave dela, uma por aplicativo. O banco guarda só o hash; a chave vale até vencer, até a pessoa
-  desconectar o aplicativo e só com o mesmo contador de sessão do login (a mesma regra que derruba os cookies).
-- Permissões: o administrador vê tudo e mexe nas configurações e em Usuários; o visualizador vê só as páginas
-  liberadas em Usuários e, em todas elas (inclusive no Assistente, na API pública e no Crédito), só os vendedores do
-  acesso dele, escolhidos também em Usuários (escopo): todos, os das equipes marcadas (inclusive os que entrarem
-  depois) ou só alguns. O que é próprio de uma página fica na configuração dela: em Metas, as abas que a pessoa vê; em
-  Premiações, as abas e os quadros de supervisor (coluna premiacoes, migração 041); no Manejo da Base, quem pode
-  justificar os clientes (coluna manejo, migração 044).
+  sessão do usuário. Trocar a senha ou desativar o usuário muda o contador, e excluir apaga o id: é isso que derruba
+  as sessões abertas. Um login excluído e recriado ganha outro id: os cookies antigos não servem.
+- Chave da API pública: o banco guarda só o hash; a chave vale até vencer, até a pessoa desconectar o aplicativo e só
+  com o mesmo contador de sessão do login (a mesma regra que derruba os cookies).
+- Tentativas de login (LimiteTentativas): depois de 5 senhas erradas no mesmo login, ou 20 do mesmo endereço, em 15
+  minutos, é preciso esperar; o login do site e o da API pública contam juntos. API pública (LimiteApi): 30 pedidos
+  por minuto por chave e 3 pedidos ao mesmo tempo, somando todas as chaves.
 - Gravações: uma de cada vez (trava no banco), conferindo tudo antes de gravar. As da configuração de uma página
   podem entrar na transação de quem chama (con), para gravar junto com as regras da página.
 """

@@ -1,46 +1,129 @@
-"""Tarefas da agenda (topo da página Gestão): um prazo (dia e horário opcional), as pessoas que participam e as
-subtarefas de cada uma, cada uma com o próprio prazo. As atividades, só de cada pessoa, ficam em bi/agenda.py.
+"""Tarefas da agenda (topo da página Gestão): um prazo, as pessoas que participam e as subtarefas de cada uma.
 
-- Quem vê: quem criou e os participantes (agenda_tarefa_pessoas, migração 020; quem criou também está lá). Para quem
-  não participa, a tarefa não existe (NaoEncontrada); quem participa mas não pode fazer algo recebe PermissionError,
-  com o motivo.
-- Na agenda (no_mes): a tarefa no dia do prazo, para todos; cada subtarefa no dia do prazo dela, todas para quem
-  criou e só as próprias para o participante. Aberta (obter), a tarefa mostra todas as subtarefas a todos.
-- Só quem criou edita e exclui a tarefa e muda os prazos das subtarefas que criou. A situação da tarefa (concluir e
-  reabrir também), qualquer pessoa dela muda (migração 023: concluida_por guarda quem concluiu). Com autonomia (o
-  formulário põe em quem entra), o participante edita o título e a descrição das próprias subtarefas e cria
-  subtarefas para si, escolhendo o dia (até o prazo da tarefa), que depois muda só nas que ele mesmo criou.
-- Subtarefa automática (migração 035): quem entra com autonomia, ou ganha a autonomia depois, recebe uma subtarefa
-  pedindo que programe a execução criando as próprias subtarefas (_dias_planejar: no dia em que entrou e no seguinte de
-  segunda a sexta; nenhuma, se a tarefa vence nesse dia). É uma só: concluída num dos dias, fica feita nos dois.
-  Ninguém a edita; ela sai com a autonomia (ou com a pessoa) e encurta junto com o prazo da tarefa. Quem criou a vê na
-  tarefa aberta, não nos dias da agenda dele, e não entra no formulário de editar.
-- A subtarefa vence até o prazo da tarefa. Conclui o responsável (ou quem criou), em qualquer dia. Concluir a tarefa
-  faz as subtarefas abertas contarem como feitas (pela_tarefa) enquanto ela estiver concluída.
-- Atrasada: passou do prazo sem concluir; com horário, logo depois dele; sem horário, quando o dia acaba (_vence_em).
-  Fica no dia do prazo e, no mês de hoje, a dos dias anteriores também na lista atrasadas.
-- Justificativa do atraso (migrações 022 e 027): passado o prazo sem concluir, ou concluída depois dele (venceu), quem
-  responde por ela conta por que atrasou: na tarefa, quem criou (justificar); na subtarefa, o responsável
-  (justificar_subtarefa). Cada justificativa entra num histórico (agenda_justificativas), com o prazo que tinha
-  vencido; não se edita nem se apaga. Todos da tarefa veem; a tarefa continua atrasada até ser concluída.
-- Pendências (pendencias): aberta e vencida, sem justificativa do prazo de agora nas últimas 24 horas, a tarefa ou a
-  subtarefa bloqueia o painel de quem responde por ela até ele justificar (web/js/avisos.js).
-- Situação: a fazer, fazendo (iniciada_em, migração 021) ou concluída (concluida_em manda). Qualquer pessoa da tarefa
-  muda a da tarefa (mover); a da subtarefa (mover_subtarefa), o responsável ou quem criou.
-- Quadro (kanban, quadro): as tarefas abertas em colunas pelo vencimento do prazo da tarefa (_vencimento: vencido,
-  hoje, essa semana, de segunda a domingo, ou depois), as mesmas para todos, e as concluídas nos últimos
-  DIAS_NO_QUADRO dias numa coluna à parte.
-- versao: sobe a cada mudança na tarefa, nas pessoas ou nas subtarefas (concluir não conta). Editar confere, para o
-  Salvar de quem criou não apagar uma subtarefa que um participante acabou de criar.
-- Horário ocupado (migração 026, bi/agenda.py): o horário da tarefa vale para todas as pessoas dela; o da subtarefa,
-  para o responsável. Um horário que entra ou muda (tarefa nova, prazo mudado, pessoa nova numa tarefa com horário,
-  subtarefa nova ou passada para outro) não pode cair no horário ocupado da pessoa, nem num evento ocupado do Google
-  dela (bi/google_agenda.py); o do Google de quem grava só avisa (avisos, na resposta).
-- Avisos (o sino, bi/notificacoes.py, migração 028): cada gravação avisa, na mesma transação, quem precisa saber:
-  quem entrou na tarefa, o responsável pela subtarefa nova, passada para ele ou com o prazo mudado, os participantes
-  quando o prazo da tarefa muda, quem criou a tarefa quando uma subtarefa é concluída ou justificada e todos da
-  tarefa quando ela é concluída. Os avisos de prazo (vence em breve, venceu) nascem em gerar_avisos. A subtarefa
-  automática vem no aviso de quem entrou (ou no de quem ganhou a autonomia) e não tem o "vence em breve".
+Tarefa e subtarefas: a tarefa tem título, descrição, um prazo (o dia e, se quiser, a hora), quem criou e os
+participantes. Cada subtarefa tem um responsável, que é uma pessoa da tarefa, e o próprio prazo, que vai no máximo
+até o prazo da tarefa (no mesmo dia, a hora só é comparada quando as duas têm hora, e pode ser igual). Sem prazo
+próprio, a subtarefa vence com a tarefa, na mesma hora. A tarefa e a subtarefa têm três situações: A fazer, Fazendo e
+Concluída. Na agenda, a tarefa aparece no dia do prazo dela, e cada subtarefa no dia do prazo dela. As atividades
+(bi/agenda.py) aparecem na mesma agenda e também podem ter outras pessoas, mas são outra coisa: não têm prazo,
+justificativa nem bloqueio do painel. Tudo aqui é só para quem tem a página Gestão.
+
+Quem vê e quem mexe: a tarefa só existe para quem criou e para os participantes. Para as outras pessoas ela não
+existe, e não há exceção para o administrador. Aberta, a tarefa mostra a todos dela todas as subtarefas, de todos, e
+as justificativas. Nos dias da agenda, quem criou vê a tarefa e todas as subtarefas (menos a automática dos outros);
+o participante vê a tarefa e só as subtarefas dele.
+- Só quem criou a tarefa: edita a tarefa (título, descrição, prazo e pessoas), exclui, cria subtarefa para qualquer
+  pessoa dela, muda o responsável, tira subtarefa e muda o título, a descrição e o prazo de qualquer subtarefa,
+  inclusive das que o participante criou para si (menos a automática).
+- Qualquer pessoa da tarefa: muda a situação da tarefa (A fazer, Fazendo, Concluída) e reabre a concluída.
+- O responsável pela subtarefa, ou quem criou a tarefa: muda a situação da subtarefa (conclui e desfaz), em qualquer
+  dia, antes ou depois do prazo.
+- O participante não tira subtarefa, nem a que ele criou. Para tirar uma pessoa da tarefa, as subtarefas dela têm de
+  sair ou passar para outra pessoa.
+Concluir a tarefa faz as subtarefas ainda abertas contarem como feitas enquanto ela estiver concluída; reaberta, elas
+voltam a ficar abertas. Com a tarefa concluída, ninguém cria subtarefa nem muda a situação das subtarefas: é preciso
+reabrir a tarefa antes. Excluir a tarefa apaga, para todos, as subtarefas, as justificativas e os avisos dela.
+
+Autonomia: quem criou marca, pessoa por pessoa, se o participante tem autonomia; no formulário da tarefa, quem entra
+já vem com ela (dá para desligar). Com autonomia, o participante: edita o título e a descrição das subtarefas em que
+é o responsável; cria subtarefas para si mesmo (não para outros), escolhendo o dia, até o prazo da tarefa; e muda o
+prazo só das subtarefas que ele mesmo criou. Não muda o responsável, nem o prazo das subtarefas que quem criou a
+tarefa fez para ele. Sem autonomia, o participante só muda a situação das próprias subtarefas e da tarefa e
+justifica os próprios atrasos. Tirada a autonomia, ele deixa de editar também as que criou.
+
+Subtarefa automática: quem entra numa tarefa com autonomia, ou ganha a autonomia depois, recebe sozinho a subtarefa
+"Crie as suas subtarefas para programar a execução desta tarefa". Ela aparece no dia em que a pessoa entrou (ou
+ganhou a autonomia) e no dia seguinte de segunda a sexta (feriado não é pulado; quem entra na sexta, no sábado ou no
+domingo tem o segundo dia na segunda), e vence quando esse segundo dia acaba. Se a tarefa vence até esse dia
+seguinte, a automática fica só no dia da entrada e vence quando ele acaba. Se a tarefa vence no próprio dia da
+entrada, ou já venceu, não há automática. É uma só: concluída num dos dias, fica feita nos dois. Conclui o
+responsável ou quem criou a tarefa; ninguém a edita. Ela sai quando quem criou tira a autonomia ou a pessoa, e o
+prazo dela encurta se o prazo da tarefa passar a ser antes. Quem criou a tarefa vê a automática dos outros na tarefa
+aberta, não nos dias da agenda dele, e ela não entra no formulário de editar. Para o atraso ela vale como qualquer
+subtarefa: vencida e aberta, bloqueia o painel do responsável e pede justificativa. Só não tem o aviso "vence em
+breve".
+
+Atrasada: a tarefa ou a subtarefa está atrasada quando o prazo passou e ela não foi concluída. Com hora no prazo,
+atrasa assim que essa hora passa: prazo às 14:00, às 14:00 em ponto ainda está no prazo; um instante depois, já está
+atrasada. Sem hora, vale o dia inteiro: atrasa à meia-noite, quando começa o dia seguinte. A hora é a do relógio do
+servidor: no site, a hora de Brasília. A atividade segue outra regra (bi/agenda.py): só atrasa quando o dia dela
+passa, e o horário não conta. A subtarefa aberta de uma tarefa concluída conta como feita, não como atrasada. A
+atrasada continua no dia do prazo e, no mês de hoje, a de dias anteriores (de qualquer mês) aparece também na lista
+Atrasadas do dia de hoje; a que venceu hoje fica só no dia de hoje. Ela deixa de estar atrasada quando é concluída
+ou quando o prazo é mudado para a frente por quem pode (quem criou a tarefa; na subtarefa que ele mesmo criou, também
+o participante com autonomia); justificar não tira o atraso.
+
+Justificativa do atraso: quem responde pelo item conta por que atrasou. Pela tarefa responde quem criou; pela
+subtarefa, o responsável (quem criou a tarefa não justifica no lugar dele). Só dá para justificar depois do prazo:
+com o item aberto e vencido, ou concluído depois do prazo (aí é opcional). O texto é obrigatório, até 2.000
+caracteres. Cada justificativa entra num histórico, com o prazo que tinha vencido; não se edita nem se apaga, e
+todos da tarefa veem.
+
+Bloqueio do painel: a pessoa fica com o painel bloqueado quando responde por um item aberto e vencido (a tarefa que
+ela criou; a subtarefa em que é a responsável, inclusive a automática) que não tem justificativa do prazo atual
+feita nas últimas 24 horas. O bloqueio vale em qualquer página, numa janela que não fecha, até ela justificar cada
+item. Pela tarefa vencida responde sempre quem criou, mesmo quando o que falta são subtarefas de outras pessoas. O
+painel confere isso ao abrir, a cada minuto e ao voltar para a aba, só para quem tem a página Gestão.
+Em cada item, a janela tem "Enviar justificativa" e "Enviar e concluir" (para quem já terminou; na tarefa, as
+subtarefas que faltam passam a contar como feitas). Enquanto o item continuar aberto e atrasado, a justificativa é
+pedida de novo quando a última completa 24 horas. Se o prazo mudar e vencer de novo, a justificativa do prazo antigo
+não vale para o novo.
+
+Como o bloqueio acaba: justificando cada item da janela. Também acaba, sem justificar, quando o item deixa de estar
+aberto e vencido: alguém que pode o conclui (a subtarefa, o responsável ou quem criou a tarefa; a tarefa, qualquer
+pessoa dela), quem criou a tarefa muda o prazo para a frente, a tarefa é concluída ou excluída, a subtarefa é tirada
+ou passada para outra pessoa (aí quem responde é a outra) ou, na automática, a autonomia é tirada. A janela do
+bloqueio orienta quem precisa de mais prazo a pedir a quem criou a tarefa; quem criou muda o prazo editando a
+tarefa, depois de justificar.
+
+Quadro por vencimento: a outra vista da agenda (Kanban) mostra só tarefas (não subtarefas nem atividades), as de que
+a pessoa participa. As abertas ficam em colunas pelo prazo da tarefa, iguais para todos: Vencido (o prazo passou,
+pela mesma regra de Atrasada), Vence hoje, Vence essa semana (de amanhã até o domingo; a semana vai de segunda a
+domingo) e Vence depois. As concluídas nos últimos 30 dias ficam na coluna Concluídas; as mais antigas saem do
+quadro. O card mostra o andamento das subtarefas de todos e não se arrasta: a situação muda na janela da tarefa.
+
+Horário ocupado: quando o prazo tem hora, e de hoje em diante, ele não pode cair dentro de um horário ocupado da
+pessoa (a atividade marcada como ocupada, bi/agenda.py): o da tarefa vale para todas as pessoas dela; o da
+subtarefa, para o responsável. Isso é conferido no que entra ou muda: tarefa nova, prazo mudado, pessoa nova numa
+tarefa com hora, subtarefa nova, passada para outra pessoa ou com o prazo mudado. O evento ocupado no Google da
+pessoa (bi/google_agenda.py) também recusa quando quem grava é outra pessoa; o do Google de quem grava só avisa, e
+grava.
+
+Avisos: no sino (bi/notificacoes.py), ninguém recebe aviso do que ele mesmo fez. Avisam, na hora da ação:
+- entrar numa tarefa: quem entrou recebe um aviso só, com o prazo, quantas subtarefas são dele e, se ganhou a
+  subtarefa automática, o pedido de criar as subtarefas;
+- ganhar a autonomia depois, quando nasce a subtarefa automática: quem ganhou;
+- subtarefa nova, passada para a pessoa ou com o prazo mudado: o responsável;
+- prazo da tarefa mudado: os participantes que já estavam nela;
+- subtarefa concluída: quem criou a tarefa; tarefa concluída: todos da tarefa;
+- atraso de subtarefa justificado: quem criou a tarefa.
+Não avisam: reabrir; passar para A fazer ou Fazendo; excluir a tarefa; tirar uma pessoa ou uma subtarefa; tirar a
+autonomia; mudar só o título ou a descrição; justificar a tarefa; o participante criar subtarefa para si ou mudar o
+prazo da que criou; e passar a subtarefa para outro (quem a perdeu não é avisado).
+
+Avisos de prazo: nascem quando o painel da pessoa está aberto (ele confere ao abrir, a cada minuto e ao voltar para
+a aba), uma vez só por item e por prazo. "Vence em breve": na véspera ou no dia do prazo (dias corridos, não úteis),
+enquanto não venceu, para o responsável pela subtarefa (menos a automática) e para todos da tarefa. "Venceu": só
+para quem criou a tarefa, e só de subtarefa de outra pessoa, aberta, que venceu nos últimos 7 dias. O responsável
+não recebe "venceu": recebe o bloqueio do painel.
+
+Limites: até 30 participantes além de quem criou; até 50 subtarefas no formulário da tarefa (as automáticas não
+contam); título da tarefa até 120 caracteres; título da subtarefa até 2.000 (nos avisos aparece cortado); descrição
+e justificativa até 2.000. Para entrar numa tarefa é preciso estar ativo e ter a página Gestão; quem perde a página
+continua na tarefa, mas não abre a agenda. Se a tarefa mudou enquanto o formulário de quem criou estava aberto (por
+exemplo, um participante criou uma subtarefa), o Salvar é recusado com o pedido de abrir de novo, para não apagar o
+que o outro fez. Excluir um usuário (tela Usuários) apaga, para todos, as tarefas que ele criou e as subtarefas em
+que ele era o responsável; desativar não apaga nada.
+
+Notas técnicas: tabelas agenda_tarefas, agenda_tarefa_pessoas (migração 020; quem criou também está lá),
+agenda_subtarefas e agenda_justificativas (022 e 027); situação: iniciada_em (021), concluida_em manda, concluida_por
+(023); título longo da subtarefa (030); automática, com inicio (035). Para quem não participa, NaoEncontrada; para
+quem participa e não pode, PermissionError, com o motivo. versao sobe a cada mudança na tarefa, nas pessoas ou nas
+subtarefas (mudar a situação não conta), e editar confere. Onde está cada regra: no_mes (os dias), obter, quadro e
+_vencimento (as colunas), _vence_em e _venceu (o atraso), pendencias (o bloqueio; RENOVAR), justificar e
+justificar_subtarefa, _dias_planejar (a automática), gerar_avisos (os avisos de prazo; DIAS_VENCEU) e
+conferir_pontos (o horário ocupado, em bi/agenda.py). Os avisos de ação entram na mesma transação da gravação. A
+tela do bloqueio é web/js/avisos.js.
 """
 from __future__ import annotations
 

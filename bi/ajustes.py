@@ -1,15 +1,26 @@
 """Ajustes da meta de volume na página Sugestão de Metas (só administrador; tabela sugestao_ajustes, migração 037).
 
-O administrador troca a meta de volume que a fórmula deu numa linha da conta (BA: vendedor × área × produto, na tabela
-por área; ES: vendedor × produto) e a sugestão passa a usar o número dele: a meta em R$ da linha é o volume × o preço
-médio dela, e o total do vendedor, o resumo, a aprovação e o Assistente somam com o ajuste. Apagar o ajuste volta para
-a fórmula. O número digitado não muda quando a conta muda depois (devolução lançada tarde, mês base ainda aberto).
+O que é: o administrador troca a meta de volume de uma linha da conta (BA: vendedor × área × produto, na tabela Por
+área; ES: vendedor × produto, sem filtro de área) e a sugestão passa a usar o número dele no lugar da sugerida pela
+conta. A sugerida é a conta já dentro da faixa (piso e teto); o ajuste não passa pela faixa. Aceita de zero a 1
+bilhão, com 4 casas.
+
+O que muda na página: a meta em R$ da linha é o volume ajustado × o preço médio dela, e o total do vendedor, o
+resumo, a aprovação e o Assistente somam com o ajuste. Apagar o ajuste volta para a sugerida pela conta (com a
+faixa), não para a conta antes da faixa.
+
+O que muda depois: o volume digitado não muda quando a conta muda (devolução lançada tarde, mês base ainda aberto),
+mas a meta em R$ da linha acompanha o preço médio do mês base enquanto ele muda. O ajuste é de um mês da meta e de uma
+linha: se a linha sai da conta (cliente repassado, área sem faturamento, sem venda no mês base), ele deixa de entrar
+na sugestão, e só o administrador vê o aviso. Com o banco de dados fora do ar na primeira leitura, vale só a conta,
+com aviso.
 
 Vendedor com a meta aprovada no mês: a mesma gravação acrescenta a aprovação com a diferença (bi/aprovacao.py
-somar_ajustes): o produto ganha (ou perde) no volume aprovado o que a linha ganhou (ou perdeu) na página, a meta em R$
-muda a diferença × o preço da linha, e os outros produtos não mudam. A diferença é contra o que vale agora na linha
-(o ajuste gravado ou, sem ele, a fórmula), lido na mesma transação: dois administradores ao mesmo tempo não somam a
-mesma diferença duas vezes.
+somar_ajustes): o produto ganha (ou perde) no volume aprovado o que a linha ganhou (ou perdeu) na página, a meta em
+R$ muda a diferença × o preço médio da linha, e os outros produtos não mudam. A diferença é contra o que vale agora
+na linha (o ajuste gravado ou, sem ele, a sugerida pela conta), lido na mesma transação: dois administradores ao
+mesmo tempo não somam a mesma diferença duas vezes. As exceções (produto que zeraria, produto fora do retrato,
+gravação recusada) estão em bi/aprovacao.py, bloco "Ajustes de volume, exceções".
 """
 from __future__ import annotations
 
@@ -56,10 +67,11 @@ class AjustesVolume:
             return dict((self._todos or {}).get(mes, {}))
 
     def gravar(self, mes: dt.date, mudancas: list[dict], autor: dict | None, aprovadas=None) -> list[str]:
-        """Grava os ajustes de um mês, numa transação: mudancas = [{"v", "a", "p", "volume" (None = volta à fórmula),
-        "formula", "preco", "produto", "unidade", "grupo", "nome" (opcional: o nome de hoje do vendedor)}]. Quem tem a
-        meta aprovada no mês ganha uma aprovação nova com as diferenças (aprovadas: MetasAprovadas), com o nome de hoje.
-        Devolve o nome dos vendedores com a aprovada alterada."""
+        """Grava os ajustes de um mês, numa transação: mudancas = [{"v", "a", "p", "volume" (None = volta à sugerida
+        pela conta), "formula" (a sugerida pela conta, já dentro da faixa), "preco", "produto", "unidade", "grupo",
+        "nome" (opcional: o nome de hoje do vendedor)}]. Quem tem a meta aprovada no mês ganha uma aprovação nova com
+        as diferenças (aprovadas: MetasAprovadas), com o nome de hoje. Devolve o nome dos vendedores com a aprovada
+        alterada."""
         alteradas = []
         nome_de = {m["v"]: m["nome"] for m in mudancas if m.get("nome")}
         with self.banco.conexao() as con:

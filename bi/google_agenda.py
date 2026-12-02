@@ -1,28 +1,55 @@
-"""Google Agenda, só leitura (migrações 031 e 032): cada pessoa entra com a conta Google dela (o login do Google, numa
-janelinha), escolhe quais agendas da conta aparecem no BI, e o BI relê os eventos delas de tempos em tempos pela API do
-Google Agenda. Nada é escrito no Google: a permissão pedida é só a de ver as agendas (ESCOPO).
+"""Google Agenda, só leitura: cada pessoa conecta a conta Google dela e vê os eventos na agenda do BI.
 
-- Login (endereco_login, retorno): o login do Google para sites (OAuth com código, PKCE e state). O state vale
-  PEDIDO_VALE, uma vez só, e só para quem começou o login (a sessão do BI tem de ser a mesma na volta): o link do login de
-  outra pessoa não liga a agenda dela à sua conta do BI. O Google devolve a autorização duradoura (refresh token), que
-  fica cifrada no banco (cifrar, com a chave de [google] no config.ini, fora do banco e das cópias de segurança dele),
-  não volta para a página e não vai para o log. Os erros (ErroGoogle) têm texto fixo, sem a autorização nem os eventos.
-- Contas e agendas (google_contas, google_agendas): a conta guarda a autorização; as agendas dela vêm da lista do Google
-  (relida ao entrar e no Atualizar agora) e só as ligadas são lidas. A principal já entra ligada.
-- Leitura (ler): reserva a vez (tentativa_em), pede os eventos ao Google sem segurar conexão do banco (uma leitura por
-  vez no processo) e só grava se a conta não foi reconectada nem a agenda desligada nesse meio-tempo. Os mesmos eventos
-  da última leitura (assinatura) só atualizam lida_em.
-- Eventos (google_eventos): uma linha por ocorrência (o Google já abre as repetições), na janela (do 1º dia de
-  MESES_ANTES meses atrás até HORIZONTE dias à frente). Ficam de fora as ocorrências canceladas, os convites que a pessoa
-  recusou e os avisos de local de trabalho. Ocupado é o "Mostrar como: Ocupado" do Google (o Google põe o dia inteiro
-  como Disponível).
-- De tempos em tempos (vigiar): a cada INTERVALO, as agendas ligadas das pessoas ativas com a Gestão. Falhas seguidas
-  espaçam as tentativas (até ESPERA_MAX). Quando a autorização cai (a pessoa tirou o acesso no Google, ou a chave do
-  servidor mudou), a conta para de ser lida até a pessoa entrar com o Google de novo.
-- Horário ocupado (ocupados, que bi/agenda.py usa): o evento ocupado de uma agenda lida há menos de VALIDADE trava a
-  pessoa para as tarefas e subtarefas dos outros e só avisa a própria pessoa.
-- Sem a chave e o cliente do Google em [google] (no PC), nada daqui aparece nem trava: a página avisa que a leitura fica
-  no site.
+O que aparece: os eventos das agendas do Google que a pessoa ligou aparecem na agenda dela (topo da página Gestão),
+no dia de cada um, só para ver. Nada é escrito no Google, e não dá para concluir, mudar nem excluir um evento pelo
+BI. Só a própria pessoa vê os eventos dela. Entram os eventos desde o dia 1º do mês de 3 meses atrás até 366 dias à
+frente, cada repetição como um evento. Ficam de fora os cancelados, os convites que a pessoa recusou e os avisos de
+local de trabalho. O evento que passa da meia-noite aparece nos dois dias. Os horários aparecem na hora do servidor
+(no site, a de Brasília). O título é cortado em 120 caracteres; sem título, aparece "(sem título)". O Assistente lê
+os eventos de quem pergunta junto com a agenda, só para ver.
+
+Evento ocupado: ocupado é o "Mostrar como: Ocupado" do evento no Google (lá, o evento de dia inteiro costuma vir
+como Disponível). O evento ocupado, de hoje em diante e de uma agenda lida nas últimas 24 horas:
+- impede que outra pessoa ponha para a dona da agenda uma tarefa ou subtarefa com a hora do prazo dentro dele; a
+  recusa diz só que ela está com o horário (ou o dia) ocupado, sem o título e sem dizer que vem do Google;
+- só avisa quando é a própria pessoa que grava a tarefa ou a subtarefa;
+- nunca impede gravar uma atividade: só avisa quem grava (bi/agenda.py).
+
+Ligar agendas: a pessoa entra com a conta Google dela, numa janelinha (precisa da página Gestão), e o BI pede só a
+permissão de ver as agendas. Cada pessoa conecta até 3 contas Google e liga até 5 agendas ao todo; a mesma agenda
+não entra duas vezes por contas diferentes. Ao conectar, a agenda principal da conta entra ligada, se couber nas 5 e
+não estiver ligada por outra conta; as outras entram desligadas, e a pessoa escolhe quais ligar. Só as agendas
+ligadas são lidas. Ligar lê a agenda na hora; desligar tira os eventos dela do BI. Reconectar a mesma conta mantém
+as agendas como a pessoa deixou. Desconectar a conta tira do BI a conta, as agendas e os eventos, e pede ao Google
+para tirar o BI da lista de aplicativos com acesso. O BI guarda até 100 agendas da lista de cada conta, e não lê a
+agenda com mais de 20.000 eventos no período.
+
+Atualização: no site, o BI relê sozinho cada agenda ligada a cada 10 minutos, das pessoas ativas que têm a página
+Gestão (quem perde a página ou é desativado deixa de ser lido). "Atualizar agora" relê a lista de agendas da conta e
+as agendas ligadas, no máximo uma vez por minuto em cada agenda. Se a leitura falha, o BI tenta de novo sozinho, com
+esperas que dobram a cada falha seguida, até 2 horas; a tela só destaca o erro passageiro quando a agenda está há
+mais de 1 hora sem leitura. A agenda sem leitura há mais de 24 horas continua mostrando os eventos, com o aviso de
+que podem estar desatualizados, mas eles deixam de travar horário. Se a autorização cai (a pessoa tirou o acesso do
+BI no Google, ou a chave do servidor mudou), a conta para de ser lida até a pessoa entrar com o Google de novo. A
+agenda que saiu da conta no Google, ou que o Google não deixa mais ler, fica com aviso e espera 2 horas entre as
+tentativas. Onde a leitura não está configurada (no computador da empresa), nada disso aparece nem trava: a tela
+avisa que a leitura do Google Agenda fica no site.
+
+Notas técnicas: migrações 031 e 032; tabelas google_contas (a autorização), google_agendas e google_eventos (uma
+linha por ocorrência: o Google já abre as repetições). A permissão pedida é só a de ver as agendas (ESCOPO).
+- Login (endereco_login, retorno): o login do Google para sites (OAuth com código, PKCE e state). O state vale 10
+  minutos (PEDIDO_VALE), uma vez só, e só para quem começou o login (a sessão do BI tem de ser a mesma na volta): o
+  link do login de outra pessoa não liga a agenda dela à sua conta do BI. O Google devolve a autorização duradoura
+  (refresh token), que fica cifrada no banco (cifrar, com a chave de [google] no config.ini, fora do banco e das
+  cópias de segurança dele), não volta para a página e não vai para o log. Os erros (ErroGoogle) têm texto fixo, sem
+  a autorização nem os eventos.
+- Leitura (ler): reserva a vez (tentativa_em), pede os eventos ao Google sem segurar conexão do banco (uma leitura
+  por vez no processo) e só grava se a conta não foi reconectada nem a agenda desligada nesse meio-tempo. Os mesmos
+  eventos da última leitura (assinatura) só atualizam lida_em.
+- Vigia (vigiar, rodada): dá uma volta por minuto e lê as agendas que estão na hora (INTERVALO, 10 minutos; ESPERA_MAX,
+  2 horas; VALIDADE, 24 horas; janela: MESES_ANTES, 3, e HORIZONTE, 366 dias). ocupados é o que bi/agenda.py usa para
+  o horário ocupado.
+- Sem a chave e o cliente do Google em [google] no config.ini (no PC), ativo é falso: nada aparece nem trava.
 """
 from __future__ import annotations
 
@@ -307,7 +334,7 @@ class GoogleAgenda:
 
     def retorno(self, usuario: int, q: dict) -> dict:
         """A volta do login do Google: confere o state, troca o código pela autorização, guarda a conta e a lista das
-        agendas dela (a principal já ligada) e lê a principal. {id, email, nova}."""
+        agendas dela (a principal já ligada, se couber: _sincronizar) e lê a principal. {id, email, nova}."""
         self._exigir()
         with self._trava:
             pedido = self._pedidos.pop(str(q.get("state") or ""), None)

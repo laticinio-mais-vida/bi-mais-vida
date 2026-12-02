@@ -1,30 +1,170 @@
 """Manejo da Base (página Manejo da Base): a campanha de cuidar da base de clientes de cada vendedor.
 
-O painel sugere, pelos dados do ERP no cache:
-- passar para a central o cliente de um vendedor das equipes do ES e da BA que parou de comprar: 30 dias o semanal, o
-  quinzenal e quem não tem frequência no cadastro (o campo REDE com o nome de uma rede de lojas, ou vazio), 50 o mensal;
-- inativar o inadimplente (título em aberto vencido há 120 dias ou mais) e o cliente da central que ficou 30 dias sem
-  comprar, contados do que for mais recente: a entrada na central ou a última compra.
-Os números são os da campanha e mudam em Manejo da Base › Configurar (ConfigManejo), junto com os vendedores da central.
+O que a página faz: o painel sugere, pelos dados do ERP no cache:
+- passar para a central o cliente de um vendedor das equipes do ES e da BA que parou de comprar: 30 dias ou mais o
+  semanal, o quinzenal e quem não tem frequência no cadastro (o campo REDE com o nome de uma rede de lojas, ou
+  vazio), 50 dias ou mais o mensal;
+- inativar o inadimplente (título em aberto vencido há 120 dias ou mais) e o cliente da central que ficou 30 dias ou
+  mais sem comprar, contados do que for mais recente: a entrada na central ou a última compra.
+Os números são os da campanha (o padrão) e mudam em Manejo da Base › Configurar (ConfigManejo), junto com os
+vendedores da central. Quem pode justificar responde cliente a cliente, o administrador dá o veredito, e o painel não
+mexe no ERP. Só no site (ativo): o banco do PC é outro, e as justificativas ficam num lugar só. No PC a página avisa.
 
-Como funciona:
-- Cada mês tem a sua lista (manejo_rodadas), com o prazo no penúltimo dia útil. O cliente entra na lista aberta assim
-  que cai numa regra e sai sozinho se deixar de cair antes do veredito (voltou a comprar, pagou). Quem sai sozinho some
-  da lista da página (a linha fica no banco e no histórico do cliente). Quem cair depois do prazo já entra na lista do
-  mês seguinte.
-- Quem tem a página e a marca "pode justificar" (bi/acesso.py pode_justificar) responde, até o fim do dia do prazo, se
-  o cliente pode seguir a sugestão ou deve continuar como está. Passado o prazo, ainda responde (ou corrige) enquanto
-  não houver veredito, e a resposta fica marcada como fora do prazo. O administrador dá o veredito depois da resposta
-  ou do prazo, sem esperar a resposta atrasada: "seguir" espera o ERP mostrar a mudança (o painel não mexe no ERP);
-  "manter" encerra, e o cliente só volta na lista de outro mês.
-- Cada justificativa e cada veredito é uma linha nova (manejo_eventos), com os números do dia: nada é apagado. A
-  justificativa dada depois do prazo leva "fora_do_prazo": true no retrato (as de antes desta regra foram no prazo).
-- Um cliente tem no máximo uma sugestão em andamento, e a inativação tem prioridade sobre a central.
-- A lista é atualizada (sincronizar) quando uma cópia nova do ERP chega ao site e, por garantia, quando a página é
-  lida. Os dias contam até o dia da cópia (cache.dia_da_copia); o mês da lista é o do relógio.
+Quem participa: os clientes ativos dos vendedores das equipes do ES e da BA (pelas regras de Metas: os vendedores
+terceiros, a equipe do Edir e as contas internas ficam fora) e os clientes ativos dos vendedores da central.
+- Ativo é o cadastro que o ERP não marca como inativo. O cliente sem o detalhe do cadastro no cache conta como
+  inativo, e o cadastro com "PEDIDO BLOQUE" no nome (os "PEDIDO BLOQUEADO") fica fora.
+- Um cliente tem no máximo uma sugestão em andamento, e a inativação tem prioridade sobre a central: quem está sem
+  comprar e também é inadimplente aparece só na lista "Inativar", com os dois motivos.
+
+Lista "Passar para a central": entra o cliente de um vendedor das equipes do ES e da BA, que não seja da central, com
+os dias sem compra no limite da frequência dele ou acima. Padrões: 30 dias ou mais para o semanal, 30 dias ou mais
+para o quinzenal e 50 dias ou mais para o mensal.
+- A frequência é o campo REDE do cadastro: Semanal, Quinzenal ou Mensal. Quem não tem frequência (o campo REDE com o
+  nome de uma rede de lojas, ou vazio) usa o número do semanal, seja ele qual for.
+- Quem já está com um vendedor da central não entra nesta lista.
+
+Lista "Inativar": entra o cliente que cai em pelo menos um destes dois motivos:
+- Inadimplente: cliente das equipes ou da central com ao menos um título em aberto vencido há 120 dias ou mais
+  (padrão). Título é a conta a receber de venda ao cliente, não cancelada, que o ERP ainda não marca como quitada. O
+  atraso conta do vencimento do título (não de cada parcela) até o dia da cópia. Não há valor mínimo: o título pago
+  em parte conta, e o valor em aberto que a página mostra é o total menos o que já foi pago das parcelas (sem as
+  parcelas no cache, é o total).
+- Cliente da central sem compra: cliente de um vendedor da central com 30 dias ou mais (padrão) sem compra, contados
+  do que for mais recente: a entrada na central ou a última compra. A frequência não muda esse número.
+Quando o cliente também passou do limite da lista da central, a página mostra esse motivo junto ("também estaria na
+lista de passar para a central").
+
+De onde os dias contam: sempre até o dia da cópia do ERP (cache.dia_da_copia), não até hoje.
+- Compra é a nota de venda ao cliente, não cancelada, de qualquer vendedor (a venda a funcionário, fornecedor ou
+  produtor com o mesmo código não conta). A venda devolvida depois continua valendo como compra. Sem nenhuma venda no
+  cache, vale a emissão do último título do cliente (a página diz "última compra antes de 2024"); sem título também,
+  a página diz "nunca comprou".
+- Lista da central: dias desde o mais recente entre a última compra, o cadastro do cliente e a reativação. A
+  reativação é o dia em que o cliente voltou a ficar ativo, pelo histórico da carteira; só conta a que veio depois do
+  primeiro dia desse histórico, e entrar na carteira até 7 dias depois do cadastro é o próprio cadastro (fixo no
+  código), não uma reativação. Trocar de vendedor não recomeça a contagem.
+- Cliente da central: dias desde o mais recente entre a entrada na central e a última compra (o cadastro e a
+  reativação não entram). A entrada é o começo do período seguido com vendedores da central: passar de um vendedor da
+  central para outro não recomeça; ficar inativo e voltar recomeça. Quem já estava na central no primeiro dia do
+  histórico da carteira conta desse dia (a página diz "desde antes de"); quem está na central sem registro no
+  histórico conta como recém-chegado (0 dias).
+
+A lista do mês e o prazo: cada mês tem a sua lista (manejo_rodadas), com o prazo para justificar no penúltimo dia útil
+(padrão; em Configurar vai do último ao 10º dia útil, contando do fim do mês).
+- O dia do prazo é só de segunda a sexta, sem os feriados do calendário do painel (o das regras de Metas). O sábado
+  com peso não conta; o dia de meio expediente conta. O ES e a BA têm feriados diferentes: vale o mais cedo dos dois,
+  um prazo só para todos.
+- Enquanto a lista está aberta, o prazo acompanha o calendário e a configuração (um feriado novo, o dia do prazo
+  trocado), sem ficar antes de hoje; depois que passa, fica como foi gravado.
+- A lista aberta é a do primeiro mês, a partir do de hoje, com prazo de hoje em diante. O cliente entra na lista
+  aberta assim que cai numa regra. Quem cair depois do prazo já entra na lista do mês seguinte.
+- Não entra quem já tem uma sugestão em andamento, mesmo de um mês anterior (esperando a resposta, o veredito ou o
+  ERP), nem quem já teve veredito na mesma lista neste mês.
+- "Hoje", para o prazo e para o mês da lista, é o relógio do site, nunca antes do dia da cópia. Os dias contam até o
+  dia da cópia (cache.dia_da_copia); o mês da lista é o do relógio.
+
+Quando a lista é atualizada: quando uma cópia nova do ERP chega ao site, quando o administrador salva as regras e, por
+garantia, quando a página é lida (sincronizar).
+- Com a campanha desligada (o padrão, até o administrador ligar), nenhuma lista é criada nem atualizada: ninguém
+  entra nem sai sozinho, e os números das linhas param. O que já está na lista continua aberto para justificar e
+  decidir.
 - Uma regra cujo dado não veio no cache (a frequência, os títulos ou o histórico da carteira) fica parada: não inclui
   nem tira ninguém, e a página avisa.
-- Só no site (ativo): o banco do PC é outro, e as justificativas ficam num lugar só. No PC a página avisa.
+- Sem o cadastro dos clientes no cache, as duas listas ficam como estavam até o envio seguinte, e a página avisa.
+
+Quando o cliente sai sozinho: antes do veredito, a cada atualização, o cliente que deixou de cair na regra da linha
+sai da lista. O motivo que a página mostra no histórico do cliente é o primeiro que servir, nesta ordem:
+- nas duas listas, "foi inativado no ERP": o cadastro já mostra o cliente inativo;
+- na lista da central: "passou para a lista de inativação" (caiu num motivo de inativar: a linha da central fecha e
+  nasce a de inativar); "já está na central" (o cadastro já mostra o cliente com um vendedor da central); "voltou a
+  comprar" (há compra mais nova que a última que a linha guardava, com o cliente ainda num vendedor da campanha);
+  senão, "saiu da regra";
+- na lista de inativar: "saiu da regra" se o cliente foi para um vendedor de fora da campanha; "voltou a comprar" se
+  o motivo era a central sem compra e há compra nova; "pagou" se era inadimplente e não tem mais título em aberto
+  vencido há os dias da regra ou mais; "voltou a comprar" se há compra nova; senão, "saiu da regra".
+"pagou" aparece também quando o título foi cancelado no ERP ou quando o administrador aumentou os dias da regra: a
+página diz "pagou" do mesmo jeito. "saiu da regra" cobre o resto: o cliente foi para um vendedor de fora da campanha,
+o cadastro sumiu do ERP, ou a regra deixou de valer sem compra nova (os dias ou a frequência mudaram, saiu da central).
+
+Depois de sair sozinho: o cliente some da lista da página (a linha fica no banco e no histórico do cliente).
+- Se voltar a cair na mesma lista no mesmo mês, a mesma linha reabre, com a data de entrada e as respostas de antes
+  (volta como "Justificado" se já tinha resposta). Em outro mês, entra como linha nova na lista desse mês.
+- Com veredito de seguir a sugestão, a linha não sai mais por compra nem por pagamento: espera o ERP. Ela só some da
+  lista em dois casos: o veredito foi passar para a central e o ERP inativou o cliente (sai como "foi inativado no
+  ERP", e não como "Feito no ERP"), ou o cadastro do cliente sumiu do ERP ("saiu da regra").
+
+Resposta do supervisor: quem tem a página e a marca "pode justificar" (bi/acesso.py pode_justificar; o administrador
+não justifica) responde, só pelos clientes dos vendedores do acesso dele (tela Usuários), se o cliente pode seguir a
+sugestão ou deve continuar como está.
+- Para continuar, o motivo é obrigatório, com pelo menos 10 letras (fixo no código); para seguir, é opcional.
+- Responde até o fim do dia do prazo. Passado o prazo, ainda responde (ou corrige) enquanto não houver veredito, e a
+  resposta fica marcada como fora do prazo. Corrigir depois do prazo uma resposta dada no prazo também marca; repetir
+  a mesma resposta (a mesma pessoa, a mesma escolha e o mesmo texto) não grava nada e não muda a marca.
+- Depois do veredito, a resposta não muda mais.
+- Cada justificativa e cada veredito é uma linha nova (manejo_eventos), com os números do dia: nada é apagado. A
+  justificativa dada depois do prazo leva "fora_do_prazo": true no retrato (as de antes desta regra foram no prazo).
+
+Veredito: só o administrador dá, depois da resposta do supervisor ou do prazo, sem esperar a resposta atrasada. O
+painel não mexe no ERP.
+- Seguir a sugestão ("Passar para a central" ou "Inativar"): a linha fica "Aguardando o ERP" até o cadastro mostrar a
+  mudança (o cliente com um vendedor da central, ou inativo), e então vira "Feito no ERP".
+- Manter ("Continua com o vendedor" ou "Continua ativo"): encerra a linha. O cliente não volta para a mesma lista
+  naquele mês; se continuar na regra, entra na primeira lista aberta de outro mês (a do mês seguinte, depois que o
+  prazo passa). No mesmo mês ele ainda pode entrar na outra lista, se cair na regra dela: por exemplo, mantido com o
+  vendedor e, dias depois, um título dele completa os dias da inadimplência.
+- O veredito pode ser trocado, e cada troca fica no histórico; só o que já está "Feito no ERP" não troca. Trocar
+  manter por seguir reabre a linha, salvo se o cliente já tem outra sugestão em andamento.
+
+Situações da linha: o que a coluna Situação mostra; vale a primeira que servir.
+- "Feito no ERP": veredito de seguir, e o cadastro já mostra a mudança.
+- "Continua com o vendedor" ou "Continua ativo": veredito de manter.
+- "Aguardando o ERP": veredito de seguir, esperando o cadastro mudar.
+- "Justificado": tem a resposta do supervisor (no prazo ou fora dele) e espera o veredito.
+- "Sem justificativa": sem resposta, e o prazo da lista dela já passou (hoje é depois do dia do prazo). O supervisor
+  ainda pode responder até o veredito, e o administrador já pode decidir.
+- "A justificar": sem resposta, e o prazo ainda não passou (no dia do prazo ainda é "A justificar").
+O filtro "Aguardando veredito", do administrador, junta "Justificado" e "Sem justificativa".
+
+Quem vê cada linha: cada pessoa vê só as linhas cujo vendedor está no acesso dela (tela Usuários); o administrador vê
+todas. O histórico do cliente e a etiqueta das listas anteriores seguem o mesmo corte.
+- Enquanto a linha está em andamento sem veredito, ela acompanha o vendedor do cliente no cadastro: se ele troca de
+  vendedor, passa a aparecer para quem vê o vendedor novo (a página mostra com quem ele entrou na lista).
+- Com veredito de seguir, o vendedor da linha não muda mais.
+
+Números da linha: são os da última atualização da lista (a linha aberta diz de que cópia do banco são); a linha
+encerrada guarda os de quando encerrou.
+- "Dias sem compra" e "Última compra": como em "De onde os dias contam".
+- "Na lista desde" e "Entrou na lista": o dia da cópia em que o cliente entrou, com os dias sem compra e os dias de
+  atraso daquele dia. A linha que reabre no mesmo mês mantém a primeira entrada.
+- "Inadimplente há N dias": os dias desde o vencimento mais antigo entre os títulos da regra, com quantos são e o
+  valor em aberto.
+- "Títulos em atraso" (na linha aberta): os títulos em aberto vencidos há 8 dias ou mais (fixo no código; os da
+  inadimplência inclusive), com quantos são, o valor em aberto e o mais antigo. Só ajudam a justificar: não põem nem
+  tiram ninguém da lista. Sem os títulos no cache, não aparece.
+- "Comprou em 12 meses": a venda bruta (sem descontar devoluções) dos meses que começam nos 365 dias antes do dia da
+  cópia (na prática, o mês da cópia e os 11 anteriores) e em quantos desses meses houve compra.
+- "com este vendedor desde" e "Na central desde": pelo histórico da carteira; "desde antes de" quer dizer que já era
+  assim no primeiro dia do histórico.
+- "bloqueado no ERP": o bloqueio do cliente no cadastro do ERP. É só mostrado: não muda a lista.
+
+Outros números da tela: a lista de um mês traz as linhas em andamento e as encerradas pelo veredito ("Feito no ERP" e
+as que continuam); quem saiu sozinho não conta.
+- "N listas anteriores": quantas sugestões o cliente tem em listas de outros meses (antes ou depois do mês da tela).
+- O aviso de outro mês conta as linhas em andamento dele: as sem veredito com o prazo já passado (e, destas, as ainda
+  sem resposta do supervisor) e as com veredito aguardando o ERP.
+- Os dias que faltam para o prazo: de hoje até o dia do prazo; no dia do prazo, a página diz "Hoje".
+
+O que é configurável: muda em Manejo da Base › Configurar (só o administrador) e vale já na atualização seguinte da
+lista (quem deixa de caber na regra nova sai sozinho). Entre parênteses, o padrão:
+- a campanha ligada ou desligada (desligada); para ligar, precisa de ao menos um vendedor da central;
+- os dias sem compra do cliente semanal (30), do quinzenal (30) e do mensal (50), os dias de atraso do inadimplente
+  (120) e os dias sem compra do cliente da central (30): cada um, um número inteiro de 1 a 365;
+- o dia do prazo (2, o penúltimo dia útil): de 1 (o último) a 10, contando do fim do mês;
+- os vendedores da central (nenhum).
+Fixos no código: os 8 dias dos "Títulos em atraso" (ATRASO_DIAS), os 7 dias do cadastro novo (CADASTRO_NOVO), as 10
+letras do motivo para continuar (MIN_TEXTO; o texto vai até 2.000 letras) e os 500 clientes respondidos de uma vez
+(MAX_ITENS).
 """
 from __future__ import annotations
 
@@ -176,7 +316,8 @@ def avaliar(f: dict, ctx: dict) -> tuple[str | None, dict]:
 
     - Sem compra: vendedor da campanha fora da central e dias desde a base >= o limite da frequência. A base é o mais
       recente entre a última compra (a venda; sem venda no cache, o último título), o cadastro e a reativação.
-    - Inadimplente: tem título em aberto vencido há mais que os dias da regra (o corte está na consulta).
+    - Inadimplente: vendedor da campanha (das equipes ou da central) e título em aberto vencido há os dias da regra
+      ou mais (o corte está na consulta).
     - Central sem compra: vendedor da central e dias >= o limite, contados do mais recente entre a entrada na central
       e a última compra.
     A inativação tem prioridade: quem cai nela não é sugerido para a central.

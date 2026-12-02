@@ -1,25 +1,94 @@
 """Projeção do faturamento bruto dos próximos meses (página Projeções).
 
-Base: vendas válidas (vendas_clientes_mes, sem as canceladas) SEM descontar devoluções, com as equivalências de
-produto, sem os produtos marcados como "não conta" e só com os vendedores da página (configuração da página: as
-equipes ES, BA e Edir, menos os desmarcados, mais os incluídos à mão). Cada mês vira R$ por dia útil
-(calendário de ES e BA, com os feriados e extras das Configurações), para meses curtos ou com feriado não
-parecerem queda de venda.
+Base:
+- vendas válidas (notas não canceladas, vendas_clientes_mes) SEM descontar devoluções: é o faturamento bruto, por
+  isso não é o mesmo número da página Metas, que desconta as devoluções;
+- valem as equivalências de produto das Configurações, e os produtos marcados como "não conta" ficam fora;
+- três séries: mussarela (os produtos do grupo mussarela), mix (todos os outros) e faturamento = mussarela + mix.
+  Cada série é projetada sozinha, e o faturamento projetado é a soma das duas;
+- o histórico vai do primeiro mês com venda nos dados até a data dos dados (o último dia com venda).
 
-Vendedor aqui é o vendedor do cliente (a carteira no cadastro do ERP na cópia mais recente), não o da venda: o
-cliente repassado leva o histórico inteiro para a carteira nova, e vendedor que saiu sem clientes some da página.
-Cliente sem vendedor no cadastro fica fora, e venda a funcionário, fornecedor ou produtor também (não tem carteira;
-antes já ficava fora pelas contas internas desmarcadas). A página de Metas continua com o vendedor da venda.
+Quem entra:
+- vendedor aqui é o vendedor do cliente (a carteira no cadastro do ERP na cópia mais recente), não o da venda: o
+  cliente repassado leva o histórico inteiro para a carteira nova, e vendedor que saiu sem clientes some da página.
+  A página de Metas continua com o vendedor da venda;
+- cliente sem vendedor no cadastro fica fora, e venda a funcionário, fornecedor ou produtor também (não tem carteira;
+  antes já ficava fora pelas contas internas desmarcadas);
+- só os vendedores da página (configuração da página): as equipes ES, BA e Edir, menos os desmarcados, mais os
+  incluídos à mão. Vendedor novo dessas equipes entra sozinho; o vendedor sem equipe configurada e sem supervisor
+  conhecido conta como ES (bi/configuracao.py) e também entra;
+- quem tem acesso a só parte dos vendedores vê a projeção deles: o acesso funciona como um filtro (veja "Com filtro
+  de vendedor ou produto").
 
-Método (escolhido por backtest com o histórico de 2024 a 2026; os números estão no README):
-- modelo = média de dois métodos simples, em R$ por dia útil:
+Dias úteis:
+- cada mês vira R$ por dia útil, para meses curtos ou com feriado não parecerem queda de venda;
+- os dias úteis de cada mês são a média entre os do Espírito Santo e os da Bahia (calendário das Configurações, com
+  os feriados, os extras e o peso do sábado), pesada pela parte de cada região na venda da série nos últimos 12 meses
+  fechados (sem venda nenhuma, metade para cada). Por isso podem ter casa decimal;
+- a região do vendedor é a da equipe (ES = Espírito Santo; BA e Edir = Bahia); o vendedor de fora das equipes segue o
+  supervisor do ERP.
+
+Modelo (escolhido por backtest com o histórico de 2024 a 2026; os números estão no README):
+- usa só os meses fechados, em R$ por dia útil, e projeta 6 meses; no fim multiplica pelos dias úteis de cada mês;
+- com 24 meses fechados ou mais, é a média de dois métodos simples:
   (a) mesmo mês do ano anterior × crescimento (média dos últimos 12 meses ÷ média dos 12 anteriores);
-  (b) tendência dos últimos 12 meses sem a sazonalidade, amortecida, × fator sazonal do mês;
-- com filtro de vendedor ou produto: média entre o modelo aplicado à série filtrada e a projeção do total ×
-  participação do filtro nos últimos 6 meses (só a participação quando o filtro não tem 24 meses de vendas);
-- faixa: erro médio que o próprio método teve, para o mesmo filtro, refazendo as projeções dos últimos 12 meses
-  só com o que se sabia antes de cada um (por distância: 1 mês à frente, 2 meses à frente...);
-- mês em andamento: realizado + fechamento pelo ritmo (realizado ÷ dias úteis passados × dias úteis do mês).
+  (b) tendência dos últimos 12 meses sem a sazonalidade, amortecida (a inclinação perde 20% a cada mês à frente),
+      × fator sazonal do mês (quanto aquele mês do ano costuma ficar acima ou abaixo da tendência; com menos de 12
+      meses fechados, não há fator);
+- com 3 a 23 meses fechados (ou com a média dos 12 meses anteriores zerada), vale só o método (b); com menos de 3, a
+  média dos meses que existem;
+- projeção negativa vira zero.
+
+Com filtro de vendedor ou produto:
+- conta como filtro: vendedor escolhido, produto escolhido ou acesso que não vê todos os vendedores da página;
+- projeção pela participação = projeção do total da página × a parte do filtro no total nos últimos 6 meses fechados;
+- se a série do filtro tem os últimos 24 meses fechados todos com venda (nenhum zerado), vale a média entre o modelo
+  aplicado à série do filtro e a projeção pela participação; senão, só a participação. A conta é por série: o mesmo
+  filtro pode ficar com a média na mussarela e só com a participação no mix;
+- sem filtro, vale o modelo aplicado ao total.
+
+Faixa (mínimo e máximo):
+- o método é refeito para cada um dos últimos 12 meses fechados, só com o que se sabia antes dele; o erro de cada
+  tentativa é a diferença entre o projetado e o realizado (sem o sinal) ÷ o realizado, só nos meses com realizado
+  > 0. A faixa usa a média desses erros para o mesmo filtro, por distância (1 mês à frente, 2 meses à frente...);
+- com menos de 3 medidas do filtro numa distância, vale 2 × o erro médio do total nessa distância; sem medida
+  nenhuma, 25%;
+- o erro de uma distância nunca é menor que o da distância anterior (mais longe nunca fica mais certo que mais
+  perto);
+- mínimo = valor × (1 − erro), nunca abaixo de zero; máximo = valor × (1 + erro). O faturamento tem o erro dele,
+  medido na soma das duas séries;
+- no total dos 6 meses, o mínimo e o máximo são a soma dos mínimos e dos máximos de cada mês, e o "erro médio do
+  método" é a média dos erros dos 6 meses.
+
+Mês em andamento:
+- existe quando a data dos dados não é o último dia do mês e ainda resta algum dia útil depois dela (no ES ou na
+  BA); senão o mês já conta como fechado e entra no modelo;
+- valor do mês = realizado ÷ dias úteis passados × dias úteis do mês, nunca abaixo do realizado. A conta já é o mês
+  inteiro: o realizado não é somado de novo;
+- os dias úteis passados contam até a data dos dados, inclusive: se já existe nota de hoje nos dados, hoje vale um
+  dia inteiro. ES e BA entram com o mesmo peso da venda usado nos dias úteis;
+- sem nenhum dia útil passado, vale a projeção do modelo para o mês;
+- faixa: o erro de 1 mês à frente aplicado só ao que falta vender: (valor − realizado) × erro, para baixo e para
+  cima;
+- o mês em andamento não entra no modelo: com ele, os 6 meses seguintes ficam de 2 a 7 meses à frente do último mês
+  fechado e usam o erro dessas distâncias.
+
+Não confundir com a projeção da página Metas:
+- a "projeção do mês" da página Metas (bi/metas.py) e o mês em andamento daqui são contas diferentes;
+- lá: faturamento líquido, vendedor da venda, dias contados até o último dia útil antes da cópia do banco, no
+  calendário de uma região só;
+- aqui: faturamento bruto, vendedor da carteira, só venda a cliente, dias contados até a data dos dados, inclusive.
+  Com notas de hoje nos dados, as Metas dividem por um dia a menos: no 2º dia útil do mês, lá o realizado é dividido
+  por 1 e aqui por 2.
+
+Comparação com o ano anterior:
+- "ano anterior" de cada mês é o mesmo mês do ano anterior, do mesmo filtro, quando esse mês está fechado no
+  histórico;
+- variação = projetado ÷ ano anterior − 1 (no total, os 6 meses projetados ÷ os mesmos 6 meses do ano anterior − 1).
+
+Números fixos no código:
+- 6 meses projetados, 12 meses na tendência, 20% de amortecimento por mês, 6 meses na participação do filtro, 24
+  meses para o filtro ter modelo próprio, 12 meses refeitos para medir o erro e 25% de erro quando não há medida.
 """
 from __future__ import annotations
 

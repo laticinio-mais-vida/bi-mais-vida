@@ -1,41 +1,126 @@
 """Agenda de cada pessoa, no topo da página Gestão: atividades únicas ou repetidas e o que foi feito em cada dia.
-As tarefas com prazo, divididas com outras pessoas, ficam em bi/tarefas.py (a mesma agenda mostra as duas).
 
-- Quem vê: quem criou a atividade e quem faz (agenda_atividade_pessoas, migração 048), como as pessoas da tarefa.
-  Todo método recebe o id do usuário e filtra por ele; para as outras pessoas, a atividade não existe (NaoEncontrada),
-  e quem vê mas não pode fazer algo recebe PermissionError, com o motivo.
-- Quem faz: quem cria escolhe as pessoas (quem tem a página Gestão), com ou sem autonomia, e se ele mesmo faz (sem
-  outras pessoas, faz). Cada pessoa tem o próprio check e o próprio feedback em cada dia, e todos veem os de todos.
-  Quem criou edita, muda as pessoas, encerra, exclui e marca (ou desfaz) o dia no lugar de quem faz; o feedback de
-  quem concluiu, só ela muda. Com autonomia, a pessoa edita a atividade (o título, a descrição, os dias e o horário,
-  para todos). Quem entra numa atividade que já começou faz dali em diante (desde): os dias de antes não são dela.
-- Nos dias: quem faz vê a atividade nos dias dele, com o andamento dos outros; quem criou, em todo dia em que alguém
-  faz, contando um por pessoa (como as subtarefas dos outros na agenda dele).
-- Sino (bi/notificacoes.py): quem entra ou ganha a autonomia, todos quando os dias ou o horário mudam ou a atividade é
-  encerrada, e quem criou quando alguém conclui o próprio dia.
-- Repetição (ocorre): única (só no dia do início ou, com o último dia, todos os dias do início ao fim: a de vários
-  dias, migração 026), diária (todo dia, ou só os dias úteis de uma região, com os feriados e os extras de
-  Configurações, bi/calendario.py), semanal (dias da semana escolhidos), mensal (um dia fixo, e o mês sem esse dia usa o
-  último; ou um dia útil do mês, migração 043: o N-ésimo do começo ou, contando do fim, o último ou o dia em que faltam
-  N dias úteis, ele incluído, no calendário de uma região) ou a cada N dias desde o início. A repetida pode ter um último dia (fim). O horário é opcional (migração
-  019), com o fim também opcional (migração 026): no dia, as com horário vêm primeiro, em ordem.
-- Horário ocupado (migração 026): a atividade com começo e fim marcada como ocupada trava o horário de cada pessoa que
-  faz, nos dias em que acontece, de hoje em diante. Ninguém marca para ela outra atividade que cruze esse horário, nem
-  quem cria tarefas põe a pessoa numa tarefa ou subtarefa com horário dentro dele (conferir_atividade e
-  conferir_pontos, que bi/tarefas.py também usa); marcar como ocupado é recusado se a pessoa já tem algo com horário
-  ali. A mensagem sobre o horário de outra pessoa não diz o título.
-- Concluir grava o registro do dia (agenda_registros, migração 018) com o feedback, obrigatório quando a atividade
-  exige feedback. Só até hoje; concluir de novo troca o feedback. A repetida junta um registro por dia: o histórico.
-- Editar a atividade não apaga o que já foi feito: o registro de um dia que deixou de ocorrer continua aparecendo.
-- Assistente (ContextoAgenda): lê a agenda de quem pergunta (periodo, historico; com as atividades que outra pessoa
-  criou para ele) e monta propostas (propor: criar, só para ele; editar, encerrar, excluir ou concluir, com as mesmas
-  permissões da página), sem gravar. Quem grava é o botão da resposta (aplicar), uma vez só por proposta
-  (agenda_propostas, migração 019).
-- Google Agenda (bi/google_agenda.py, migração 031): o evento ocupado no Google da pessoa trava o horário dela para as
-  tarefas e subtarefas dos outros (conferir_pontos) e só avisa a própria pessoa (avisos, nas atividades e nas tarefas
-  dela). Na atividade que outra pessoa marca para ela, só avisa quem grava, sem o título (avisos_google): a que se
-  repete esbarraria quase sempre em algum evento. O Assistente lê os eventos do Google de quem pergunta junto com a
-  agenda (periodo), só para ver.
+Atividade: é o que a pessoa marca para fazer num dia ou em vários (uma visita, uma ligação, uma rotina). Tem título,
+descrição opcional, o dia em que começa, a repetição, um horário opcional e, se quem cria quiser, a exigência de
+feedback ao concluir. Não tem prazo, justificativa de atraso nem bloqueio do painel: isso é da tarefa e da subtarefa,
+que aparecem na mesma agenda e ficam em bi/tarefas.py. A agenda só existe para quem tem a página Gestão (o
+administrador tem todas as páginas).
+
+Quem vê e quem mexe: a atividade aparece só para quem criou e para quem faz. Para qualquer outra pessoa ela não
+existe, e não há exceção para o administrador: ele também só vê as atividades que criou ou que faz.
+- Quem criou: edita tudo, escolhe quem faz e quem tem autonomia, encerra, exclui e marca ou desfaz o dia no lugar de
+  quem faz.
+- Quem faz: marca e desfaz o próprio dia e vê o dia de todos os que fazem.
+- Quem faz com autonomia: além disso, edita a atividade (ver Outras pessoas e autonomia).
+Quem tenta o que não pode recebe uma mensagem com o motivo.
+
+Repetição e dia útil: a atividade pode ser
+- Única: só no dia marcado ou, com um último dia, em todos os dias corridos do primeiro ao último (fim de semana e
+  feriado também).
+- Diária: todo dia, ou só nos dias úteis de uma região (ES ou BA).
+- Semanal: nos dias da semana escolhidos.
+- Mensal num dia fixo (1 a 31): no mês que não tem esse dia, cai no último dia do mês.
+- Mensal num dia útil do mês (região ES ou BA): contado do começo (1º, 2º... até o 23º) ou do fim (o último dia útil,
+  ou "faltando N dias úteis para acabar o mês", com o próprio dia na conta, até 23). No mês com menos dias úteis que o
+  pedido, cai no último dia útil (contando do começo) ou no primeiro (contando do fim), e o dia mostra esse ajuste.
+- A cada N dias (de 2 a 365), contados do primeiro dia.
+A que se repete pode ter um último dia. Dia útil é o dia com expediente na região: domingo e feriado da região não
+contam; o sábado só conta se a região tiver expediente no sábado em Configurações; o dia de meio expediente conta
+como dia útil; e os feriados locais e as exceções lançados em Configurações valem antes de tudo (podem tirar um dia
+ou tornar útil um dia que não seria).
+
+Horário e horário ocupado: o horário é opcional: só o começo, ou começo e fim (o fim tem de ser depois do começo, no
+mesmo dia: a atividade não passa da meia-noite). No dia, as atividades com horário vêm primeiro, pela hora. Com
+começo e fim, o horário pode ser marcado como ocupado. Aí ele fica travado para cada pessoa que faz a atividade (não
+para quem criou e só acompanha), nos dias em que ela acontece, de hoje em diante:
+- ninguém, nem a própria pessoa, grava para ela outra atividade com horário que cruze o ocupado (a que começa quando
+  o ocupado termina não cruza; a que só tem o começo cruza se começa dentro dele);
+- ninguém, nem a própria pessoa, põe para ela tarefa ou subtarefa com a hora do prazo dentro do ocupado (do começo,
+  incluído, até antes do fim);
+- marcar um horário como ocupado é recusado se a pessoa já tem, cruzando com ele, outra atividade com horário ou o
+  prazo com hora de uma tarefa aberta de que participa ou de uma subtarefa aberta dela.
+A recusa diz o dia e o horário; quando o horário é de outra pessoa, não diz o título. A conferência é feita ao criar
+a atividade, ao mudar os dias, o horário ou o ocupado (para todos que fazem) e quando alguém entra (só para quem
+entrou).
+
+Outras pessoas e autonomia: quem cria escolhe quem faz: ele mesmo, outras pessoas ou os dois. Só entra quem está
+ativo e tem a página Gestão, até 30 pessoas além de quem criou; sem outras pessoas, quem criou faz. Quem criou pode
+ficar de fora e só acompanhar: vê o dia de cada pessoa, e para ele o dia conta como feito quando todos fizeram. Cada
+pessoa tem o próprio check e o próprio feedback em cada dia, e todos da atividade veem os de todos. Quem faz vê a
+atividade nos dias dele; quem criou, em todo dia em que alguém faz, contando um por pessoa.
+Na atividade, quem entra começa sem autonomia: quem criou liga, pessoa por pessoa. Com autonomia, a pessoa edita a
+atividade para todos: o título, a descrição, a repetição, os dias (inclusive o último dia), o horário, o horário
+ocupado e a exigência de feedback. Não muda quem faz, não usa o Encerrar e não exclui; mas, como muda o último dia,
+consegue pôr o último dia em hoje, o que encerra a atividade para todos.
+Quem entra numa atividade que já começou faz de hoje em diante: os dias de antes não são dele. Quem é tirado deixa de
+ver a atividade; o que ele fez fica guardado e volta a aparecer se ele voltar. Quem perde a página Gestão continua
+na atividade, mas não abre a agenda.
+
+Concluir, feedback e desfazer: concluir marca o dia da pessoa como feito, com um feedback (até 2.000 caracteres),
+obrigatório quando a atividade exige feedback (também quando quem criou marca no lugar de alguém). Só dá para
+concluir até hoje (dia futuro, não), num dia em que a atividade acontece e que seja da pessoa (não antes de ela
+entrar). Cada um conclui o próprio dia; quem criou conclui também o dia de qualquer pessoa que faz, e o dia mostra
+quem marcou. Quem criou e só acompanha não tem dia próprio para concluir.
+Concluir de novo um dia já feito troca o feedback. A dona do dia troca o feedback dele sempre; quem criou só troca o
+do dia que ele mesmo marcou (o do dia que a própria pessoa concluiu, não).
+Desfazer volta o dia para não feito e apaga o feedback dele: cada um desfaz o próprio dia, e quem criou desfaz o de
+qualquer pessoa, inclusive o que ela mesma concluiu.
+Editar a atividade não apaga o que já foi feito: o dia concluído continua aparecendo mesmo que a atividade deixe de
+acontecer nele. O histórico da atividade mostra os dias concluídos de todos, com o feedback, e, para cada pessoa,
+quantas vezes a atividade aconteceu para ela, quantas ela concluiu e os dias que ficaram sem concluir.
+
+Atrasada: a atividade não tem prazo com hora. Ela conta como atrasada (na tela, "Ficou sem concluir") quando o dia
+dela passou sem ser concluída: da meia-noite em diante, quando começa o dia seguinte. O horário da atividade não
+entra nessa conta: no próprio dia ela nunca está atrasada, mesmo depois do horário (hoje ainda dá tempo). Para quem
+criou e só acompanha, o dia fica atrasado enquanto faltar alguém concluir. Concluir depois, em qualquer dia, tira o
+atraso. Atividade atrasada não pede justificativa e não bloqueia o painel. A tarefa e a subtarefa seguem outra regra
+(bi/tarefas.py): atrasam assim que a hora do prazo passa e, vencidas, pedem justificativa. O dia de hoje é o do
+relógio do servidor: no site, a hora de Brasília.
+
+Encerrar e excluir: só quem criou. Encerrar vale para a atividade que se repete ou que dura vários dias, e só depois
+que ela começou: hoje passa a ser o último dia, ela deixa de acontecer de amanhã em diante para todos, e o que já
+foi feito fica. A atividade de um dia só, ou a que ainda não começou, não se encerra: exclui-se. Excluir apaga a
+atividade e todo o histórico dela, de todos, e os avisos dela somem do sino. Excluir um usuário (tela Usuários)
+apaga, para todos, as atividades que ele criou, e tira ele das atividades dos outros, com os dias que ele concluiu.
+
+Avisos: no sino (bi/notificacoes.py), ninguém recebe aviso do que ele mesmo fez. Avisam:
+- entrar numa atividade: quem entrou (o aviso diz se veio com autonomia);
+- ganhar a autonomia numa atividade em que já estava: quem ganhou;
+- mudar os dias, a repetição, o horário ou o horário ocupado: quem criou e todos que fazem;
+- encerrar: todos que fazem;
+- alguém concluir o próprio dia: quem criou (trocar o feedback de um dia já feito não avisa de novo).
+Não avisam: excluir a atividade, tirar uma pessoa, tirar a autonomia, mudar só o título, a descrição ou a exigência
+de feedback, desfazer um dia e quem criou marcar o dia no lugar de alguém. Clicar no aviso abre a agenda no dia da
+atividade.
+
+Google Agenda na tela: quem conectou o Google (bi/google_agenda.py) vê os eventos dele no dia, só para olhar: não
+contam nos números do dia e não se concluem nem se mudam pelo BI. O evento marcado como ocupado no Google, de hoje
+em diante e de agenda lida nas últimas 24 horas:
+- impede que outra pessoa ponha para a dona da agenda uma tarefa ou subtarefa com a hora do prazo dentro dele (a
+  recusa diz só que ela está com o horário ocupado, sem o título);
+- quando é a própria pessoa que grava a tarefa ou a subtarefa, grava e só avisa;
+- nunca impede gravar uma atividade: grava e avisa quem grava (com o título, se o evento é dele; sem o título, se é
+  de outra pessoa), citando até 3 eventos e "e mais N". O evento com exatamente o mesmo horário da atividade não
+  gera aviso.
+
+Assistente: lê só a agenda de quem pergunta (as atividades que ele criou ou faz, com o dia de cada pessoa, e os
+eventos do Google dele), até 93 dias por vez e até 200 eventos do Google, e o histórico de uma atividade. Não lê
+tarefas nem subtarefas. Para criar (só para quem pergunta), editar, encerrar, excluir ou concluir o dia de quem
+pergunta, ele monta uma proposta, com as mesmas permissões da página, e não grava nada: quem grava é o botão da
+resposta, uma vez só por proposta.
+
+Limites: título até 120 caracteres; descrição e feedback até 2.000; até 30 pessoas além de quem criou; a cada N dias,
+de 2 a 365; dia útil do mês, do 1º ao 23º (do começo ou do fim); o horário ocupado é conferido até 366 dias à
+frente; o histórico lista, de cada pessoa, os 30 dias mais recentes sem concluir (a contagem é de todos).
+
+Notas técnicas: tabelas agenda_atividades e agenda_registros (migração 018), agenda_propostas e o horário (019), fim
+do horário, ocupado e a única de vários dias (026), dia útil do mês (043), agenda_atividade_pessoas, com autonomia e
+desde (048). Todo método recebe o id do usuário e filtra por ele: a atividade dos outros responde NaoEncontrada; o
+que a pessoa vê mas não pode fazer, PermissionError, com o motivo. Onde está cada regra: ocorre e dia_util_do_mes (a
+repetição), conferir_atividade e conferir_pontos (o horário ocupado; bi/tarefas.py usa o segundo), avisos_google,
+Agenda.periodo (a situação de cada dia), ContextoAgenda (periodo, historico e propor, para o Assistente; aplicar
+grava). Uma gravação com horário por pessoa de cada vez (travar_horarios, trava no banco). O calendário dos dias
+úteis vem de bi/calendario.py, com os feriados extras e os sábados das regras (bi/configuracao.py).
 """
 from __future__ import annotations
 
@@ -1020,8 +1105,9 @@ class Agenda:
         return ja
 
     def concluir(self, usuario: int, id_, dia, feedback, pessoa=None) -> dict:
-        """Marca o dia como feito, com o feedback; se já estava feito, troca o feedback (o de quem concluiu, só ela
-        troca). pessoa: de quem é o dia (sem ela, de quem pede; o de outra pessoa, só quem criou marca)."""
+        """Marca o dia como feito, com o feedback; se já estava feito, troca o feedback (a dona do dia troca sempre;
+        quem criou, só o do dia que ele mesmo marcou). pessoa: de quem é o dia (sem ela, de quem pede; o de outra
+        pessoa, só quem criou marca)."""
         id_, dia = _id(id_), _data(dia, "da conclusão")
         feedback = _texto(feedback, "o feedback")
         with self.banco.conexao() as con:

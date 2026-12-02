@@ -1,20 +1,45 @@
-"""Dados do Serasa (página Reavaliação de Crédito): quem analisa o crédito de um cliente sobe o PDF do "Relato – Pessoa
-Jurídica" e o painel grava só o que interessa ao crédito: a data de fundação, o score (com a probabilidade de
-inadimplência e o risco), o histórico de pagamento comercial (títulos por faixa de atraso e a pontualidade em R$) e as
-anotações negativas (tipo, quantidade e valor). O PDF é lido na memória e descartado: o CPF dos sócios e o resto do
-relatório não ficam no painel.
+"""Dados do Serasa (página Reavaliação de Crédito): o que o painel guarda do PDF do "Relato – Pessoa Jurídica".
 
-- ler_relato: o PDF -> os campos, sem banco. O relatório vem do Chrome, com texto de verdade (sem OCR nem IA). A ordem
-  das linhas é a que a pypdf tira dele; os testes usam um texto do mesmo formato.
-- Cada envio é uma linha nova na tabela credito_serasa (migração 038) e não muda depois. Um engano se corrige excluindo
-  (quem enviou ou um administrador); a linha fica guardada (excluido_em). O mesmo PDF de novo para o cliente não grava
-  outra vez.
-- A idade dos dados conta da data em que o Serasa emitiu o relatório (pode chegar hoje um PDF antigo); passando da
-  validade das regras do crédito (ConfigCredito, bi/reanalise.py), a página avisa que está desatualizado.
-- Só no site (ativo), como as reanálises. O último envio entra no retrato de cada reanálise registrada.
-- O PDF da capa de um cadastro novo (bi/capa_credito.py) é gravado sem o código do cliente, que ainda não está no ERP
-  (id_cliente vazio, migração 046). Ele aparece na página do cliente quando o CNPJ dele chega do ERP (tabela
-  clientes_cnpj do cache): a ligação é feita na leitura, pelos dígitos do CNPJ, e não é gravada.
+O que é guardado: quem analisa o crédito de um cliente sobe o PDF do "Relato – Pessoa Jurídica" e o painel grava só o
+que interessa ao crédito: a data de fundação; o score (de 0 a 1000), com a probabilidade de inadimplência, o risco de
+crédito, a recomendação das "Práticas de mercado" (venda a prazo, com garantias adicionais ou à vista) e o aviso da
+caixa vermelha, quando há; o histórico de pagamento comercial (os títulos por faixa de atraso, com a quantidade e o %,
+e a pontualidade em R$, com o total, o médio e o % de cada faixa e o total do mês); e as anotações negativas (7 tipos:
+pendências comerciais, pendências bancárias, dívidas vencidas, protestos, cheques sem fundos, ações judiciais e
+falências; a quantidade e o valor de cada um). As faixas de atraso são: pontual, 8 a 15 dias, 16 a 30, 31 a 60, mais
+de 60 dias e à vista. O PDF é lido na memória e descartado: o CPF dos sócios e o resto do relatório não ficam no
+painel.
+
+Leitura do PDF: ler_relato tira os campos do PDF, sem banco. O relatório vem do Chrome, com texto de verdade (sem OCR
+nem IA); a ordem das linhas é a que a pypdf tira dele, e os testes usam um texto do mesmo formato. O arquivo pode ter
+até 10 MB e 20 páginas. Sem o CNPJ, a data de emissão ou a tabela das anotações negativas, ele é recusado (não é o
+Relato). A fundação, o score e o histórico de pagamento podem faltar: ficam vazios, e a página mostra o que faltou. O
+Serasa informa quantidades, valores e percentuais em faixas ("200 a 250", "93% - 95%"): o painel guarda o começo e o
+fim de cada faixa.
+
+Envios: cada envio é uma linha nova na tabela credito_serasa (migração 038) e não muda depois. Um engano se corrige
+excluindo (quem enviou ou um administrador); a linha fica guardada (excluido_em). O mesmo PDF de novo para o cliente
+não grava outra vez. Quando o nome do relatório não bate com o do cadastro do cliente, a página pergunta antes de
+gravar. O envio que vale (o "atual") é o de emissão mais recente no Serasa, e não o último enviado ao painel; os
+outros ficam como anteriores. Só no site (ativo), como as reanálises.
+
+Validade: a idade dos dados é contada em dias, da data em que o Serasa emitiu o relatório (pode chegar hoje um PDF
+antigo) até a data de hoje (a data real, não o dia da extração dos dados do ERP). A validade é configurável pelo
+administrador, em Configurar (regras do crédito, ConfigCredito, em bi/reanalise.py): de 1 a 365 dias; o padrão é 90.
+Os dados passam da validade quando a idade é maior que ela: com 90 dias, no 90º dia ainda valem e no 91º a página
+avisa que estão desatualizados ("Passou da validade").
+
+Validade — o que muda: é só um aviso. Os dados vencidos continuam valendo para a capa de análise de crédito (os pontos
+não mudam) e entram no retrato das reanálises. Na capa já registrada, a idade mostrada é a que a consulta tinha no dia
+em que a capa foi registrada, comparada com a validade de hoje.
+
+Onde os dados são usados: o envio de emissão mais recente entra no retrato de cada reanálise registrada
+(bi/reanalise.py). Na capa de análise de crédito (bi/capa_credito.py), o envio escolhido dá os pontos de 6 itens: o
+score, a recomendação, o risco, a data de fundação, o % "pontual" da pontualidade em R$ e as anotações negativas.
+
+Cadastro novo: o PDF da capa de um cadastro novo (bi/capa_credito.py) é gravado sem o código do cliente, que ainda não
+está no ERP (id_cliente vazio, migração 046). Ele aparece na página do cliente quando o CNPJ dele chega do ERP (tabela
+clientes_cnpj do cache): a ligação é feita na leitura, pelos dígitos do CNPJ, e não é gravada.
 """
 from __future__ import annotations
 

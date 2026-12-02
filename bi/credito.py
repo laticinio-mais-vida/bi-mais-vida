@@ -1,31 +1,146 @@
 """Página Reavaliação de Crédito: os números da página "Reavaliação Credito" do Power BI, por cliente.
 
-A base são os títulos a receber de venda a cliente que não foram cancelados (o filtro de todas as medidas da página
-no Power BI, já aplicado na extração: tabela titulos_receber do cache), mais o limite e o prazo do cadastro
-(clientes_credito). Mês e ano filtram pela emissão; vendedor é o do título, como no Power BI.
+O que entra: os títulos a receber de venda a cliente que não foram cancelados (o filtro de todas as medidas da página
+no Power BI, já aplicado na extração: tabela titulos_receber do cache), de todo o histórico, mais o limite e o prazo
+do cadastro (clientes_credito). Cada título conta pelo valor total e pelo vencimento dele. Mês e ano filtram pela data
+de emissão (mês sem ano vale para aquele mês em todos os anos); o vendedor do filtro é o do título, como no Power BI,
+e não o da carteira do cliente. "Hoje" é o dia da extração dos dados, para os dias de atraso baterem com a foto deles.
 
-Diferenças aprovadas em relação ao Power BI:
+Tolerância de 7 dias: o título pago até 7 dias depois do vencimento (o 7º dia inclusive) é pontual; pago do 8º dia em
+diante, é quitado com atraso. O título em aberto só é inadimplente quando venceu há mais de 7 dias (8 ou mais);
+vencido há 1 a 7 dias, é só "vencido". Dias de atraso: no quitado, quitação − vencimento; no em aberto, hoje −
+vencimento (negativo = antes do vencimento). Situação de cada título: quitado, quitado com atraso, a vencer (0 dias ou
+menos), vencido (1 a 7 dias) ou inadimplente (mais de 7 dias).
+
+Cartões (compras, ticket, pontualidade, inadimplência): contam os títulos do filtro da página (os clientes escolhidos,
+o mês, o ano e o vendedor; sem filtro, todos os títulos de todo o histórico).
+- Valor total das compras = soma do valor dos títulos. Quantidade de compras = número de títulos. Ticket médio = valor
+  ÷ quantidade.
+- Pontualidade = títulos quitados até 7 dias depois do vencimento ÷ títulos quitados, em % (sem nenhum quitado, fica
+  vazia). Aqui não há mínimo de títulos nem janela de 12 meses: são todos os quitados do filtro.
+- Inadimplência = soma do valor dos títulos em aberto vencidos há mais de 7 dias.
+
+Valor já pago: nos boletos divididos em parcelas (tabela titulos_parcelas do cache), é o valor das parcelas já
+quitadas mais o que entrou numa parcela paga em parte, até o valor da parcela (a parcela quitada conta pelo valor
+dela: juros e abatimento não entram). Título quitado sem parcelas no cache = pago inteiro; em aberto sem parcelas =
+nada pago. Saldo do título = valor − valor já pago (no quitado, 0). Enquanto as parcelas não chegam do computador da
+empresa, só o título quitado conta como pago, e a página avisa.
+
+Limite já utilizado e restante: só aparecem com cliente escolhido. Limite = o do cadastro do ERP (sem limite no
+cadastro, vale 0). Limite já utilizado (o "em aberto") = valor de todos os títulos em aberto do cliente − as parcelas
+já pagas deles: de qualquer emissão e de qualquer vendedor, sem os filtros de mês, ano e vendedor. Limite restante =
+limite − limite já utilizado (negativo = passou do limite). % do limite em uso = limite já utilizado ÷ limite (sem
+limite, fica vazio). Com vários clientes (até 100), os limites, os títulos em aberto, o já pago e o restante somam, e
+o % é a soma do utilizado ÷ a soma dos limites.
+
+Tabela de títulos: um título por linha (emissão, vencimento, quitação, valor, valor já pago, dias de atraso e
+situação), que dá para ordenar por qualquer coluna, em até 3 níveis (a primeira coluna manda, as outras desempatam);
+sem ordem escolhida, da emissão mais recente para a mais antiga. Mostra no máximo 500 títulos do filtro, os primeiros
+pela ordem escolhida; os cartões contam todos.
+
+Acesso restrito: quem tem acesso só a alguns vendedores só encontra e abre os clientes deles (da carteira de um deles
+ou com algum título de um deles). Para essa pessoa, os cartões e a tabela só contam os títulos dos vendedores do
+acesso. Já o limite, o limite já utilizado, o restante e o parecer de um limite novo são sempre do cliente inteiro:
+todos os títulos, de qualquer vendedor.
+
+Duas pontualidades e duas inadimplências: o mesmo cliente pode ter números diferentes no cartão e no parecer.
+- No cartão: a pontualidade e a inadimplência são dos títulos do filtro (mês e ano de emissão, vendedor) e só dos
+  vendedores do acesso de quem vê.
+- No parecer: a pontualidade é só dos títulos emitidos nos últimos 365 dias; a inadimplência é de todos os títulos em
+  aberto do cliente; as duas de qualquer vendedor, sem os filtros da página e sem o acesso.
+
+Valor cheio e saldo: a inadimplência (a do cartão e a do parecer) e o maior saldo em aberto contam o título pelo valor
+cheio, sem descontar as parcelas já pagas (o cache não tem a data de cada parcela). O limite já utilizado, o limite
+restante e o "Em aberto hoje" do parecer contam pelo saldo (valor − parcelas já pagas). Por isso um boleto com 3 de 4
+parcelas pagas, em aberto e vencido há mais de 7 dias, entra inteiro na inadimplência e só com a parcela que falta no
+limite já utilizado.
+
+Bloqueio no ERP: o bloqueio de hoje no cadastro do ERP (tabela clientes_bloqueio do cache: bloqueado, desde quando e a
+observação; o ERP não guarda o histórico) só aparece ao lado: não muda nenhum número nem o parecer, que continua pelos
+números (decisão do usuário).
+
+Diferenças aprovadas em relação ao Power BI (nota histórica):
 - a pontualidade sai em % (lá, o formato inteiro mostra 0 ou 1);
 - o limite restante desconta todos os títulos em aberto do cliente, sem o filtro de mês e ano (lá, só os emitidos
   no período, e o restante parece maior do que é);
 - limite, restante e prazo só com cliente escolhido (sem cliente, o Power BI soma o limite de todos e ignora o
   vendedor); com vários clientes, os limites e os títulos em aberto deles somam;
 - um título por linha na tabela, que dá para ordenar por qualquer coluna; a de preço médio por produto ficou de fora
-  (a medida dela não existe mais lá).
+  (a medida dela não existe mais lá);
+- além do Power BI: o valor já pago de cada título (as parcelas pagas saem do que está em aberto e voltam para o
+  limite restante) e o bloqueio de hoje no cadastro do ERP.
 
-Além do Power BI: o valor já pago de cada título (boleto dividido em parcelas, tabela titulos_parcelas do cache).
-As parcelas pagas saem do que está em aberto e voltam para o limite restante. E o bloqueio de hoje no cadastro do ERP
-(tabela clientes_bloqueio do cache: bloqueado, desde quando e a observação; o ERP não guarda o histórico), que só
-aparece: o parecer continua pelos números (decisão do usuário).
+Parecer de um limite novo: quem digita o limite total que o cliente vai ter (maior que zero) recebe Indicado, Indicado
+com ressalvas ou Não indicado, com os motivos (analisar). É uma regra fixa no código (sem IA: os mesmos dados dão
+sempre a mesma resposta; os números dela não são configuráveis), sobre o histórico inteiro do cliente, de qualquer
+vendedor, sem os filtros da página e sem olhar o bloqueio no ERP. São 6 critérios, e cada um sai ok, ressalva
+("atenção") ou bloqueio.
 
-O parecer de um limite novo (analisar): quem digita o limite total que o cliente vai ter recebe Indicado, Indicado com
-ressalvas ou Não indicado, com os motivos. É uma regra fixa (sem IA: a mesma resposta para os mesmos dados) sobre o
-histórico inteiro do cliente, de qualquer vendedor e sem os filtros da página; os limites dela estão logo abaixo.
+Parecer — os últimos 12 meses: são os títulos emitidos nos 365 dias que terminam hoje (o dia da extração). Título
+emitido antes disso fica de fora, mesmo que tenha sido pago dentro do período; título com emissão no futuro (data
+digitada errada no ERP) também. Maior saldo em aberto = o máximo que o cliente deveu ao mesmo tempo nesses 365 dias,
+pelo valor cheio dos títulos, contando o que já vinha em aberto de antes; cada título conta do dia da emissão até a
+véspera da quitação.
 
-O retrato (retrato): o que se sabia do cliente na hora de uma reanálise, que bi/reanalise.py grava com o limite e o
-prazo liberados. depois(): o que aconteceu com o cliente depois de uma reanálise, pelos títulos de hoje.
+Parecer — critérios 1 a 3:
+- 1. Inadimplência. Bloqueio: algum título em aberto vencido há mais de 7 dias (qualquer título do cliente, de
+  qualquer emissão). Ressalva: nenhum desses, mas algum título em aberto vencido há 1 a 7 dias. Ok: nenhum título
+  vencido em aberto.
+- 2. Pontualidade nos últimos 12 meses = dos títulos emitidos nos 365 dias e já quitados, os pagos até 7 dias depois
+  do vencimento ÷ os quitados. Menos de 5 quitados (ou nenhum): ressalva, sem olhar o % (é pouco para medir: nem 0%
+  reprova). Com 5 ou mais quitados: abaixo de 70% = bloqueio; de 70% até abaixo de 90% = ressalva; 90% ou mais = ok.
+- 3. Tempo de cliente = meses completos desde o primeiro título a receber do cliente (não é a data de cadastro nem a
+  primeira venda). Nenhum título, ou menos de 6 meses: ressalva. 6 meses ou mais: ok.
 
-"Hoje" é o dia da extração, para os dias de atraso baterem com a foto dos dados.
+Parecer — critérios 4 a 6:
+- 4. Limite pedido × o que já usou, nesta ordem: (a) pedido menor ou igual ao limite de hoje no cadastro = ok (não é
+  aumento); (b) senão, cliente sem nada em aberto nos 365 dias = bloqueio; (c) senão, pedido até o teto (o teto
+  inclusive) = ok; (d) pedido acima do teto e acima de 3 × o maior saldo em aberto = bloqueio; (e) pedido acima do
+  teto, até 3 × o maior saldo (3 × exato inclusive) = ressalva.
+- 5. Em aberto hoje, pelo saldo (títulos em aberto − parcelas já pagas). Maior que o limite pedido = ressalva (o
+  limite novo já começaria estourado). Até o limite pedido (igual inclusive) = ok.
+- 6. Compras recentes = dias desde o último título a receber emitido (não olha as vendas). Nenhum título, ou mais de
+  90 dias = ressalva. Até 90 dias (o 90º inclusive) = ok.
+
+Parecer — o teto de 2 ×: teto = 2 × o maior saldo em aberto, arredondado para cima para o múltiplo de R$ 500 (o
+múltiplo exato fica como está). Maior saldo R$ 1.000: teto R$ 2.000 (não R$ 2.500). Maior saldo R$ 1.100: 2 × dá
+R$ 2.200, teto R$ 2.500. Como o teste do teto vem antes do teste de 3 ×, com maior saldo pequeno um pedido acima de
+3 × ainda passa: maior saldo R$ 150, teto R$ 500; pedir R$ 500 (3,3 ×) é ok, e pedir R$ 501 já é bloqueio (acima do
+teto e acima de 3 ×). Isso acontece com maior saldo abaixo de R$ 166,67 ou entre R$ 250 e R$ 333,33.
+
+Parecer — como sai o veredito: qualquer critério em bloqueio = Não indicado. Sem bloqueio, qualquer ressalva =
+Indicado com ressalvas. Os 6 critérios ok = Indicado. O parecer só informa: não grava nem muda nada; a decisão é
+registrada à parte, na reanálise (bi/reanalise.py).
+
+Limite sugerido: é o teto do critério 4 (2 × o maior saldo em aberto dos 365 dias, arredondado para cima em R$ 500).
+Não depende do limite pedido e pode ser menor que o limite de hoje. Não aparece quando o cliente não teve nada em
+aberto nos 365 dias, nem quando há bloqueio por inadimplência ou por pontualidade (o problema é como o cliente paga).
+Com bloqueio só no critério 4, ou só com ressalvas, ele aparece.
+
+Outros números do parecer: compras por mês = valor dos títulos emitidos nos 365 dias ÷ 12. Prazo real = mediana dos
+dias entre a emissão e o vencimento desses títulos. Atraso médio = média dos dias entre o vencimento e a quitação, só
+dos títulos quitados com mais de 7 dias de atraso. Limite pedido ÷ maior saldo em aberto = quantas vezes o pedido é o
+maior saldo.
+
+Números fixos e configuráveis: tudo acima é fixo no código (7 dias, 365 dias, 90% e 70%, 5 quitados, 6 meses, 90 dias,
+2 × e 3 ×, R$ 500, 500 títulos na tabela, 100 clientes). Configuráveis pelo administrador, em Configurar, só o prazo
+mínimo entre reanálises e a validade dos dados do Serasa (bi/reanalise.py).
+
+Retrato: o retrato (retrato) é o que se sabia do cliente na hora de uma reanálise, que bi/reanalise.py grava com o
+limite e o prazo liberados: o cadastro, os cartões com todos os títulos do cliente, o que está em aberto, os 365 dias
+do parecer, os últimos 90 dias, o mês a mês (os 12 meses completos antes do mês de hoje), as vendas e devoluções dos
+365 dias e o parecer do limite pedido e do liberado (sem o do liberado quando ele é 0).
+
+O que aconteceu depois: não é gravado: sai dos títulos de hoje (depois). São os títulos emitidos depois do dia do
+registro (quantos e quanto); dos que venceram há mais de 7 dias, quantos foram pagos até 7 dias depois do vencimento
+(quem não pagou continua na conta: pontualidade = pagos em dia ÷ vencidos há mais de 7 dias); a inadimplência de hoje,
+de todos os títulos do cliente; o maior saldo em aberto depois do dia do registro (pelo valor cheio, contando o que já
+vinha de antes) ÷ o limite liberado; e o limite e o prazo do cadastro de hoje.
+
+Histórico Mais Vida da capa: para a capa de análise de crédito (bi/capa_credito.py, historico_mais_vida), do cliente
+inteiro até o dia da extração: a pontualidade dos 365 dias (a mesma conta do critério 2 do parecer, sem o mínimo de 5
+quitados), a última compra e os dias com compra nos últimos 90 dias. A última compra e os dias com compra saem das
+vendas não canceladas ao cliente (a prazo e à vista), e não dos títulos.
 """
 from __future__ import annotations
 
@@ -39,13 +154,13 @@ TOLERANCIA = 7  # dias depois do vencimento em que o pagamento ainda é pontual 
 # A regra do parecer (analisar). Inadimplência hoje sempre bloqueia.
 JANELA = 365         # dias de histórico para a pontualidade, o maior saldo em aberto e as compras
 PONTUAL_OK = 0.9     # pontualidade a partir da qual o critério passa (as mesmas faixas de cor do cartão)
-PONTUAL_MIN = 0.7    # abaixo disso, não indicado
-MIN_QUITADOS = 5     # menos títulos quitados na janela que isso: pouco para medir a pontualidade
+PONTUAL_MIN = 0.7    # abaixo disso, não indicado (só com MIN_QUITADOS ou mais títulos quitados na janela)
+MIN_QUITADOS = 5     # menos títulos quitados na janela que isso: pouco para medir (ressalva, sem olhar o %)
 MESES_CLIENTE = 6    # tempo de cliente (pelo primeiro título) abaixo do qual fica a ressalva
 DIAS_SEM_COMPRA = 90
 FOLGA_OK = 2         # limite pedido até 2x o maior saldo em aberto da janela (arredondado): passa; é o sugerido
-FOLGA_MAX = 3        # acima de 3x: não indicado
-ARREDONDAR = 500     # o teto de 2x (e o limite sugerido) sobe para o múltiplo de R$ 500 seguinte
+FOLGA_MAX = 3        # acima de 3x e do teto de 2x arredondado (o teto é testado antes): não indicado
+ARREDONDAR = 500     # o teto de 2x (e o limite sugerido) é arredondado para cima em R$ 500; o múltiplo exato fica
 # Os mesmos limites para a página (o "como calcula" e o texto do limite sugerido).
 REGRA = {"janela_dias": JANELA, "pontual_ok": PONTUAL_OK, "pontual_min": PONTUAL_MIN, "min_quitados": MIN_QUITADOS,
          "meses_cliente": MESES_CLIENTE, "dias_sem_compra": DIAS_SEM_COMPRA, "folga_ok": FOLGA_OK,

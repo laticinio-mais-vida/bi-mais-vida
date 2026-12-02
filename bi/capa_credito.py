@@ -1,34 +1,136 @@
-"""A capa de análise de crédito (página Reavaliação de Crédito, botão "Capa de análise de crédito"): a "Capa de Análise
-de Crédito" e a indicação de prazo e limite do quadro LIMITES da planilha "Classificação e Limites", as duas do usuário.
-A mesma capa serve para um cadastro novo (o cliente ainda não está no ERP) e para uma reanálise (um cliente do ERP); a
-reanálise de antes, pelo parecer da página de crédito (bi/reanalise.py), continua como estava.
+"""A capa de análise de crédito (página Reavaliação de Crédito, botão "Capa de análise de crédito").
 
-- A capa tem 14 itens com peso (soma 100). Os do Serasa saem do PDF do Relato PJ (bi/serasa.py). Os do "histórico Mais
-  Vida" saem do ERP: na reanálise, do próprio cliente; no cadastro novo, só quando o CNPJ já é cliente (senão valem 0).
-  Os comerciais e o jurídico (Mosselo) são do analista. Quando há anotações negativas, ou o PDF não traz um item, quem
-  escolhe é o analista.
-- A pontuação dá a faixa (menos de 40 = sem faixa: venda à vista). O porte da empresa, escolhido pelo analista, dá o
-  bloco do quadro: Pequena = 1º bloco, Pequena para média = 2º, Média = 3º, Média para grande = 4º; Grande = o 4º e,
-  acima dele, a negociação com a diretoria (decisão do usuário, 2026-11-25: até então valiam os blocos de cima também,
-  e a Pequena para média com 55 pontos saía com R$ 400 sugeridos, do 1º bloco, em vez de R$ 1.000).
-  - O limite sugerido é o menor valor da coluna da faixa no bloco do porte, e o máximo é o maior.
-  - O prazo tem as parcelas da faixa, até o máximo do porte. O sugerido usa os dias mais baixos de cada parcela (5, 12,
-    19, 26) e o máximo, os mais altos (7, 14, 21, 29).
-  - O prazo concedido está dentro do indicado quando não tem mais parcelas que ele e o último dia não passa do último
-    dia do máximo: com "07 E 14 DIAS", 12 ou 14 dias estão dentro e 15 não.
-  - À vista ou 01 dia é venda antecipada (o cliente paga antes de o pedido ser faturado): qualquer limite vale, e o
-    prazo está sempre dentro, mesmo sem faixa.
-- Cada capa é uma linha nova na tabela credito_capas (migração 046) e não muda depois. Quem registrou ou um
-  administrador pode excluir (a linha fica guardada, com excluida_em) ou editar: a edição grava uma versão nova e a de
-  antes fica guardada como substituída (migração 049). Na edição, os itens automáticos (Serasa e histórico Mais Vida)
-  ficam como foram registrados; mudam as respostas do analista, o porte, o vendedor, o concedido e os textos. Só no
-  site (ativo).
-- A lista das capas busca pelo nome do cliente, pela razão social, pelo CNPJ ou pelo código do cliente.
-- A capa de cadastro novo liga ao cliente pelo CNPJ quando ele entra no ERP (tabela clientes_cnpj do cache), na
-  leitura, sem gravar. A página do cliente mostra as capas dele (reanálise e cadastro novo) com as reanálises, e o prazo
-  mínimo entre reanálises conta a partir da última (bi/reanalise.py); um aumento na capa de reanálise esbarra nele
-  como na reanálise.
-- Os pesos e o quadro ficam aqui, fixos como a regra do parecer de bi/credito.py; REGRA_VERSAO sobe quando mudam.
+Para que serve: é a "Capa de Análise de Crédito" e a indicação de prazo e limite do quadro LIMITES da planilha
+"Classificação e Limites", as duas do usuário. A mesma capa serve para um cadastro novo (o cliente ainda não está no
+ERP) e para uma reanálise (um cliente do ERP); a reanálise de antes, pelo parecer da página de crédito
+(bi/reanalise.py), continua como estava. A capa tem 14 itens; cada um vale de 0 até o peso dele, e os pesos somam 100.
+A pontuação dá a faixa; a faixa e o porte da empresa dão o prazo e o limite indicados; o analista registra o limite e
+o prazo que concedeu e a justificativa.
+
+Números fixos: os pesos, os pontos de cada opção, as faixas, os portes e o quadro ficam aqui, fixos no código como a
+regra do parecer de bi/credito.py (não são configuráveis); REGRA_VERSAO sobe quando mudam (hoje é 2, de 2026-11-25).
+Em Configurar, o administrador só muda o prazo mínimo entre reanálises (padrão 0 = desligado) e a validade dos dados
+do Serasa (padrão 90 dias), que são de bi/reanalise.py.
+
+De onde vem cada item: 6 itens saem do PDF do Serasa (Relato PJ, bi/serasa.py), 3 do "histórico Mais Vida" (do ERP) e
+5 são do analista (4 comerciais e o jurídico, Mosselo). O item preenchido sozinho não pode ser trocado pelo analista.
+Nos do Serasa, o analista escolhe quando o PDF não trouxe o dado ou quando há anotações negativas; a exceção é a
+pontualidade do Serasa, que sem histórico de pagamento sai sozinha, com 0. O histórico Mais Vida sai do ERP: na
+reanálise, do próprio cliente; no cadastro novo, só quando o CNPJ já é cliente (do código com a compra mais recente).
+Senão, ou enquanto o ERP ainda não manda o CNPJ dos clientes, os 3 itens valem 0 (cliente novo). A capa só é
+registrada com os 14 itens respondidos e o porte escolhido.
+
+Itens do Serasa (pontos) — score, recomendação e risco:
+- Valor do score Serasa (peso 5): "Muito bom: 701 a 1000" = 5; "Bom: 501 a 700" = 3; "Regular: 301 a 500" = 2;
+  "Baixo: 0 a 300" = 1. Sem o score no PDF, o analista escolhe.
+- Recomendações Serasa (peso 14): "Vendas a prazo" = 14; "Vendas com garantias adicionais" = 7; "Vendas à vista" = 0.
+  É a recomendação das "Práticas de mercado" do relatório; se ela não veio, o analista escolhe.
+- Risco de crédito Serasa (peso 14): "Iminente" = 0; "Relevante" = 2; "Baixo a médio" = 8; "Muito baixo" = 11; "Risco
+  mínimo" = 14. O nome que vem do Serasa vira a opção da capa: Iminente = Iminente; Alto ou Relevante = Relevante;
+  Médio ou Baixo a médio = Baixo a médio; Baixo ou Muito baixo = Muito baixo; Mínimo = Risco mínimo. Com outro nome,
+  ou sem o risco no PDF, o analista escolhe.
+
+Itens do Serasa (pontos) — fundação e anotações:
+- Ano de fundação (peso 9), pelos meses completos da fundação até a data de hoje (a data real, não o dia da extração):
+  "Novo: 0 a 3 meses" = 0 (de 0 a 3 meses completos); "Recente: 4 meses a 1 ano" = 1 (de 4 a 12); "Jovem: 1 a 3 anos"
+  = 3 (de 13 a 36); "Média: 3 a 5 anos" = 6 (de 37 a 60); "Madura: 5 a 10 anos" = 8 (de 61 a 120); "Consolidada: mais
+  de 10 anos" = 9 (121 ou mais). O mês da borda fica na faixa de baixo: fundada há 10 anos e 20 dias (120 meses
+  completos) ainda é Madura, e há 1 ano e 20 dias (12 meses completos) ainda é Recente. Sem a data no PDF, o analista
+  escolhe.
+- Anotações negativas (peso 9): "Relevância alta" = 0; "Relevância média" = 3; "Relevância baixa" = 5; "Sem anotação"
+  = 9. Com "nada consta" nos 7 tipos de anotação, sai sozinho como "Sem anotação". Com ocorrência em algum tipo, ou
+  quando algum não deu para ler, o analista escolhe a relevância (a capa mostra as ocorrências).
+
+Itens do Serasa (pontos) — pontualidade:
+- Pontualidade 12 meses Serasa (peso 10): "0% a 15%" = 0; "16% a 30%" = 2; "31% a 50%" = 4; "51% a 70%" = 6; "71% a
+  95%" = 8; "95% a 100%" = 10; "Sem histórico de pagamento no Serasa" = 0.
+- Vale o % "pontual" da pontualidade em R$ do relatório. Quando o Serasa dá uma faixa ("93% - 95%"), vale o menor
+  (93%, que dá 8 pontos).
+- Cortes: abaixo de 16% = "0% a 15%"; de 16% até abaixo de 31% = "16% a 30%"; de 31% até abaixo de 51% = "31% a 50%";
+  de 51% até abaixo de 71% = "51% a 70%"; de 71% até abaixo de 95% = "71% a 95%"; 95% ou mais = "95% a 100%" (95%
+  exato já é a de cima; 15,5% fica em "0% a 15%").
+- Sem histórico de pagamento no relatório (a pontualidade veio vazia ou não foi achada no PDF): sai sozinho como "Sem
+  histórico de pagamento no Serasa", 0 de 10, e o analista não troca. Só vai para o analista quando a pontualidade
+  veio no relatório mas o % do "pontual" não deu para ler.
+
+Itens do histórico Mais Vida (pontos):
+- Pontualidade Mais Vida, 12 meses (peso 10): as mesmas opções, pontos e cortes da pontualidade do Serasa, com "Sem
+  histórico na Mais Vida" = 0. É a conta do parecer de bi/credito.py: dos títulos a receber emitidos nos últimos 365
+  dias e já quitados, os pagos até 7 dias depois do vencimento ÷ os quitados, de qualquer vendedor. Nenhum título
+  quitado nesses 365 dias = "Sem histórico na Mais Vida". Não há mínimo de títulos: 1 título quitado em dia já dá
+  100% e 10 pontos.
+- Últimas compras (peso 2): "Comprou nos últimos 45 dias" = 2; "Não comprou nos últimos 45 dias" = 0. Comprou = a
+  última venda foi há menos de 45 dias (de 0 a 44 dias antes do dia da extração; 45 dias exatos já não conta).
+- Frequência de compras (últimos 3 meses) (peso 5): "Nenhuma compra" = 0; "Menos de 2 vezes" = 1; "2 ou 3 vezes" = 2;
+  "4 ou 5 vezes" = 3; "6 vezes ou mais" = 5. "Vezes" são os dias diferentes com venda nos últimos 90 dias (o dia da
+  extração e os 89 anteriores): duas notas no mesmo dia contam uma vez.
+- As vendas são as não canceladas ao cliente, a prazo e à vista. Cliente novo: os 3 itens com 0.
+
+Itens do analista (pontos):
+- Infraestrutura (peso 5) e Limpeza e organização (peso 5): "Ótimo" = 5; "Bom" = 3; "Médio" = 2; "Ruim" = 0.
+- Ponto próprio? (peso 4) e Tempo de residência, sócio? (peso 4): "Sim" = 4; "Não" = 0.
+- N/C jurídico (Mosselo) (peso 4): "Nada consta" = 4; "Consta processo contra" = 0.
+
+Faixas: pela pontuação, de 0 a 100. Menos de 40 pontos (de 0 a 39) = "Sem faixa": sem prazo, venda à vista, limite
+indicado R$ 0. De 40 a 54 = Faixa 1 (1 parcela). De 55 a 64 = Faixa 2 (2 parcelas). De 65 a 74 = Faixa 3 (3 parcelas).
+De 75 a 100 = Faixas 4 e 5 (4 parcelas). Os cortes valem a partir do número: 40, 55, 65 e 75 pontos já são a faixa de
+cima.
+
+Porte e parcelas: o porte da empresa, escolhido pelo analista, dá o bloco do quadro e até quantas parcelas: Pequena =
+1º bloco, até 2 parcelas; Pequena para média = 2º bloco, até 2; Média = 3º bloco, até 3; Média para grande = 4º bloco,
+até 4; Grande = o 4º bloco, até 4, e, acima do máximo dele, a negociação com a diretoria. As parcelas indicadas são o
+menor número entre as da faixa e as do porte (Faixas 4 e 5 com porte Média = 3 parcelas). Decisão do usuário,
+2026-11-25: até então valiam os blocos de cima também, e a Pequena para média com 55 pontos saía com R$ 400 sugeridos,
+do 1º bloco, em vez de R$ 1.000.
+
+Prazo indicado: cada parcela tem uma janela de dias: a 1ª de 5 a 7, a 2ª de 12 a 14, a 3ª de 19 a 21 e a 4ª de 26 a
+29. O prazo sugerido usa os dias mais baixos (5, 12, 19, 26) e o máximo, os mais altos (7, 14, 21, 29). Com 1 parcela:
+sugerido "05 DIAS" e máximo "07 DIAS". Com 2: "05 E 12 DIAS" e "07 E 14 DIAS". Com 3: "05, 12 E 19 DIAS" e "07, 14 E
+21 DIAS". Com 4: "05, 12, 19 E 26 DIAS" e "07, 14, 21 E 29 DIAS".
+
+Quadro de limites: o limite sugerido é o menor valor da coluna da faixa no bloco do porte, e o máximo ("pode chegar
+a") é o maior. Abaixo, as casas de cada coluna, em R$; com uma casa só, o sugerido e o máximo são iguais.
+- Pequena (1º bloco): Faixa 1 = 400. Faixa 2 = 400, 700 e 1.000 (sugerido 400, máximo 1.000). Faixa 3 = 700 e 1.000.
+  Faixas 4 e 5 = casa vazia na planilha: vale a coluna da Faixa 3 (sugerido 700, máximo 1.000).
+- Pequena para média (2º bloco): Faixa 1 = 1.000. Faixa 2 = 1.000 e 1.500. Faixa 3 = 1.000, 1.500 e 2.000. Faixas 4 e
+  5 = 2.000, 2.500 e 3.000.
+- Média (3º bloco): Faixa 1 = 3.000. Faixa 2 = 3.000 e 3.750. Faixa 3 = 3.000, 3.750 e 4.500. Faixas 4 e 5 = 3.000,
+  3.750, 4.500, 5.250 e 6.000.
+- Média para grande e Grande (4º bloco): Faixa 1 = 6.000. Faixa 2 = 6.000 e 8.250. Faixa 3 = 6.000, 8.250 e 10.500.
+  Faixas 4 e 5 = 6.000, 8.250, 10.500, 12.750 e 15.000. Na Grande, acima do máximo é negociação com a diretoria.
+- Sem faixa (menos de 40 pontos) não entra no quadro: limite indicado R$ 0, em qualquer porte.
+
+Avisos: o analista registra o limite e o prazo concedidos (o prazo, um dos prazos do ERP); a capa avisa quando passam
+do indicado, mas não impede o registro.
+- "limite acima do máximo indicado": o limite concedido é maior que o máximo. Não aparece na Grande (acima do máximo é
+  negociação com a diretoria) nem na venda antecipada. Limite abaixo do sugerido não gera aviso.
+- "prazo além do indicado": o prazo concedido está dentro do indicado quando não tem mais parcelas que ele e o último
+  dia não passa do último dia do máximo: com "07 E 14 DIAS", 12 ou 14 dias (e "10 E 14 DIAS") estão dentro e 15 não.
+- Venda antecipada: à vista ou 01 dia (o cliente paga antes de o pedido ser faturado). Nela qualquer limite vale, e o
+  prazo está sempre dentro, mesmo sem faixa (decisão do usuário, 2026-11-25).
+- Sem faixa (menos de 40 pontos): só a venda antecipada está dentro; com outro prazo, qualquer limite maior que R$ 0
+  fica acima do máximo, também na Grande.
+
+Prazo mínimo entre reanálises: a capa de reanálise guarda o limite e o prazo de antes (os do cadastro do ERP na última
+extração). Um aumento (limite concedido maior que esse limite de antes) esbarra no prazo mínimo entre reanálises como
+na reanálise (bi/reanalise.py): o administrador passa marcando "Registrar mesmo assim", e a capa fica marcada. A capa
+de cadastro novo nunca esbarra, mesmo quando o CNPJ já é cliente. Toda capa do cliente (as de reanálise dele e as de
+cadastro novo com o CNPJ dele) conta como a decisão mais recente para o próximo aumento, seja ele registrado pela capa
+ou pela reanálise.
+
+Registro e edição: cada capa é uma linha nova na tabela credito_capas (migração 046) e não muda depois. Quem registrou
+ou um administrador pode excluir (a linha fica guardada, com excluida_em) ou editar: a edição grava uma versão nova e
+a de antes fica guardada como substituída (migração 049). Na edição, os itens preenchidos sozinhos (Serasa e histórico
+Mais Vida) ficam como foram registrados; mudam as respostas do analista, o porte, o vendedor, o concedido e os textos;
+a indicação é refeita com o quadro de hoje, e um aumento esbarra no prazo mínimo que valia quando a capa foi
+registrada. Quando a capa usa o histórico Mais Vida e chega uma extração nova do ERP entre analisar e registrar, o
+registro é recusado para a pessoa conferir de novo. Só no site (ativo).
+
+Lista e ligação com o cliente: a lista das capas busca pelo nome do cliente, pela razão social, pelo CNPJ ou pelo
+código do cliente. A capa de cadastro novo liga ao cliente pelo CNPJ quando ele entra no ERP (tabela clientes_cnpj do
+cache), na leitura, sem gravar. A página do cliente mostra as capas dele (reanálise e cadastro novo) com as
+reanálises. Situação no ERP de cada capa: aplicado (o cadastro está com o limite e o prazo concedidos), diferente ou
+ainda fora do ERP. Os dados do Serasa mostrados na capa registrada são só para consulta: não mudam os pontos.
 """
 from __future__ import annotations
 
@@ -68,7 +170,8 @@ _PONTUALIDADE = (("0_15", "0% a 15%", 0), ("16_30", "16% a 30%", 2), ("31_50", "
 _NOTA = (("otimo", "Ótimo", 5), ("bom", "Bom", 3), ("medio", "Médio", 2), ("ruim", "Ruim", 0))
 _SIM_NAO = (("sim", "Sim", 4), ("nao", "Não", 0))
 # A capa, na ordem e com os rótulos da planilha. origem: "serasa" (do PDF; o analista escolhe quando ele não traz ou,
-# nas anotações, quando há alguma), "erp" (o histórico Mais Vida: do ERP, ou 0 para cliente novo) ou "analista".
+# nas anotações, quando há alguma; a pontualidade sem histórico de pagamento sai automática, com 0), "erp" (o
+# histórico Mais Vida: do ERP, ou 0 para cliente novo) ou "analista".
 CAPA = (
     _item("score", "Serasa", "Valor do score Serasa", 5, "serasa",
           ("muito_bom", "Muito bom: 701 a 1000", 5), ("bom", "Bom: 501 a 700", 3), ("regular", "Regular: 301 a 500", 2),
@@ -189,7 +292,8 @@ def faixa_de_pontualidade(pct: float) -> str:
 
 def opcao_da_fundacao(meses: int) -> str:
     """Pelos meses completos desde a fundação: 0–3 Novo, 4–12 Recente, 13–36 Jovem, 37–60 Média, 61–120 Madura e
-    acima de 120 Consolidada (decisão do usuário: passou de 12 meses já é Jovem)."""
+    acima de 120 Consolidada (decisão do usuário: passou de 12 meses já é Jovem). Como a conta é em meses completos, o
+    mês da borda (12, 36, 60 ou 120) fica na faixa de baixo: 1 ano e 20 dias são 12 meses completos, ainda Recente."""
     for ate, chave in ((3, "novo"), (12, "recente"), (36, "jovem"), (60, "media"), (120, "madura")):
         if meses <= ate:
             return chave
@@ -206,7 +310,9 @@ def _manual(fonte: str) -> dict:
 
 def respostas_serasa(s: dict, hoje: dt.date) -> dict[str, dict]:
     """Os itens do Serasa a partir de um envio (DadosSerasa, formato da página): {item: {opcao, auto, fonte}}. opcao
-    None = o analista escolhe (o PDF não trouxe, ou há anotações negativas)."""
+    None = o analista escolhe (o PDF não trouxe, ou há anotações negativas). A exceção é a pontualidade: sem histórico
+    de pagamento no envio (lista vazia), sai automática como sem_historico, 0 pontos; só vai para o analista quando a
+    lista veio e o % do "pontual" não deu para ler."""
     r: dict[str, dict] = {}
     sc = s.get("score") or {}
     v = sc.get("valor")

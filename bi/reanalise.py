@@ -1,21 +1,70 @@
-"""Reanálises de crédito (página Reavaliação de Crédito): quem analisa o crédito de um cliente registra o limite e o
-prazo que liberou e a justificativa, e o painel grava junto o retrato do cliente naquele momento (Credito.retrato,
-calculado aqui a partir do cache: a página não manda números). Com algumas centenas de registros, vira a base para uma
-IA ajudar nas decisões; o Assistente já lê, com a ferramenta reanalises_credito (para_ia).
+"""Reanálises de crédito (página Reavaliação de Crédito): o registro do limite e do prazo liberados e da justificativa.
 
-- Cada registro é uma linha nova na tabela credito_reanalises (migração 029) e não muda depois. Um engano se corrige
-  excluindo (quem registrou ou um administrador) e registrando de novo: a excluída sai da página e do Assistente, mas
-  fica guardada (excluida_em).
-- Só no site (ativo): o banco do PC é outro, e as reanálises ficam num lugar só. No PC a página avisa e não grava.
-- O retrato tem de ser o que a pessoa viu: se chegou uma extração nova entre analisar e registrar, o registro é
-  recusado e a página refaz o parecer.
-- O que aconteceu depois não é gravado: sai dos títulos emitidos depois do registro (Credito.depois), na hora.
-- Prazo mínimo entre reanálises (ConfigCredito, configurado pelo administrador): depois de uma reanálise do cliente, um
-  aumento de limite só pode ser registrado a partir do dia dela + N dias; redução, corte e manter passam sempre. O
-  administrador pode registrar mesmo assim, e a reanálise guarda a regra que valia (coluna bloqueio, migração 038).
-- O retrato leva também o último envio do Serasa do cliente (bi/serasa.py), quando há um.
-- As capas de análise de crédito do cliente (bi/capa_credito.py: as de reanálise dele e as de cadastro novo com o CNPJ
-  dele) aparecem junto das reanálises e contam como a decisão anterior para o prazo mínimo.
+Registro: quem analisa o crédito de um cliente registra o limite liberado (em R$; 0 corta o crédito), o prazo liberado
+(um dos prazos do ERP) e a justificativa (de 10 a 2.000 letras). O painel grava junto o limite pedido que foi
+analisado no parecer, o limite e o prazo que estavam no cadastro do ERP, o parecer da regra para o pedido e para o
+liberado (sem o do liberado quando ele é 0), o limite sugerido e o retrato do cliente naquele momento (Credito.retrato,
+calculado aqui a partir do cache: a página não manda esses números), com o último envio do Serasa do cliente
+(bi/serasa.py), quando há um. O painel não muda o ERP. Com algumas centenas de registros, vira a base para uma IA
+ajudar nas decisões; o Assistente já lê, com a ferramenta reanalises_credito (para_ia).
+
+Correção de um engano: cada registro é uma linha nova na tabela credito_reanalises (migração 029) e não muda depois.
+Um engano se corrige excluindo (quem registrou ou um administrador) e registrando de novo: a excluída sai da página e
+do Assistente, mas fica guardada (excluida_em).
+
+Só no site: as reanálises ficam só no site (ativo), num lugar só: o banco do PC é outro. No PC a página avisa e não
+grava.
+
+Extração nova: o retrato tem de ser o que a pessoa viu. Se chegou uma extração nova entre analisar e registrar, o
+registro é recusado e a página refaz o parecer.
+
+Tipo da decisão: pelo limite de antes (o do cadastro) e o liberado: primeiro limite (antes 0 e liberado maior que 0),
+cortou (liberado 0 e antes maior que 0), aumentou, reduziu ou manteve (liberado maior, menor ou igual ao de antes);
+variação = liberado ÷ antes − 1. Pelo prazo: manteve (o mesmo), definiu (não havia prazo antes) ou, comparando o maior
+dia de cada prazo ("07 E 14 DIAS" vale 14), aumentou, diminuiu ou mudou (o mesmo maior dia em prazos diferentes).
+
+Situação no ERP: a reanálise mais nova do cliente contra o cadastro de hoje: aplicado (o cadastro já está com o limite
+e o prazo liberados), aguardando (registrada com os dados de agora: o cadastro aparece na próxima atualização) ou
+diferente.
+
+O que aconteceu depois: não é gravado: sai, na hora, dos títulos emitidos depois do dia do registro (Credito.depois,
+em bi/credito.py).
+
+Prazo mínimo entre reanálises: configurável pelo administrador, em Configurar (regras do crédito: tabela regras, nome
+"credito"; ConfigCredito), de 0 a 365 dias; o padrão é 0 = desligado. Com N dias, depois da decisão mais recente do
+cliente um aumento de limite só pode ser registrado a partir do dia dela + N dias (esse dia inclusive). Redução, corte
+e manter passam sempre. O administrador pode registrar mesmo assim, marcando "Registrar mesmo assim", e a reanálise
+guarda a regra que valia (coluna bloqueio, migração 038) e fica marcada como "passou do bloqueio". Os dias contam pela
+data de hoje do servidor, não pelo dia da extração.
+
+Prazo mínimo — decisão mais recente e aumento: a decisão mais recente é a última reanálise ou a última capa de análise
+de crédito do cliente (bi/capa_credito.py: as de reanálise dele e as de cadastro novo com o CNPJ dele), sem as
+excluídas, de qualquer tipo: registrar "manter" ou uma redução também reinicia a contagem. "Aumento" é o limite
+liberado maior que o limite que está no cadastro do ERP na última extração, e não maior que o liberado na reanálise
+anterior: se a última reanálise liberou R$ 10.000 e o ERP ainda está com R$ 5.000, registrar R$ 10.000 de novo é
+aumento e esbarra no prazo.
+
+Capas de análise: as capas de análise de crédito do cliente aparecem junto das reanálises na página dele e contam para
+o prazo mínimo. Elas não vão para a ferramenta do Assistente, que lê só as reanálises desta tabela.
+
+Assistente: a ferramenta reanalises_credito (para_ia) lê as reanálises não excluídas: as de um cliente, todas (cliente
+0) ou só as registradas num mês (AAAA-MM), das mais novas para as mais antigas. Devolve até 15, cada uma com os números
+do dia (do retrato, sem o mês a mês), a justificativa (até 400 letras) e o que aconteceu depois, e um resumo de todas
+as do filtro: quantas, por parecer da regra para o limite pedido, e quantas liberaram mais, o mesmo ou menos que o
+pedido. Quem tem acesso só a alguns vendedores só recebe as de clientes do acesso.
+
+Parecidos: com parecidos, a ferramenta devolve as reanálises de OUTROS clientes mais parecidas com o cliente de hoje
+(o resumo, aqui, é só das devolvidas). Compara 5 números de hoje do cliente com os do retrato de cada reanálise, cada
+diferença dividida pelo tamanho que conta 1: pontualidade dos 12 meses (15 pontos percentuais), compras por mês e
+maior saldo em aberto dos 12 meses (umas 3 vezes mais ou menos, cada um), meses de cliente (24 meses; acima de 120
+meses tanto faz) e limite pedido ÷ maior saldo (2 vezes mais ou menos; só entra quando os dois têm). Conta como
+diferença 2 quando só um dos dois tem inadimplência, e como 1 cada número que falta em um só. A distância é a raiz da
+soma dos quadrados dessas diferenças; a menor é a mais parecida.
+
+Números fixos e configuráveis: configuráveis em Configurar (administrador) só o prazo mínimo entre reanálises (padrão
+0 = desligado, de 0 a 365 dias) e a validade dos dados do Serasa (padrão 90 dias, de 1 a 365; bi/serasa.py). O resto
+é fixo no código: de 10 a 2.000 letras na justificativa, até 100 reanálises por cliente na página e até 15 no
+Assistente.
 """
 from __future__ import annotations
 

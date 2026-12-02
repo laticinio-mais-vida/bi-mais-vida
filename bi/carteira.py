@@ -1,22 +1,30 @@
-"""Histórico da carteira: quem estava ativo, e com que vendedor, em cada dia (a cobertura da positivação nas campanhas
-da Gestão, bi/indicadores.py).
+"""Histórico da carteira: quem estava ativo, e com que vendedor, em cada dia.
 
-O ERP não guarda quando um cliente foi inativado nem quando trocou de vendedor: só o estado de agora. Por isso, a cada
-extração (bi/cache.py), o painel compara os clientes ativos do cadastro (INATIVO = 0) com os trechos abertos no
-PostgreSQL e grava só o que mudou (decisão do usuário):
-- cada trecho (clientes_vigencias) diz o vendedor da carteira, se o nome tem "PEDIDO BLOQUEADO", a UF, a área e o
-  segmento, e de quando (de) até quando (ate) valeu; ate vazio = ainda vale;
+Para que serve: a cobertura da positivação nas campanhas da Gestão (a conta está em bi/indicadores.py) usa a lista de
+clientes ativos de cada vendedor num dia. O ERP não guarda quando um cliente foi inativado nem quando trocou de
+vendedor: só o estado de agora. Por isso o painel registra esse histórico.
+
+Como registra: a cada extração (bi/cache.py), o painel compara os clientes ativos do cadastro (INATIVO = 0) com os
+trechos abertos no PostgreSQL e grava só o que mudou (decisão do usuário).
+
+O que um trecho guarda: cada trecho (clientes_vigencias) diz o vendedor da carteira, se o nome tem "PEDIDO BLOQUEADO",
+a UF, a área e o segmento, e de quando (de) até quando (ate) valeu; ate vazio = ainda vale.
+
+Quando um trecho abre, fecha ou muda: pela comparação de cada extração.
 - o cliente que entra (cadastro novo ou reativado) abre um trecho: o cadastro novo, desde a DATACADASTRO (se ela é
   depois do retrato anterior); o reativado, desde o dia da cópia;
 - o cliente que sai (inativado ou apagado) tem o trecho fechado no dia anterior ao da cópia em que sumiu;
 - o cliente que muda (vendedor, bloqueado, UF, área ou segmento) fecha um trecho e abre outro;
 - um trecho aberto no dia (desde o retrato anterior) que some ou muda de novo no mesmo dia não deixa rastro; nada mais
   é apagado nem sobrescrito.
-A data de uma mudança é a da cópia do ERP em que ela apareceu (as cópias chegam de 1 a 4 vezes por dia útil). Cada dia
-conferido vira uma linha em carteira_retratos: desde quando há histórico, e quantos entraram, saíram e trocaram de
-vendedor.
 
-As duas tabelas vão também no cache (o VPS lê de lá). Se o banco do PC se perder, voltam do cache na extração seguinte.
+Data de cada mudança: é a da cópia do ERP em que ela apareceu (as cópias chegam de 1 a 4 vezes por dia útil).
+
+Retrato do dia: cada dia conferido vira uma linha em carteira_retratos: desde quando há histórico, e quantos
+entraram, saíram e trocaram de vendedor.
+
+Notas técnicas: as duas tabelas vão também no cache (o VPS lê de lá). Se o banco do PC se perder, voltam do cache na
+extração seguinte.
 """
 from __future__ import annotations
 

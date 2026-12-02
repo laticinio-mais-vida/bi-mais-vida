@@ -47,7 +47,7 @@ from bi.acesso import (COOKIE, EQUIPES, PAGINAS, ApiOcupada, LimiteApi, LimiteTe
 from bi.agenda import Agenda  # noqa: E402
 from bi.ajustes import AjustesVolume  # noqa: E402
 from bi.aprovacao import MetasAprovadas, MetasComAprovadas  # noqa: E402
-from bi.assistente import Assistente, ErroAssistente  # noqa: E402
+from bi.assistente import Assistente, ErroAssistente, TabelasExtras  # noqa: E402
 from bi.banco import Banco, BancoForaDoAr  # noqa: E402
 from bi.cache import Cache  # noqa: E402
 from bi.carteira import Carteira  # noqa: E402
@@ -57,6 +57,7 @@ from bi.capa_credito import CapasCredito  # noqa: E402
 from bi.credito import Credito  # noqa: E402
 from bi.conversas import Conversas, NaoEncontrada, id_valido  # noqa: E402
 from bi.devolucoes import Devolucoes  # noqa: E402
+from bi.formulas import COLUNAS as COLUNAS_FORMULAS, Formulas  # noqa: E402
 from bi.inadimplencia import Inadimplencia  # noqa: E402
 from bi.gestao import PRORROGAR, Gestao, SemDados  # noqa: E402
 from bi.google_agenda import GoogleAgenda  # noqa: E402
@@ -74,6 +75,7 @@ from bi.publicacao import ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, ge
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
 from bi.sugestao import ConfigSugestao, Sugestao  # noqa: E402
+from bi.tabelas_painel import TabelasDoPainel  # noqa: E402
 from bi.tarefas import Tarefas  # noqa: E402
 from bi.uso import LimitesAssistente, RegistroUso, da_pessoa, limites_do_ini  # noqa: E402
 
@@ -187,6 +189,8 @@ class Aplicacao:
         self.assistente = Assistente(ini, self.calc, self.projetor._nomes_vendedores, RegistroUso(self.banco),
                                      conversas=self.conversas, reanalises=self.reanalises,
                                      limites=LimitesAssistente(self.banco, limites_do_ini(ini)))
+        # As regras de cada página em texto (o começo de cada módulo de cálculo), para o Assistente explicar as contas.
+        self.formulas = Formulas()
         self.gestao = Gestao(self.banco, self.calc, self.assistente)
         # Na página Metas, a meta de venda do dia (a expectativa diária da Gestão) no lugar do "necessário por dia útil"
         self.calc.expectativa = self.gestao.expectativa_do_dia
@@ -205,6 +209,8 @@ class Aplicacao:
         # avisa e nada é montado). As regras (a campanha ligada, os dias, o prazo e a central) são do administrador.
         self.config_manejo = ConfigManejo(self.banco)
         self.manejo = Manejo(self.banco, self.calc, self.config_manejo, self.projetor._nomes_vendedores, self.vps)
+        # O que o Assistente lê do banco do painel (tarefas, crédito, manejo, usuários...), com o corte de cada página.
+        self.tabelas_painel = TabelasDoPainel(self.banco, self.credito, self.usuarios, self.manejo)
         # CRM: a nota de 0 a 100 de cada cliente (aderência, pontualidade, mix e rentabilidade), calculada do cache. As
         # regras, o mix ideal de cada segmento e os custos industriais são do administrador (tabela regras).
         self.config_crm = ConfigCrm(self.banco)
@@ -788,6 +794,17 @@ class Manipulador(BaseHTTPRequestHandler):
         self._erro("seu acesso não inclui o Assistente", HTTPStatus.FORBIDDEN)
         return False
 
+    def _extras_do_assistente(self, usuario: dict) -> TabelasExtras:
+        """As tabelas montadas na hora para quem pergunta (ou baixa um arquivo): as fórmulas do painel, só das páginas
+        do acesso dela e, nas Premiações, só das abas e dos quadros de supervisor dela; e as tabelas do banco do painel
+        que ela pode ver."""
+        paginas, (abas, supervisores) = paginas_permitidas(usuario), premiacoes_permitidas(usuario)
+        # As tabelas do banco do painel, cada uma com o corte da página de onde vem (bi/tabelas_painel.py).
+        tabelas, negadas = self.app.tabelas_painel.extras(usuario, paginas, lambda: self._ids(usuario))
+        return TabelasExtras({"formulas": (COLUNAS_FORMULAS,
+                                           lambda: self.app.formulas.linhas(paginas, abas, supervisores)),
+                              **tabelas}, negadas)
+
     def _perguntar(self, usuario: dict, corpo: dict):
         """Uma pergunta ao Assistente, {conversa, pergunta} (espera a resposta inteira: costuma levar de 10 s a
         1 min). O servidor lê a conversa do banco; sem conversa, começa uma nova."""
@@ -803,7 +820,8 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(self.app.assistente.perguntar(usuario, corpo.get("conversa"), corpo.get("pergunta"),
                                                             vendedores, equipes, gestao,
                                                             "credito" in paginas_permitidas(usuario), agenda=agenda,
-                                                            sugestao=sugestao))
+                                                            sugestao=sugestao,
+                                                            extras=self._extras_do_assistente(usuario)))
         except ErroAssistente as e:
             log.warning("Assistente (%s): %s", usuario["login"], e)
             return self._erro(str(e), e.status)
@@ -845,7 +863,8 @@ class Manipulador(BaseHTTPRequestHandler):
         vendedores, equipes = escopo_vendedores(usuario)
         try:
             conteudo, nome, tipo = self.app.assistente.arquivo(usuario, arquivo, texto, vendedores, equipes,
-                                                               "credito" in paginas_permitidas(usuario))
+                                                               "credito" in paginas_permitidas(usuario),
+                                                               extras=self._extras_do_assistente(usuario))
         except ErroAssistente as e:
             log.warning("arquivo do Assistente (%s): %s", usuario["login"], e)
             return self._erro(str(e), e.status)

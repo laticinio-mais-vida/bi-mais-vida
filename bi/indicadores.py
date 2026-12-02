@@ -1,43 +1,204 @@
-"""Indicadores das campanhas da página Gestão (bi/gestao.py): o que cada tipo de campanha mede e a conta, feita no
-recorte com todos os vendedores do Assistente (view faturamento: as mesmas regras das metas).
+"""Indicadores das campanhas e dos objetivos da página Gestão: o que cada um mede e como a conta é feita.
 
-Tipos prontos, com as contas do Power BI da empresa (MAIS VIDAS-PBIT.pbit):
-- positivacao: clientes distintos com venda no período. Com todos os clientes, também a cobertura: que % da base de
-  clientes ativos o vendedor atendeu, mês a mês (_cobertura). A meta é em clientes ou, com meta_em pct_base, em % da
-  base (a "Cobertura da carteira" de antes, pct_carteira, ficou só para as campanhas antigas).
-- mix_medio: produtos da campanha que cada cliente levou, somados, ÷ clientes positivados (com qualquer produto).
-- efetividade: a média da efetividade de cada dia do período, pelo vendedor da carteira do cliente. A de um dia:
-  pedidos de venda na rota do dia (PEDIDOVENDAS não cancelados, do tipo PEDIDOVENDA, de clientes das áreas atendidas
-  nesse dia da semana) ÷ visitas esperadas no dia, que são os clientes ativos (sem "PEDIDO BLOQUEADO" no nome) dessas
-  áreas, pela frequência de compra (rede SEMANAL, QUINZENAL ou MENSAL no cadastro): o semanal sempre, o quinzenal sem
-  compra nos 7 dias antes, o mensal sem compra nos 21 dias antes; o cliente fora da previsão que compra no dia entra
-  nas visitas desse dia. Pedido de cliente de área de outro dia não conta (o "Pedidos Fora de Rota" do Power BI) e dia sem visita
-  esperada (o fim de semana, por exemplo) fica fora da média (decisões do usuário: o Power BI divide todos os
-  pedidos do período pelas visitas do período). Os dias de cada área ficam no PostgreSQL (areas_atendimento);
-  cliente em área sem dia fica fora da conta (pedidos e visitas) e entra no aviso. Área com mais de um dia: são os
-  dias em que o vendedor PODE atender, não os que deve, e a semana conta como um dia só (decisão do usuário,
-  11/11/2026): o cliente tem uma visita, atendida com o pedido em qualquer um dos dias, e ela entra no último dia
-  marcado da semana (_efetividade).
-- frequencia: semanas com compra, somadas cliente a cliente, ÷ clientes positivados. A semana vai de domingo a
-  sábado e é cortada na virada do mês, como o WEEKNUM do Power BI.
-- preco_medio: preço médio (venda líquida ÷ quantidade líquida) de cada produto contra o preço-alvo dele. Na campanha,
-  o % da meta de cada vendedor é o aumento de preço feito ÷ o aumento pedido (do preço dele na base até o preço-alvo),
-  somados em R$ produto a produto nas quantidades vendidas agora (progresso_preco; decisão do usuário: a meta é o
-  aumento, não o preço cheio). A meta própria de um vendedor troca o preço-alvo dele nos produtos que ela dá
-  (alvos_do_vendedor). No objetivo, que não tem base, um índice: o que vendeu ÷ o que teria vendido as mesmas
-  quantidades nos preços-alvo (100% = no alvo).
-- personalizada: medida (faturamento, volume, clientes ou produtos) × forma (total, por cliente, % da carteira ou
-  crescimento sobre um período de comparação). Faturamento, volume e mix de antes são Personalizada com forma total.
+De onde vêm os números: as contas usam as vendas, as devoluções e os pedidos de venda de todos os vendedores, do
+início da campanha até o fim dela ou até a data dos dados (o último dia com venda na cópia do banco), o que vier
+primeiro. Venda em R$ e em quantidade segue a regra de valor da página Metas: a venda menos a devolução que desconta
+(motivo marcado em Configurações; a devolução cancelada fica fora quando a configuração manda ignorar), sem os
+produtos marcados como "não conta" e com os produtos equivalentes somados num só (view faturamento, em
+bi/assistente.py). A venda conta para o vendedor da nota; só a efetividade e a lista de ativos da cobertura olham a
+carteira (o vendedor que está no cadastro do cliente). Os filtros de produto (produtos, linhas, categorias, grupo) e
+de cliente (UF, segmento, área) são escolhidos em cada campanha; os de cliente valem pelo cadastro de hoje (a única
+exceção é a lista de ativos da cobertura, abaixo).
 
-Base de clientes (quem conta): todos, novos (nenhuma compra antes do início), recuperados (compraram antes, mas a
-última compra foi há N dias ou mais antes do início), ou os que nunca/já tinham comprado os produtos da campanha
-antes do início. O histórico começa no início do cache ([cache] inicio).
+Positivação: clientes diferentes que compraram no período, cada um contado uma vez, pelo vendedor da nota. Só conta
+comprador do tipo CLIENTE (venda a funcionário, fornecedor ou produtor não conta) e só com venda de produto que
+conta: quem levou apenas produto "não conta" fica fora. A devolução não tira o cliente da conta. Com filtro de
+produto, só quem comprou aqueles produtos. A página Metas e o painel de desempenho contam de outro jeito: lá vale
+qualquer nota, de qualquer tipo de comprador e de qualquer produto; por isso o mesmo vendedor pode ter um número um
+pouco maior nessas telas. Exemplo: 98 clientes, mais 1 funcionário e 1 cliente que só levou produto "não conta",
+podem dar 98 na campanha e 100 na página Metas. A meta é em clientes ou em % da base (a cobertura, abaixo); a
+"Cobertura da carteira" de antes (% da carteira) ficou só nas campanhas antigas. Quando a campanha conta todos os
+clientes, a cobertura vem junto, ao lado da positivação (_expressoes, medir).
 
-Comportamento (como a meta e a situação são lidas):
-- soma: o valor acumula no período; usa o ritmo dos dias úteis, a projeção e quanto falta por dia (bi/metas.py).
-- acumula_taxa: média que cresce com o período (a frequência): o ritmo entra na situação, sem projeção.
-- taxa: média ou percentual: compara direto com a meta. Com o período aberto, quem está na meta fica "no ritmo";
-  "batida" só quando o período fecha.
+Cobertura da carteira (% da base): clientes que o vendedor atendeu ÷ clientes ativos da carteira dele no início do
+período. Em cima entram todos os clientes (tipo CLIENTE) para quem ele vendeu no período, estejam ou não na lista de
+ativos; por isso o % pode passar de 100%. Embaixo fica a lista de ativos do primeiro dia, que não muda: quem é
+cadastrado ou reativado depois não entra, e quem é inativado depois continua. Período de até 31 dias (fixo no
+código): um % só. Período maior: um % para cada mês do calendário (com os dias do período que caem nele), e o
+resultado é a média desses %; na campanha, todos os meses usam a lista do início; na base de trimestre, semestre ou
+ano, cada mês usa a lista do seu primeiro dia. Os dois números mostrados ao lado (atendidos e ativos) somam os meses
+e, divididos, não dão a média. Vendedor sem número de ativos em algum mês fica sem o % no período inteiro. No total
+da equipe, somam-se os atendidos e os ativos de cada vendedor: o cliente atendido por dois vendedores entra duas
+vezes em cima (_cobertura, meses_cobertura).
+
+Cobertura — lista de clientes ativos: desde o primeiro dia do histórico da carteira (15/09/2026, bi/carteira.py), a
+lista de um dia são os clientes com cadastro ativo naquele dia, na carteira do vendedor naquele dia, sem "PEDIDO
+BLOQUEADO" no nome. Antes dessa data não há lista: o número de ativos é a META CLIENTE do vendedor na planilha de
+metas, no mês do dia da lista. O filtro de produto vale só em cima (nos atendidos). O filtro de cliente (UF,
+segmento, área): com o histórico, vale embaixo pelo que o cliente tinha naquele dia e em cima pelo cadastro de hoje;
+com a planilha não dá para aplicar, e o mês fica sem número (sai um aviso). Vendedor fora da planilha naquele mês
+também fica sem número (sai um aviso). Enquanto o histórico da carteira não chega do computador da empresa, a
+cobertura desses dias fica aguardando.
+
+Mix médio: para cada cliente, conta quantos produtos diferentes da campanha ele levou; soma todos os clientes e
+divide pelos clientes positivados (os que compraram qualquer produto que conta, não só os da campanha). O filtro de
+produto vale só em cima; sem produto escolhido, contam todos. Só comprador do tipo CLIENTE, pelo vendedor da nota.
+Exemplo: 4 clientes compraram; 2 levaram 3 produtos da campanha e 2 não levaram nenhum: 6 ÷ 4 = 1,5 produto por
+cliente. No total da equipe, o cliente atendido por dois vendedores conta uma vez só (_expressoes).
+
+Efetividade — a conta: é a média da efetividade de cada dia do período. A de um dia = pedidos de venda na rota do
+dia ÷ visitas esperadas no dia. Conta para o vendedor da carteira do cliente (não para quem fez o pedido), sempre
+pela carteira, pela área, pela frequência de compra e pela situação (ativo ou inativo) que estão no cadastro hoje,
+mesmo quando o período já passou ou é a base da campanha. Dia sem nenhuma visita esperada (o fim de semana, por
+exemplo) fica fora da média. Os dois números mostrados ao lado (pedidos na rota e visitas esperadas) somam só os dias
+com visita e, divididos, não dão a média: segunda com 2 de 4 (50%) e terça com 9 de 10 (90%) dão média de 70%, e não
+11 ÷ 14 = 78,6%. No total da equipe, somam-se os pedidos e as visitas de todos os vendedores em cada dia, e depois se
+tira a média dos dias. A meta é em % (80 = 80%). Só aceita filtro de cliente (UF, segmento, área). Os dias de
+atendimento de cada área são os de hoje em Gestão › Configurar (_efetividade, _media_dos_dias).
+
+Efetividade — visitas esperadas: pode ser visitado o cliente da carteira do vendedor que está ativo, sem "PEDIDO
+BLOQUEADO" no nome, e cuja área tem dia de atendimento marcado. Em cada semana (de domingo a sábado) ele tem uma
+visita, conforme a frequência de compra (o campo Rede do cadastro: SEMANAL, QUINZENAL ou MENSAL):
+- semanal: toda semana;
+- quinzenal: só se não comprou nos 7 dias antes do dia marcado;
+- mensal: só se não comprou nos 21 dias antes do dia marcado.
+Na área com mais de um dia, os 7 e os 21 dias contam antes do primeiro dia marcado da semana. Os 7 e os 21 dias são
+fixos no código. Rede vazia ou com outro nome conta como semanal (sai um aviso com a quantidade). "Comprou", aqui, é
+ter pedido de venda válido, com qualquer vendedor e em qualquer dia, mesmo fora da rota; não é a nota. O quinzenal ou
+o mensal que não estava previsto e faz pedido no dia marcado entra nas visitas desse dia, como atendido. Cliente sem
+área, ou em área que ainda não tem os dias cadastrados, fica fora da conta (pedidos e visitas) e é contado no aviso;
+cliente de área marcada como não atendida fica fora sem aviso.
+
+Efetividade — pedidos que contam: pedido de venda (PEDIDOVENDAS do tipo PEDIDOVENDA) não cancelado, de comprador do
+tipo CLIENTE, feito num dia de atendimento marcado para a área do cliente (isso é estar "na rota"). Vale o pedido
+feito por qualquer vendedor: ele conta para o vendedor da carteira. Conta cada pedido, não cada cliente: dois pedidos
+do mesmo cliente no mesmo dia contam 2. Pedido feito em dia que não é o da área do cliente (fora da rota) não entra
+em cima. Pedido na rota de cliente inativo ou com "PEDIDO BLOQUEADO" no nome entra em cima sem ter visita embaixo.
+Por causa dos pedidos repetidos e dos pedidos de inativos ou bloqueados, um dia pode passar de 100%. Pedido na rota
+num dia em que o vendedor não tem nenhuma visita esperada não entra, porque esse dia fica fora da média.
+
+Efetividade — área com mais de um dia: os dias marcados são os dias em que o vendedor pode atender, e a semana (de
+domingo a sábado) conta como um dia só. O cliente tem uma visita na semana; ela está atendida se ele fez pedido em
+qualquer um dos dias marcados, e entra na conta, com ou sem pedido, no último dia marcado da semana. Contam os
+pedidos do primeiro dia marcado em que ele pediu; pedidos em outros dias da mesma semana não somam. Exemplo: área de
+segunda a sexta com 10 clientes semanais; 6 pedem na segunda, 3 na quarta e 1 não pede: a sexta entra com 9 ÷ 10 =
+90%, e os outros dias da semana não têm visita dessa área. A semana entra inteira no período em que cai o último dia
+marcado dela: se a campanha começa na quarta, os pedidos de segunda e terça dessa semana contam; se a campanha (ou a
+data dos dados) termina antes do último dia marcado, a semana inteira fica fora, mesmo com pedidos feitos.
+
+Efetividade — feriado e rota adiantada: a conta não consulta o calendário de feriados. O dia de atendimento que cai
+num feriado entra como um dia comum, com as visitas esperadas dele; se os clientes não pedem nesse dia, ele entra na
+média com efetividade baixa ou zero. Rota adiantada ou atrasada: o pedido feito fora do dia marcado não entra em
+cima. Para o cliente semanal, a visita continua esperada no dia marcado e fica sem pedido. Para o quinzenal e o
+mensal, o pedido adiantado conta como compra nos 7 ou 21 dias antes, e a visita daquela semana deixa de ser
+esperada; o pedido atrasado (depois do dia marcado) deixa a visita da semana sem pedido e tira a visita das semanas
+seguintes que ficarem dentro dos 7 ou 21 dias. Na área com mais de um dia marcado, o pedido em qualquer dia marcado
+vale. Essas duas situações explicam uma efetividade mais baixa em semana de feriado. O fim de semana só fica fora
+quando o vendedor não tem área com sábado ou domingo marcado.
+
+Frequência: para cada cliente, conta em quantas semanas ele comprou; soma todos os clientes e divide pelos clientes
+positivados (os que compraram no período). A semana vai de domingo a sábado e é cortada na virada do mês: a semana
+dividida entre dois meses conta como duas, se houve compra nas duas partes. "Comprou", aqui, é ter nota de venda (não
+o pedido), pelo vendedor da nota, de comprador do tipo CLIENTE e de produto que conta. Com filtro de produto, a conta
+inteira olha só esses produtos: semanas com compra deles ÷ clientes que os compraram. Exemplo: um cliente comprou em
+3 semanas e outro em 1: 4 ÷ 2 = 2,0 semanas por cliente. No total da equipe, o cliente atendido por dois vendedores
+conta uma vez só (_expressoes, _SEMANA).
+
+Preço médio: o preço médio de um produto é a venda líquida ÷ a quantidade líquida dele no período (já sem as
+devoluções que descontam), pelo vendedor da nota, para qualquer tipo de comprador. Os produtos (até 30) e o
+preço-alvo de cada um, em R$ por unidade, são escolhidos na campanha; só aceita filtro de cliente. Na campanha, o %
+da meta de cada vendedor é o aumento de preço feito ÷ o aumento pedido, do preço dele na base até o preço-alvo.
+Exemplo: base R$ 10, alvo R$ 20, agora R$ 15: (15 − 10) ÷ (20 − 10) = 50%. Com vários produtos, somam-se os aumentos
+em R$, nas quantidades vendidas agora: feito = (preço de agora − preço da base) × quantidade; pedido = (preço-alvo −
+preço da base) × quantidade. A meta própria de um vendedor troca o preço-alvo dele nos produtos em que ela existe. O
+% não tem teto nem piso: pode passar de 100% (preço acima do alvo) e pode ficar negativo (preço abaixo do preço da
+base) (_precos, progresso_preco, alvos_do_vendedor).
+
+Preço médio — casos especiais, equipe e objetivo: produto sem preço na base (o vendedor não vendeu na base) ou sem
+venda agora fica fora da conta do vendedor. Produto que na base já estava no preço-alvo ou acima não pede aumento: só
+entra se o preço de agora cair abaixo do alvo, e então a perda, em R$, desconta do aumento feito. Se nenhum produto
+pede aumento, o % é o de manter o alvo: 100% se nada caiu, menos que isso se algum caiu. Vendedor sem nenhum produto
+na conta fica sem %. Na equipe e na barra da campanha, somam-se em R$ os aumentos feitos e os pedidos de todos os
+vendedores, cada um com o alvo dele; se ninguém tinha aumento a fazer, vale a média do % de manter
+(progresso_preco_juntos). No objetivo, que não tem base, o número é um índice: o que a equipe vendeu ÷ o que teria
+vendido, nas mesmas quantidades, nos preços-alvo (100% = vendeu no preço-alvo; acima disso, vendeu mais caro).
+
+Personalizada: junta uma medida e uma forma. Combinações aceitas: faturamento e volume no total, por cliente ou em
+crescimento; clientes em crescimento (clientes no total é a Positivação; "% da carteira" só nas campanhas antigas);
+produtos só no total. Faturamento: venda líquida em R$, como na página Metas, de qualquer tipo de comprador. Volume:
+quantidade vendida menos a devolvida que desconta, na unidade dos produtos (a campanha exige produtos de uma unidade
+só). Produtos: produtos diferentes vendidos. Por cliente: faturamento ou volume ÷ clientes positivados, só com
+compradores do tipo CLIENTE em cima e embaixo. "% da carteira" (antiga): clientes ativos da carteira de hoje do
+vendedor que compraram, com qualquer vendedor, ÷ clientes ativos da carteira de hoje; aqui o "PEDIDO BLOQUEADO" não é
+tirado. Faturamento, volume e mix das campanhas de antes são Personalizada no total (COMBINACOES, _expressoes).
+
+Personalizada — crescimento: só existe nos objetivos (na campanha, crescer X% é a meta Percentual sobre a base). O
+resultado é o valor do período (R$, quantidade ou clientes), não uma taxa. A meta é o valor do período de comparação
+× (1 + X%), e o % da meta é o resultado ÷ essa meta. Exemplo: comparação de R$ 100.000 e meta de +10% dão meta de
+R$ 110.000; com R$ 104.500 vendidos, o % da meta é 95%. O período de comparação é escolhido no objetivo: o período
+anterior (objetivo de meses cheios: os mesmos meses logo antes; senão, o mesmo número de dias logo antes do início)
+ou o mesmo período do ano anterior. Sem venda no período de comparação não há meta. Enquanto o objetivo corre, o
+resultado até a data dos dados é comparado com o período de comparação inteiro, e a situação usa o ritmo
+(periodo_base, total_equipe).
+
+Base de clientes (novos, recuperados, nunca compraram): em "Quem conta" a campanha escolhe todos os clientes ou só
+uma parte: novos (nenhuma compra antes do início); recuperados (já compraram, mas a última compra foi N dias ou mais
+antes do início; N é escolhido na campanha, de 1 a 730, e o padrão é 90); quem nunca tinha comprado, ou quem já
+comprava, os produtos da campanha antes do início (exige escolher produtos). Vale para a positivação em clientes, o
+mix médio, a frequência e a Personalizada no total e por cliente; a efetividade, o preço médio, a % da base, a % da
+carteira e o crescimento contam sempre todos. "Compra antes" é qualquer nota do cliente (tipo CLIENTE), com qualquer
+vendedor; em novos e recuperados vale qualquer produto, até os "não conta". Na base da campanha, "antes do início" é
+antes do começo do período da base. O histórico de compras começa no início do cache ([cache] inicio): compra mais
+antiga não é vista. Com uma parte dos clientes escolhida, só entra comprador do tipo CLIENTE, também no faturamento e
+no volume (_base, normalizar).
+
+Base da campanha (período fechado): a base de cada vendedor é o mesmo indicador medido inteiro no último período
+fechado que termina antes do início da campanha. O tamanho é escolhido na campanha: semana (de segunda a domingo),
+quinzena (do dia 1 ao 15 ou do 16 ao fim do mês), mês, trimestre, semestre ou ano do calendário. Exemplo: a campanha
+que começa em 02/12/2026 com base de um mês usa novembro inteiro; com base de uma semana, usa de 23/11 a 29/11. Nas
+campanhas antigas, a base é um período do mesmo tamanho da campanha, logo antes do início (janela_fechada,
+janela_base).
+
+Situação e ritmo: a situação compara o % da meta com o esperado até agora. O ritmo é a parte dos dias úteis da
+campanha que já passou, pelo calendário da região do vendedor (feriados e peso do sábado vêm de Configurações). Há
+três jeitos, conforme o indicador:
+- os que acumulam (positivação em clientes, faturamento, volume, produtos e crescimento; "soma"): esperado = meta ×
+  ritmo. Com 100% da meta ou mais: "batida", mesmo com a campanha em andamento. Senão: "no ritmo" se alcançou o
+  esperado, "atenção" a partir de 90% do esperado, "abaixo" se menos. Têm projeção (resultado ÷ dias úteis passados ×
+  dias úteis da campanha) e quanto falta por dia útil;
+- as médias que crescem com o período (frequência e positivação em % da base; "acumula_taxa"): a mesma situação pelo
+  ritmo, sem projeção nem falta por dia;
+- as outras médias e percentuais (mix médio, efetividade, preço médio, por cliente, % da carteira; "taxa"): comparam
+  direto com a meta, sem ritmo. Com 100% da meta ou mais: "no ritmo" com a campanha em andamento e "batida" só
+  quando ela fecha. Senão: "atenção" a partir de 90% da meta, "abaixo" se menos. Arredonda a 0,1% (99,97% conta como
+  100%).
+Os 90% são fixos no código. Depois do fim, o esperado é a meta inteira; antes do início, a situação é "no ritmo".
+
+Ritmo — diferença para a página Metas: nas campanhas e nos objetivos, os dias úteis passados contam até a data dos
+dados (o último dia com venda na cópia do banco), que inclui o dia da cópia quando ela já traz notas desse dia. Na
+página Metas, contam até o dia útil antes da cópia. Por isso a situação, o esperado e a projeção podem ser diferentes
+nas duas telas no mesmo dia. Exemplo: período de 20 dias úteis e cópia de quarta de manhã, já com as primeiras notas
+de quarta: a página Metas conta 9 dias (45%) e a campanha conta 10 (50%); um vendedor com 46% da meta aparece "no
+ritmo" na página Metas e em "atenção" na campanha, e a projeção da campanha divide o resultado por 10 dias, não por
+9 (calendario_periodo; na página Metas, dia_do_ritmo em bi/metas.py).
+
+Total da equipe: na campanha, a linha da equipe junta os vendedores que a pessoa vê. Nos indicadores que acumulam, o
+total é a soma do resultado de cada vendedor: na positivação e nos produtos distintos, o que é comum a dois
+vendedores entra duas vezes (o número sem repetir vem à parte, em "distintos"). Nas médias (mix médio, frequência,
+por cliente), a conta é refeita com todos os vendedores juntos, sem repetir cliente. Na efetividade, somam-se os
+pedidos e as visitas de todos em cada dia e tira-se a média dos dias. Na cobertura, somam-se os atendidos e os
+ativos de cada um. No preço médio, somam-se os aumentos em R$. No objetivo, o indicador é o da equipe, sem repetir
+cliente entre os vendedores, contra a meta da equipe (_total, total_equipe).
+
+Números fixos e números escolhidos: são fixos no código os 7 e os 21 dias do quinzenal e do mensal, os 31 dias que
+separam a cobertura de um % só da média dos meses, os 90% da "atenção", o máximo de 30 produtos no preço médio e o
+dia 15/09/2026 como começo do histórico da carteira. São escolhidos em cada campanha ou objetivo: o indicador, o
+período, os filtros de produto e de cliente, quem conta (com os dias sem compra do recuperado, padrão 90), a meta em
+clientes ou em % da base, os produtos e os preços-alvo, a meta própria de um vendedor, o tamanho da base e o período
+de comparação do crescimento (padrão: o período anterior). Vêm de Gestão › Configurar os dias de atendimento de cada
+área. Vêm do cadastro do ERP a carteira, a área, o segmento e a frequência de compra (Rede) do cliente. Vêm de
+Configurações os feriados locais, o peso do sábado, os produtos "não conta", os equivalentes e os motivos de
+devolução que descontam.
 """
 from __future__ import annotations
 

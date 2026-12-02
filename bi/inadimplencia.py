@@ -1,25 +1,144 @@
 """Inadimplência (página Inadimplência): quanto os clientes devem em atraso, se está melhorando, quem cobrar primeiro,
 onde está concentrado e como os clientes pagam.
 
-A conta é parcela a parcela (parcelas_receber): cada parcela vale pelo próprio vencimento e pelo que falta pagar (valor −
-recebido). O Crédito soma o valor cheio do título e o Manejo o que falta por título, os dois pelo vencimento da última
-parcela; por isso os três números diferem (o README explica).
+Parcela a parcela: a conta é parcela a parcela (parcelas_receber): cada parcela vale pelo próprio vencimento e pelo
+que falta pagar (valor − recebido, nunca menos que zero; a parcela quitada vale zero, e a parcela em aberto com meio
+centavo ou menos a pagar não entra no valor inadimplente nem no total em aberto). O Crédito soma o valor cheio do
+título e o Manejo o que falta por título, os dois pelo vencimento da última parcela; por isso os três números diferem
+(o README explica).
 
-- Inadimplente: parcela em aberto vencida há mais de TOLERANCIA dias (7, a mesma do Crédito). De 1 a 7 dias é
-  "Vencido" (dentro da tolerância); até o dia do vencimento, "A vencer".
-- Hoje: o dia da cópia do banco do ERP (cache.dia_da_copia), como no Manejo e no CRM.
-- De quem é: do vendedor que tem o cliente na carteira hoje (clientes.id_vendedor), e não do vendedor do título. A região
-  é a das Devoluções (BA e Edir = BA, ES = ES, sem equipe = Terceirizados) e o supervisor é o do cadastro do ERP. Quem tem
-  lista de vendedores ou de equipes no acesso vê só as carteiras deles; a conta OCULTO, só quem não tem limite.
-- Vendas a prazo de 12 meses (o divisor do %): o total dos títulos emitidos nos 365 dias até o dia.
-- Histórico: o ERP só guarda o estado de hoje, então o fim de cada mês é refeito pelas datas — a parcela emitida até o
-  dia, ainda não paga no dia e vencida há mais de 7 dias naquele dia. A parcela que segue em aberto entra pelo que falta
-  hoje (o pagamento em parte não tem data); a carteira é a de hoje; o título cancelado depois some; a parcela com o
-  vencimento alterado conta pelo novo.
+O que entra: os títulos a receber de venda (origem VENDA no ERP), de cliente do cadastro (tipocliente CLIENTE) e não
+cancelados, de todo o histórico; o filtro é feito na extração (bi/cache.py). Título de outra origem ou de outro tipo
+de cadastro fica fora, e o título cancelado some da conta, inclusive do histórico.
 
-Sem as parcelas uma a uma no cache (PC com o código anterior), a página conta por título: o vencimento da última parcela
-e o que falta do título (titulos_parcelas), com aviso. Todas as contas usam a mesma "base" (uma parcela por linha), então
-rodam igual nos dois modos; só o prazo, a nota, os juros e os abatimentos ficam de fora.
+Regras fixas e o que vem de fora: a página não tem tela de Configurar; os números das regras são constantes do código:
+tolerância de 7 dias (TOLERANCIA, de bi/credito.py, a mesma do Crédito), as faixas de atraso, 24 fins de mês na
+evolução e 12 na média, 12 meses mais o atual nos gráficos por mês, 365 dias nas vendas a prazo, na pontualidade e no
+"de cada R$ 100", e 90, 30 e 180 dias e 3 meses nos alertas. De fora vêm: a carteira (o vendedor do cliente no
+cadastro do ERP), a equipe do vendedor (Metas › Configurar › Vendedores ou, para quem não está lá, o supervisor dele
+no ERP) e o acesso de quem está olhando (tela Usuários).
+
+Inadimplente, vencido e a vencer: dias de atraso = hoje − vencimento da parcela, em dias corridos.
+- Inadimplente: parcela em aberto vencida há mais de 7 dias (8 dias ou mais).
+- Vencido: de 1 a 7 dias, inclusive (dentro da tolerância: ainda não é inadimplência).
+- A vencer: até o dia do vencimento (quem vence hoje ainda é a vencer).
+"Valor inadimplente" é a soma do que falta pagar das parcelas inadimplentes; "Total em aberto", a do que falta de
+todas as parcelas em aberto, vencidas ou não; "Clientes inadimplentes", os clientes com pelo menos uma parcela
+inadimplente. O quadro "O que está em aberto" divide o total em aberto nesses três grupos. Parcela em aberto com
+vencimento a mais de 2 anos (730 dias) no futuro é data digitada errada no ERP: conta como a vencer, com aviso.
+
+Hoje: o dia da cópia do banco do ERP (cache.dia_da_copia), como no Manejo e no CRM; se o cache não traz esse dia, vale
+o dia da extração.
+
+De quem é: do vendedor que tem o cliente na carteira hoje (clientes.id_vendedor), e não do vendedor do título; a lista
+marca "vendido por outro vendedor" quando alguma parcela inadimplente é de título de outro vendedor. Cliente sem
+vendedor na carteira fica em "Sem vendedor". O supervisor é o do cadastro do vendedor no ERP ("Sem supervisor" quando
+ele não tem).
+
+Região e acesso: a região é a das Devoluções (BA e Edir = BA, ES = ES, sem equipe = Terceirizados). Quem tem lista de
+vendedores ou de equipes no acesso vê só as carteiras deles: com "só as equipes", as dos vendedores das equipes
+marcadas, sem Terceirizados; com "só alguns", as dos vendedores da lista, e o vendedor sem equipe que estiver nela
+aparece em Terceirizados. A conta OCULTO só entra para quem não tem limite ("todos"), dentro de Terceirizados; nas
+Devoluções ela não entra para ninguém. Os filtros de região, supervisor e vendedores valem para as quatro abas.
+
+% das vendas e % do em aberto: "% das vendas a prazo" = valor inadimplente ÷ vendas a prazo de 12 meses. Vendas a
+prazo de 12 meses (o divisor do %) é o total, pelo valor cheio, dos títulos emitidos nos 365 dias até o dia, pagos ou
+não, para os clientes que hoje estão nas carteiras do recorte. "% do que está em aberto" = valor inadimplente ÷ total
+em aberto. Nas tabelas da aba Vendedores, o % das vendas a prazo de cada linha usa os títulos emitidos para os
+clientes daquela linha.
+
+Comparações (fim do mês anterior e média de 12 meses): os cartões da Visão geral comparam hoje com o último dia do mês
+anterior e com a média dos 12 últimos fins de mês. A média do valor inadimplente e a dos clientes é a soma dos 12 fins
+de mês ÷ 12. A média de cada % é a média simples dos % dos fins de mês (soma dos % ÷ número de meses), e não o total ÷
+total. Atenção: na página Devoluções a média de 6 meses de um % é feita do outro jeito: total dos meses ÷ venda dos
+meses.
+
+Histórico (evolução em 24 meses): o ERP só guarda o estado de hoje, então o fim de cada mês (os 24 antes do mês atual)
+é refeito pelas datas — a parcela emitida até o dia, ainda não paga no dia (a paga no próprio dia já conta como paga)
+e vencida há mais de 7 dias naquele dia. A parcela que segue em aberto entra pelo que falta hoje (o pagamento em parte
+não tem data) e a que foi paga depois do dia, pelo valor cheio; a carteira é a de hoje; o título cancelado depois
+some; a parcela com o vencimento alterado conta pelo novo. O divisor do % de cada fim de mês são os títulos emitidos
+nos 365 dias até ele.
+
+Modo por título: sem as parcelas uma a uma no cache (PC com o código anterior), a página conta por título: o
+vencimento da última parcela e o que falta do título (titulos_parcelas), com aviso. Todas as contas usam a mesma
+"base" (uma parcela por linha), então rodam igual nos dois modos; só o prazo, a nota, os juros e os abatimentos ficam
+de fora. Se nem o que já foi pago de cada título está no cache, o título em aberto conta pelo valor cheio.
+
+Faixas de atraso: o valor inadimplente de hoje pelos dias de atraso de cada parcela: 8 a 15, 16 a 30, 31 a 60, 61 a 90
+e 91 a 180 dias (com os dois extremos) e mais de 180 dias. O % de cada faixa é sobre o valor inadimplente; o cliente
+com parcelas em faixas diferentes é contado em cada uma. "Há mais de 1 ano" são as parcelas com mais de 365 dias de
+atraso. Na lista de cobrança, a faixa do cliente é a da parcela inadimplente mais antiga.
+
+Entrou × regularizado: por mês (os 12 anteriores e o atual, até hoje), "entrou" é o valor cheio das parcelas que não
+foram pagas até 7 dias depois do vencimento, contadas no mês do 8º dia de atraso (vencimento + 8 dias). "Segue em
+aberto" é o que falta pagar hoje dessas parcelas; "já foi pago" é a diferença (entrou − segue em aberto), que inclui o
+pagamento em parte.
+
+Lista de cobrança: uma linha por cliente com pelo menos uma parcela inadimplente, do maior valor inadimplente para o
+menor.
+- Inadimplente e Parcelas: só as parcelas inadimplentes. Dias: o atraso da parcela inadimplente mais antiga.
+- Total em aberto: tudo o que o cliente tem a pagar, vencido ou não.
+- Limite de crédito: o do cadastro do ERP; "% em uso" = total em aberto ÷ limite. Cliente com limite zero ou vazio
+  fica sem limite e sem %.
+- Bloqueio no ERP: o do cadastro hoje.
+- Última compra: a mais recente entre o último título emitido e a última nota de venda (à vista também).
+- Último pagamento: a quitação mais recente de uma parcela do cliente.
+- Meses com atraso: em quantos meses diferentes dos últimos 12 meses (365 dias até hoje) alguma parcela do cliente
+  completou 8 dias de atraso, paga depois ou ainda em aberto; o mês é o do dia em que completou os 8 dias.
+- Parcelas do cliente (a linha aberta): todas as parcelas em aberto dele; "vencimento alterado" só aparece quando a
+  mudança passou de 3 dias.
+- Nos 10 e nos 20 maiores: a parte do valor inadimplente da lista que está nos clientes que mais devem.
+- Excel e PDF: as linhas e a ordem da tela, lidas de novo com o acesso de quem baixa.
+
+Alertas da lista: cada alerta mostra os clientes da lista que caem nele e o valor inadimplente deles.
+- Vendeu para inadimplente: o cliente recebeu título novo nos últimos 90 dias e, no dia da emissão, tinha em outro
+  título uma parcela vencida há mais de 7 dias e ainda não paga.
+- Sem bloqueio no ERP: a parcela mais antiga passa de 30 dias de atraso e o cadastro não está bloqueado (o alerta só
+  existe quando o bloqueio veio no cache).
+- Acima do limite: o total em aberto passa do limite de crédito do cadastro (só para quem tem limite maior que zero).
+- Reincidente: 3 ou mais "meses com atraso".
+- Mais de 180 dias: a parcela mais antiga passa de 180 dias de atraso.
+O cartão "Vendido a quem já devia" é mais largo que o alerta: soma o valor cheio de todos esses títulos novos dos
+últimos 90 dias, de todo cliente do recorte, mesmo de quem já pagou a dívida depois.
+
+Aba Vendedores: as mesmas colunas por supervisor, por vendedor (o da carteira), por cidade e por área do cadastro do
+cliente e por prazo combinado (o prazo do título, como foi vendido; só no modo parcela a parcela): valor inadimplente,
+% das vendas a prazo, clientes e parcelas inadimplentes, total em aberto, vendas a prazo em 12 meses e pontualidade.
+Só aparece a linha que tem algum valor em aberto, vendido a prazo nos 12 meses ou vencido na janela da pontualidade.
+O total é a soma dos vendedores.
+
+Pontualidade: é por valor, e não por quantidade. Do valor cheio das parcelas vencidas há mais de 7 dias e há no máximo
+372 (uma janela de 365 dias; a parcela ainda dentro da tolerância fica de fora), a parte quitada até 7 dias depois do
+vencimento. A parcela ainda em aberto conta inteira como não paga em dia, mesmo paga em parte. Atenção: no parecer do
+Crédito (bi/credito.py) "pontualidade" é outra conta, por quantidade de títulos: títulos quitados até 7 dias depois do
+vencimento ÷ títulos quitados, entre os emitidos nos últimos 365 dias; lá o título em aberto não entra.
+
+Como foi pago: aba Pagamento, por mês de vencimento (os 12 anteriores e o atual, até hoje). O valor cheio das parcelas
+que venceram no mês é dividido por quando foram quitadas: até o dia do vencimento; de 1 a 7 dias depois; de 8 a 30; de
+31 a 60; mais de 60 dias depois; ou ainda em aberto. A parcela em aberto entra pelo valor inteiro, mesmo paga em
+parte, para as partes somarem o total. O mês só fica completo 60 dias depois do fim dele: até lá o que segue em aberto
+ainda pode ser pago.
+
+De cada R$ 100: de cada R$ 100 que vencem, quanto passa de cada marca sem ser pago. As marcas são 0 (o dia do
+vencimento), 7, 15, 30, 60 e 90 dias. Para a marca N: do valor cheio das parcelas vencidas há mais de N dias e há no
+máximo 365 + N (para dar tempo de passar), a parte que não estava quitada N dias depois do vencimento (quitada depois
+disso ou ainda em aberto), × 100. O cartão "Passam de 7 dias" é a marca 7; "Passam do dia do vencimento", a marca 0.
+
+Recebido por mês: aba Pagamento, por mês do pagamento (os 12 anteriores e o atual): só as parcelas quitadas no mês.
+- Recebido: a soma do valor de face dessas parcelas. Juros não entram, abatimento não é descontado e o pagamento em
+  parte de parcela ainda aberta não aparece.
+- Parcela com mais de 730 dias entre a emissão e o vencimento, ou com emissão depois de hoje (data digitada errada no
+  ERP), fica fora da tabela inteira.
+- Com atraso: as quitadas mais de 7 dias depois do vencimento (quantidade e % do valor recebido). Atraso médio: a
+  média simples dos dias de atraso dessas.
+- Prazo combinado e prazo real: os dias da emissão ao vencimento e da emissão ao pagamento, na média ponderada pelo
+  valor da parcela.
+- Juros recebidos e abatimentos dados: os lançados no pagamento das parcelas quitadas no mês (só no modo parcela a
+  parcela).
+Os cartões de prazo, atraso médio e juros usam o último mês fechado que teve pagamento.
+
+Arredondamento: a resposta da página sai com 4 casas decimais, o que dá R$ com centavos e % com até duas casas.
 """
 from __future__ import annotations
 

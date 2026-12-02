@@ -1,38 +1,114 @@
 """CRM (página CRM): uma nota de 0 a 100 para cada cliente, a soma de quatro indicadores.
 
-Quem entra: os clientes ativos da carteira das equipes escolhidas (ES e BA, pelas regras de Metas), sem "PEDIDO
-BLOQUEADO" no nome e com a primeira compra (pedido de venda não cancelado) há mais de 1 mês. Quem nunca comprou ou
-comprou pela primeira vez há menos de 1 mês fica fora do CRM, sem nota (decisão do usuário).
+Quem entra: os clientes ativos (cadastro não inativo no ERP) que estão hoje na carteira dos vendedores das equipes
+escolhidas (padrão: ES e BA; dá para marcar também a Edir), sem "PEDIDO BLOQUEADO" no nome e com a primeira compra há
+mais de 1 mês (padrão). A equipe do vendedor é a de Metas › Configurar; sem ela, a do supervisor dele no ERP (o do ES
+ou o da BA). O vendedor sem nenhuma das duas (contas internas, terceiros) fica fora, com os clientes dele.
 
-"Hoje" é o dia da cópia do ERP (cache.dia_da_copia), como no Manejo da Base. O semestre são as 26 semanas fechadas
-(de domingo a sábado) que terminam no último sábado antes de hoje; a conta de cada cliente começa na primeira compra
-quando ela é mais recente.
+Primeira compra: é o primeiro pedido de venda não cancelado do cliente, de qualquer vendedor, entre os pedidos que o
+painel tem (desde o início dos dados: cache.inicio no config.ini, padrão 01/01/2024), olhando só até o último sábado. O
+mês conta para trás a partir do último sábado, não de hoje. Exemplo: com o último sábado em 28/11, entra quem tem a
+primeira compra até 27/10 (inclusive); com a primeira compra de 28/10 em diante, fica fora. Quem não tem pedido de
+venda nesses dados, ou tem o primeiro mais recente que isso, fica fora do CRM, sem nota (decisão do usuário); a página
+conta os dois grupos em separado.
 
-1. Aderência à frequência (20 pontos). A frequência é a rede do cadastro: SEMANAL, QUINZENAL ou MENSAL; qualquer outra
-   rede (ou nenhuma) vale semanal. Compra = pedido de venda não cancelado, de qualquer vendedor, uma só por semana (a
-   primeira; as outras da mesma semana não contam). O semanal conta as semanas com compra; o quinzenal e o mensal, a
-   parte do semestre em que o cliente esteve em dia, com um prazo entre compras (15 e 31 dias): cada compra deixa o
-   cliente em dia pelo prazo, e cada dia além dele é atraso. Pontos: 100% = 20, a partir de 75% = 15, de 50% = 10.
-2. Pontualidade (20 pontos). Títulos de venda que venceram desde 01/01/2024 até a tolerância (7 dias) antes de hoje:
-   pontual é o pago até 7 dias depois do vencimento; atrasado, o pago depois ou ainda em aberto (os dias contam até
-   hoje). Pontos pela % de pontuais: 96% = 20, 90% = 15, 80% = 10. O atraso médio dos atrasados desconta: de 16 dias,
-   5; de 30, 10 (de quem atrasa em qualquer faixa); a nota não fica negativa. Cliente sem título no período fica com os
-   20 pontos, sinalizado.
-3. Mix ideal (20 pontos). O mix de cada segmento (a planilha MIX IDEAL SEGMENTOS do usuário, com os ajustes dele) é uma
-   lista de itens; um item é um ou mais produtos (os da mesma cor na planilha: qualquer um deles atende o item) ou
-   "qualquer mussarela" (os produtos da linha de mussarela do ERP). Pontos = 20 × itens atendidos ÷ itens do segmento,
-   no mesmo semestre. Cliente sem segmento, ou de segmento que não está no mix, fica com 0 e sinalizado.
-4. Rentabilidade (40 pontos). Lucro bruto = (preço médio vendido − custo industrial do mês) × volume, por produto e mês
-   (= faturamento − custo × volume), das vendas faturadas a cliente desde 01/2026 até o último mês com custo. Os custos
-   são digitados em Configurar (alguns produtos usam o custo de outro). Os clientes do CRM são divididos em quintis pelo
-   lucro total (recalculados a cada mês novo de custo): 40, 30, 20, 10 e 0 pontos.
+Período: "hoje" é o dia da cópia do ERP (cache.dia_da_copia; sem a cópia, o dia da extração), como no Manejo da Base. O
+semestre são as 26 semanas fechadas (padrão), de domingo a sábado, que terminam no último sábado antes de hoje; se
+hoje é sábado, vale o sábado anterior, porque a semana de hoje ainda não fechou. A conta de cada cliente começa na
+primeira compra quando ela é mais recente que o início do semestre.
 
-A nota é a soma dos quatro, guardada exata e arredondada só no fim. As regras (os números, o mix e os custos) ficam na
-tabela regras (nome "crm", com versões), editadas em CRM › Configurar. O cálculo é do cache inteiro e fica na memória
-até chegar uma cópia nova do ERP ou mudar uma regra; cada pedido só filtra os clientes dos vendedores do acesso.
+1. Aderência à frequência (20 pontos): a frequência é a rede do cadastro: SEMANAL, QUINZENAL ou MENSAL; qualquer outra
+rede (ou nenhuma) vale semanal. Compra = pedido de venda não cancelado, de qualquer vendedor, uma só por semana (a
+primeira; as outras da mesma semana não contam). No semanal, % = semanas com compra ÷ semanas do período; para quem
+começou a comprar dentro do semestre, as semanas contam a partir da semana da primeira compra (ela inteira). No
+quinzenal e no mensal, % = dias em dia ÷ dias do período (do início do semestre, ou da primeira compra quando ela é
+mais recente, até o último sábado). Pontos (padrão): 100% = 20; a partir de 75% = 15; a partir de 50% = 10; abaixo de
+50% = 0.
 
-A página de Crédito mostra a rentabilidade dos clientes escolhidos com as mesmas contas (Crm.rentabilidade): o lucro
-bruto de qualquer cliente, esteja ou não no CRM, e a faixa (quintil) de quem está.
+Dias em dia (quinzenal e mensal): cada compra contada deixa o cliente em dia por 15 dias (quinzenal) ou 31 dias
+(mensal), os dois padrão, contando o dia da compra; daí até a véspera da compra seguinte, cada dia é atraso. Exemplo do
+quinzenal: comprou no dia 1 e está em dia até o dia 15; se a compra seguinte é no dia 16, não há atraso; se é no dia
+21, são 5 dias de atraso (16 a 20). Depois da última compra, o atraso corre até o último sábado. As compras de antes
+do semestre também valem: a última delas deixa o cliente em dia no começo do período, pelo que sobrar do prazo. Como só
+a primeira compra de cada semana conta, uma segunda compra na mesma semana não recomeça o prazo.
+
+2. Pontualidade (20 pontos): títulos a receber de venda a cliente, não cancelados, de qualquer vendedor, com vencimento
+a partir de 01/01/2024 (inclusive; padrão) e vencidos há mais de 7 dias (a tolerância; padrão): o título que venceu há
+exatamente 7 dias, ou há menos, ainda não conta. Vale o título inteiro, pelo vencimento e pela quitação dele, e não
+parcela a parcela. Pontual é o quitado até 7 dias depois do vencimento (inclusive); atrasado, o quitado depois disso
+ou ainda em aberto. Pontos pela % de títulos pontuais (padrão): a partir de 96% = 20; a partir de 90% = 15; a partir
+de 80% = 10; abaixo de 80% = 0. Cliente sem título nesse período fica com os 20 pontos (padrão), sinalizado.
+
+Desconto pelo atraso (pontualidade): o atraso médio é a média dos dias de atraso só dos títulos atrasados (no quitado,
+quitação − vencimento; no em aberto, hoje − vencimento). Padrão: média a partir de 30 dias desconta 10 pontos; a
+partir de 16 dias, 5 pontos; abaixo de 16 dias, nada. Vale para quem atrasa em qualquer faixa da %, e a pontualidade
+não fica negativa (o mínimo é 0).
+
+3. Mix ideal (20 pontos): o mix de cada segmento (a planilha MIX IDEAL SEGMENTOS do usuário, com os ajustes dele) é uma
+lista de itens; um item é um ou mais produtos (os da mesma cor na planilha: qualquer um deles atende o item) ou
+"qualquer mussarela" (os produtos cuja linha no ERP tem MUSSARELA no nome). O item está atendido quando o cliente tem,
+no mesmo período da aderência (do início do semestre, ou da primeira compra quando ela é mais recente, até o último
+sábado), um pedido de venda não cancelado, de qualquer vendedor, com um produto do item em quantidade maior que zero;
+pedido de brinde não conta. Pontos = 20 (padrão) × itens atendidos ÷ itens do segmento. O segmento é o do cadastro,
+comparado sem acento, sem diferença de maiúsculas e sem espaço repetido. Cliente sem segmento, ou de segmento que não
+está no mix, fica com 0 e sinalizado.
+
+4. Rentabilidade (40 pontos): lucro bruto = (preço médio vendido − custo industrial do mês) × volume, por produto e mês
+(= faturamento − custo × volume), das vendas faturadas a cliente (as não canceladas no ERP), de qualquer vendedor, desde
+01/2026 (padrão) até o último mês com custo, que é o último mês em que algum produto tem custo em Configurar.
+Devolução e brinde não entram na conta (não diminuem o lucro). Os custos são digitados em Configurar, em R$ por unidade
+vendida, mês a mês (alguns produtos usam o custo de outro). O produto sem custo no mês da venda fica fora do lucro: o
+faturamento dele aparece em separado (sem custo), e a margem bruta = lucro bruto ÷ faturamento só dos produtos com
+custo. O cliente sem venda faturada nesses meses tem lucro zero.
+
+Quintis da rentabilidade: os clientes do CRM inteiro (não só os de quem está vendo) são postos em ordem pelo lucro
+bruto do período, e a lista é cortada nos 20%, 40%, 60% e 80%. Lucro acima do corte de 80% = 40 pontos (1º quintil);
+acima do de 60% = 30; acima do de 40% = 20; acima do de 20% = 10; o resto = 0 (5º quintil); os pontos são padrão. Lucro
+igual ao corte fica no quintil de baixo. Quem não deu lucro (zero ou negativo) vai sempre para o 5º quintil, mesmo que
+sejam mais de 1/5 dos clientes: por isso os quintis nem sempre têm o mesmo tamanho. Os cortes são refeitos a cada
+cópia nova do ERP e a cada regra salva, com os clientes que estão no CRM naquele dia: o cliente pode mudar de quintil
+sem custo novo, só porque outros entraram ou saíram do CRM. Na página de Crédito o quintil aparece como "Faixa no CRM".
+
+Produtos equivalentes: no mix e na rentabilidade, o produto que em Metas › Configurar conta como outro (padrão: o 3643
+conta como 11469) é trocado pelo principal antes da conta: a compra dele atende o item do principal, e a venda dele
+soma no principal e usa o custo do principal.
+
+Quando falta dado: sem as redes dos clientes, todos contam como semanais. Sem os títulos a receber, a pontualidade
+fica sem nota; sem os pedidos um a um, o mix fica sem nota; sem nenhum custo em Configurar, a rentabilidade fica sem
+nota. O indicador sem nota soma 0, então a nota máxima do dia fica menor que 100, e a página avisa em cada caso. Sem os
+pedidos de venda, ou com os dados de uma versão anterior do painel, o CRM não abre e avisa que aparece depois da
+próxima atualização. A página também avisa quantos produtos foram vendidos sem custo no período e quanto faturaram, no
+CRM inteiro.
+
+A nota: é a soma dos pontos dos quatro indicadores, guardada exata (com 4 casas) e arredondada só no fim, para o
+inteiro mais próximo (meio ponto sobe: 62,5 vira 63). As faixas de pontos de cada indicador usam a % e a média exatas,
+sem arredondar: 95,96% de títulos pontuais ainda não é 96%, mesmo que a tela, que mostra 1 casa, exiba 96,0%.
+
+O que é configurável: tudo o que está marcado como padrão acima (e os pontos entre parênteses nos títulos, que são o
+máximo de cada indicador) muda em CRM › Configurar e vale ao salvar; as regras (os números, o mix e os custos) ficam na
+tabela regras (nome "crm", com versões). A tela aceita: equipes ES, BA e Edir (ao menos uma); meses desde a primeira
+compra, de 0 a 24; semanas do período, de 4 a 104; prazo do quinzenal, de 7 a 60 dias, e do mensal, de 14 a 120;
+tolerância, de 0 a 60 dias; a data inicial dos títulos e o mês inicial do lucro; as faixas de % e as de desconto (a de
+baixo nunca vale mais que a de cima); os pontos do mix e os de cada quintil (não podem subir do 1º para o 5º); o mix de
+cada segmento; os custos (acima de zero, até R$ 100.000 por unidade) e os produtos que usam o custo de outro. Os pontos
+máximos dos quatro indicadores têm de somar 100, e o cliente sem título não pode ganhar mais que a faixa de cima da
+pontualidade.
+
+O que é fixo no código: a semana de domingo a sábado; uma compra por semana; o semanal contar semanas e o quinzenal e o
+mensal contarem dias; os nomes das redes SEMANAL, QUINZENAL e MENSAL; os cinco quintis da rentabilidade; o "PEDIDO
+BLOQUEADO" no nome do cliente; a palavra MUSSARELA na linha do produto; o arredondamento da nota.
+
+Quem vê o quê: a conta é feita uma vez para o CRM inteiro e fica na memória até chegar uma cópia nova do ERP, uma regra
+do CRM ser salva ou mudarem os produtos equivalentes de Metas; cada pedido só filtra os clientes dos vendedores do
+acesso de quem pediu. Os cortes da rentabilidade e os avisos são sempre os do CRM inteiro.
+
+Página de Crédito: mostra a rentabilidade dos clientes escolhidos (até 100) com as mesmas contas (Crm.rentabilidade):
+o lucro bruto, o faturamento e a margem de qualquer cliente, esteja ou não no CRM, de cada um e a soma; da soma, também
+o mês a mês (o mês sem venda fica com zero) e os produtos. De quem está no CRM, mostra também o quintil (pelos cortes
+do CRM inteiro) e os pontos; de quem não está, o motivo (nunca fez pedido de venda, primeira compra recente ou, nos
+outros casos, que o CRM só tem os clientes ativos da carteira das equipes dele). Se o CRM não puder ser calculado
+naquele dia, o lucro aparece do mesmo jeito, sem o quintil e com um aviso; sem as vendas por cliente, ou sem nenhum
+custo em Configurar, o cartão só avisa.
 """
 from __future__ import annotations
 
@@ -365,8 +441,9 @@ def cortes_quintis(valores: list[float]) -> list[float]:
 
 
 def pontos_rentabilidade(lucro: float, cortes: list[float], pontos: list[float]) -> tuple[float, int]:
-    """(pontos, quintil 1 a 5; 1 = os maiores). Acima do corte de 80% é o quintil de cima, e assim por diante, para
-    cada quintil ficar com 1/5 dos clientes. Quem não deixou lucro fica no último."""
+    """(pontos, quintil 1 a 5; 1 = os maiores). Acima do corte de 80% é o quintil de cima, e assim por diante; o lucro
+    igual ao corte fica no quintil de baixo. Quem não deixou lucro (zero ou negativo) fica sempre no último, que por
+    isso pode passar de 1/5 dos clientes."""
     if lucro <= 0 or not cortes:
         return pontos[4], 5
     for quintil, corte in zip((1, 2, 3, 4), reversed(cortes)):
@@ -873,7 +950,8 @@ class Crm:
 
     def listar(self, ids) -> dict:
         """Os clientes do CRM dos vendedores do acesso (ids: os vendedores; None = todos), com a nota e os quatro
-        indicadores, e quantos ficaram fora do CRM (sem compra ou com a primeira compra há menos de 1 mês)."""
+        indicadores, e quantos ficaram fora do CRM (sem pedido de venda até o último sábado, ou com a primeira compra
+        mais recente que o mínimo de meses, contado do último sábado: 1 mês no padrão)."""
         d = self._dados()
         itens = [self._linha(c) for c in d["clientes"].values() if self._visivel(c, ids)]
         itens.sort(key=lambda c: (-c["nota_exata"], c["nome"]))

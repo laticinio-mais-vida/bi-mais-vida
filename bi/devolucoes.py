@@ -1,6 +1,7 @@
 """Devoluções (página Devoluções): o que voltou dos clientes, separado em dois problemas de natureza diferente, e o
 Parecer de Devoluções do mês em PDF (bi/parecer_pdf.py), no formato do documento que era montado à mão.
 
+Os dois tipos de devolução:
 - Voltou na entrega: o pedido não ficou no cliente (erro de lançamento, recusa, cliente ausente, erro de faturamento,
   da expedição ou da logística, falta de mercadoria). Poucas notas, de valor alto, quase sempre a nota inteira: a página
   lista nota a nota.
@@ -8,38 +9,150 @@ Parecer de Devoluções do mês em PDF (bi/parecer_pdf.py), no formato do docume
   imprópria ou pela troca feita por brinde. Muitos casos pequenos, todo mês: a página mede o índice sobre a venda por
   produto, segmento, frequência de visita e cliente. No código, "perda" é este total (vencido + danificado).
 
-A tela não mostra os códigos do ERP (motivo, produto, série): quem usa o painel conhece as causas pelo nome e pela
-descrição de cada uma (DESCRICOES).
+Códigos do ERP: a tela não mostra os códigos do ERP (motivo, produto, série): quem usa o painel conhece as causas pelo
+nome e pela descrição de cada uma (DESCRICOES).
 
-A página não depende das outras nem das Configurações das metas: os motivos são fixos aqui, a devolução cancelada nunca
-conta e cada produto fica com o código do ERP. De fora vem só a equipe de cada vendedor, para a região (a mesma do
-Parecer), e o nome dele (o do cadastro do ERP).
+Regras fixas e o que vem de fora: a página não depende das outras nem das Configurações das metas: os motivos são
+fixos aqui, a devolução cancelada nunca conta e cada produto fica com o código do ERP. Não existe tela de Configurar:
+os números das regras são constantes deste arquivo (6 meses de comparação, reincidência em 3 de 6 meses, 2 notas para
+o cliente que repete, alerta de 20% / 30 / 100 e os limites por produto do Parecer). De fora vêm só: a equipe de cada
+vendedor, para a região (a mesma do Parecer), que é a de Metas › Configurar › Vendedores ou, para quem não está lá, a
+do supervisor dele no ERP; o nome dele (o do cadastro do ERP); e o acesso de quem está olhando (tela Usuários).
 
 O que entra:
-- devoluções de cliente do cadastro (tipocliente CLIENTE), pela data de entrada e pelo vendedor da devolução, nota a
-  nota (devolucoes_notas). Sem as notas no cache (PC com o código anterior), cada cliente num dia conta como uma nota;
-- brindes de troca: só os de motivo vencido ou danificado (3, 4 e 10 a 16). Brinde de outro motivo (transferência,
-  degustação, doação, pagamento de contrato, perda) não é devolução e fica fora;
-- venda bruta: as vendas não canceladas a cliente do mesmo recorte (vendedor da venda), sem descontar nada; entregas:
-  as notas de venda (vendas_clientes).
+- Devoluções: as não canceladas, de cliente do cadastro (tipocliente CLIENTE), pela data de entrada e pelo vendedor da
+  devolução, nota a nota (devolucoes_notas). Sem as notas no cache (PC com o código anterior), cada cliente num dia
+  conta como uma nota, com aviso.
+- Brindes de troca: só os de motivo vencido ou danificado (motivos 3, 4 e 10 a 16), não cancelados, de cliente do
+  cadastro, pela data e pelo vendedor do brinde. Brinde de outro motivo (transferência, degustação, doação, pagamento
+  de contrato, perda) não é devolução e fica fora. Sem os brindes no cache, as trocas ficam de fora, com aviso.
+- Venda bruta: as vendas não canceladas a cliente do cadastro, do mesmo recorte (mês, região, vendedores e acesso),
+  pelo vendedor da venda e sem descontar nada.
+- Entregas: as notas de venda desse mesmo recorte (vendas_clientes). Clientes atendidos: os clientes diferentes com
+  nota de venda no mês.
 
-Causas (pelo id do motivo no ERP) e responsáveis: CAUSAS. Devolução de um motivo fora da lista vai para "Outros
-motivos", com aviso, como a regra "motivo novo → perguntar" do Parecer.
+Causas e responsáveis: cada item devolvido tem uma causa, pelo motivo dele no ERP (no brinde, o motivo é o do brinde
+inteiro), e cada causa tem um responsável, que é a etapa em que a devolução nasceu (CAUSAS):
+- Voltou na entrega: Erro de lançamento (motivo 1) e Recusa do cliente (2), do Comercial; Erro de faturamento (7),
+  Erro da expedição (9) e Falta de mercadoria (5), da Operação interna; Erro da logística (8) e Cliente ausente (6),
+  da Logística.
+- Vencido e danificado no cliente: Vencido (3 e 16) e Danificado no cliente (12 e 14), do Ponto de venda; Danificado
+  na logística (11 e 13), da Logística; Danificado na produção (10 e 15), da Fábrica; Danificado, sem origem
+  informada (4), de origem não informada.
+Devolução de um motivo fora da lista, ou sem motivo, vai para "Outros motivos", com aviso, como a regra "motivo novo →
+perguntar" do Parecer.
 
-Comparação: a média dos 6 meses anteriores ao escolhido. O % é o total dos 6 meses sobre a venda dos 6 meses; valores,
-notas e clientes são a média por mês. Os cortes que precisam de volume (produto, segmento, frequência de visita, clientes
-e reincidência) usam os 6 meses até o escolhido.
+Índice de devolução: tudo o que voltou no mês ÷ venda bruta do mesmo recorte, em R$. "Tudo o que voltou" é a soma de
+voltou na entrega + vencido e danificado no cliente + outros motivos; por isso, quando há "Outros motivos", o Índice
+é maior que a soma dos dois % mostrados no cartão. O % de cada tipo, de cada causa e de cada responsável é o valor
+dele ÷ essa mesma venda bruta; o de cada região e o de cada vendedor é o valor dele ÷ a venda bruta dele. Vendedor
+com devolução e sem venda no mês fica sem %. O gráfico de evolução traz o mês escolhido e os 12 anteriores, cada um
+com a sua conta.
 
-Região do vendedor: a equipe das Configurações das metas ou do supervisor no ERP (Regras.grupo_conhecido): BA e Edir =
-BA, ES = ES, sem equipe = Terceirizados; o OCULTO fica fora. Quem tem lista de vendedores ou de equipes no acesso vê só
-os dele (Terceirizados, só quem não tem limite), como nas Premiações.
+Na entrega:
+- Notas devolvidas: cada nota de devolução com algum item de causa da entrega conta uma vez, mesmo com vários
+  produtos. Na tabela por causa, a nota com duas causas conta em cada uma.
+- A cada 100 entregas: notas devolvidas na entrega × 100 ÷ notas de venda do mês.
+- Valor médio por nota: valor que voltou na entrega ÷ notas devolvidas.
+- Erros de lançamento (cartão e tabelas da página): as notas com item de erro de lançamento e o valor desses itens.
+  No Parecer a contagem é outra (ver "Parecer — seções e erros de lançamento").
+- As notas do mês: uma linha por nota, da maior para a menor; o valor é só o dos itens de causa da entrega.
+- Por vendedor: só quem teve nota devolvida na entrega no mês; a tela diz quantos outros venderam sem nenhuma.
+- Clientes que repetem: os clientes com 2 ou mais notas devolvidas na entrega nos 6 meses até o escolhido.
 
-O Parecer (bloco de cada vendedor e rankings) segue as regras do documento antigo: só vendedores com devolução; seções na
-ordem cliente ausente, erro de lançamento (com o nº de erros = datas + clientes distintos, como no documento), recusa,
-vencido (devolução + brinde), danificado e os tipos adicionais; nas seções por produto, os produtos na ordem e com o
-limite de volume do Parecer (cliente abaixo do limite não aparece no bloco, mas conta nos totais e nos rankings), com o
-faturamento bruto do cliente no mês (de todos os vendedores) e o %; no fim do vencido, os clientes em alerta (% ≥ 20% e
-volume ≥ 30, ou volume ≥ 100). Os erros internos e os outros motivos não entram no Parecer.
+No cliente (vencido e danificado):
+- Valor: as devoluções e as trocas por brinde das causas Vencido e Danificado (as quatro origens do danificado
+  somadas); "Trocado por brinde" é a parte que veio dos brindes.
+- Clientes: os clientes diferentes com vencido ou danificado no mês; o % ao lado é esse número ÷ clientes atendidos.
+- Produtos (só os que tiveram vencido ou danificado nos 6 meses): o % de vencido é em quantidade (unidades ou kg):
+  quantidade vencida ÷ quantidade vendida do produto, no mês e nos 6 meses. Em R$ ficam o danificado, o "vencido +
+  danificado" e o "% da venda" (vencido + danificado ÷ venda do produto nos 6 meses). Na linha de produtos, os % são
+  em R$ sobre a venda da linha inteira, mesmo dos produtos sem vencido nem danificado.
+- Danificado por origem (6 meses): na produção, na logística, no cliente e sem origem informada, com o valor do mês,
+  o dos 6 meses, os clientes e os 3 produtos de maior valor.
+
+Segmento e frequência de visita: nos 6 meses até o escolhido, vencido ÷ venda bruta dos clientes do grupo, em R$; ao
+lado, os clientes com vencido de quantos compraram. O segmento é o do cadastro do cliente (vazio = "Sem segmento"). A
+frequência é a rede do cliente no ERP: Semanal, Quinzenal ou Mensal; qualquer outra rede, ou cliente sem rede, é
+"Outra rede". A tela não mostra o grupo sem vencido que tem menos de 1% da venda.
+
+Clientes com vencido ou danificado: nos 6 meses até o escolhido, o valor de cada cliente e o "% da compra" = esse
+valor ÷ o que ele comprou no mesmo período dos vendedores do recorte (com filtro de vendedor, só as compras com ele).
+No Parecer o divisor é outro: o faturamento do cliente no mês com todos os vendedores. A tela lista os 250 clientes
+de maior valor e diz quanto somam os demais; as contas usam todos. "Metade" e "80%" dizem quantos clientes, do maior
+para o menor, somam 50% e 80% do vencido e danificado dos 6 meses.
+
+Reincidência: reincidente é o cliente com vencido (o danificado não conta) em 3 ou mais dos 6 meses até o escolhido,
+somando os vendedores do recorte. Na tabela de vendedores cada reincidente conta uma vez, para o vendedor com maior
+valor de vencido naquele cliente nos 6 meses; o número da região e o do total são a soma dos vendedores.
+
+Comparação (média de 6 meses): os cartões e as tabelas comparam o mês com os 6 meses anteriores ao escolhido (menos,
+no começo do cache). Nessa média, todo % é o total dos 6 meses ÷ a venda dos 6 meses, e não a média dos % de cada mês;
+"a cada 100 entregas" e "valor médio por nota" também são total ÷ total. Valores em R$, notas e clientes são a média
+por mês (o total dos meses ÷ o número de meses; o cliente conta uma vez em cada mês em que aparece). Atenção: na
+página Inadimplência a média dos % é feita de outro jeito (média simples do % de cada fim de mês).
+
+Cortes de 6 meses: os cortes que precisam de volume (produto, segmento, frequência de visita, danificado por origem,
+clientes, clientes que repetem e reincidência) usam os 6 meses até o escolhido, com ele (menos, no começo do cache).
+
+Mês e datas: a página abre no mês da última venda que está no cache e deixa escolher qualquer mês desde o início dele.
+A devolução conta no mês da data de entrada; o brinde, no da data do brinde; a venda, no da data da venda. O selo
+"Mês fechado" aparece quando o dia da extração dos dados já passou do último dia do mês; antes disso é "Em andamento".
+Quando os meses mostrados começam antes do primeiro mês com troca por brinde no cache, a página avisa que o vencido e
+danificado de antes aparece menor do que foi.
+
+Região e acesso: a região é a da equipe do vendedor (Regras.grupo_conhecido): BA e Edir = BA; ES = ES; sem equipe
+(nem em Metas › Configurar › Vendedores, nem por supervisor da BA ou do ES no ERP) = Terceirizados; a equipe OCULTO
+fica fora para todo mundo. Venda ou devolução sem vendedor no ERP aparece como "Sem vendedor". O que cada pessoa vê
+vem da tela Usuários (bi/acesso.py): "todos" vê as três regiões; "só as equipes" vê os vendedores das equipes
+marcadas, nunca os Terceirizados; "só alguns" vê os vendedores da lista e, se a lista tem um vendedor sem equipe, ele
+e a região Terceirizados aparecem. Os filtros de região e de vendedor da página recortam dentro disso.
+
+Tabela de vendedores: uma linha por vendedor com venda ou com devolução no mês; a devolução é do vendedor da devolução
+ou do brinde, e a venda, do vendedor da venda (não é pela carteira do cliente). Traz a venda bruta, o Índice e a média
+dele nos 6 meses anteriores; da entrega, o % da venda, as notas e os erros de lançamento; do cliente, o % da venda, o
+vencido, os clientes com vencido e os reincidentes. Nos Terceirizados, quando 2 ou mais venderam sem nenhuma
+devolução, eles viram uma linha só ("Outros N sem devolução"); a venda deles continua nos totais. O total de cada
+região e o geral são refeitos com todos os vendedores (o cliente atendido por dois vendedores conta uma vez).
+
+Parecer — seções e erros de lançamento: o Parecer (bloco de cada vendedor e rankings) segue as regras do documento
+antigo. Entram as devoluções e as trocas por brinde do mês, nestas seções e nesta ordem: Cliente Ausente (motivo 6),
+Erro de Lançamento (1), Recusa do Cliente (2), Vencido (3 e 16, devolução + brinde), Danificado (4) e os tipos
+adicionais: Danificado – Problema na Produção (15), Brinde – Danificado no Cliente (12), na Logística (11) e Problema
+na Produção (10), Devolução Imprópria – Danificado no Cliente (14) e na Logística (13). Os erros internos
+(faturamento, expedição, logística e falta de mercadoria) e os outros motivos aparecem na página, mas não entram no
+Parecer. O vendedor só ganha bloco se tiver alguma seção com linha para mostrar. Nas três primeiras seções a tabela
+traz todos os clientes, com quantidade, valor e total. Nº de erros de lançamento no Parecer: os pares diferentes de
+data e cliente, como no documento (dois erros no mesmo dia para o mesmo cliente contam 1; no mesmo dia para 3
+clientes, 3). Na aba Na entrega o erro de lançamento é contado por nota de devolução, então os dois números podem ser
+diferentes.
+
+Parecer — limites por produto: nas seções por produto (Vencido, Danificado e os tipos adicionais) o cliente só aparece
+na tabela de um produto quando a quantidade dele (naquele vendedor e naquela seção) é igual ou maior que o limite do
+produto: 15 para Bebida Láctea 170g, 450fr, 800g, 500g Bandeja e 900g, Manteiga 200g e 500g, Requeijão Cremoso 180g,
+Requeijão Cremoso Mais Natural 200g e Requeijão Culinário Bisnaga 1,8kg; 10 para Manteiga a Granel 1kg; 5 para Queijo
+Parmesão Peça C 5kg; 4 para Queijo de Coalho 4kg, Queijo de Coalho 370g Palito, Queijo Minas Frescal Pote 340g e
+Queijo Parmesão Cunha; 3 para Queijo Prato 3kg; 1 para as mussarelas (Mais Vida 4kg, Muller 4kg e Fatiado, Mais
+Natural 4kg e Fatiado) e para qualquer produto fora da lista, que vem no fim com o nome do ERP. Os sabores de bebida
+láctea somam por tamanho.
+
+Parecer — abaixo do limite e % Devol.: o cliente abaixo do limite não aparece no bloco e não entra na linha "Total do
+produto", que soma só os clientes mostrados; ele conta nos rankings do Parecer e em todos os totais da página. O
+produto em que ninguém chega ao limite não aparece. Cada linha traz o faturamento bruto do cliente no mês (de todos
+os vendedores) e o "% Devol." = valor devolvido daquele produto ÷ esse faturamento.
+
+Parecer — clientes em alerta: no fim da seção Vencido de cada vendedor entra o cliente cujo vencido com aquele
+vendedor (todos os produtos somados, sem o limite por produto) tem volume de 100 ou mais, ou volume de 30 ou mais com
+valor igual ou maior que 20% do faturamento bruto dele no mês (de todos os vendedores). Sem faturamento no mês, só o
+volume de 100 conta.
+
+Parecer — rankings: todo PDF termina com um ranking por tipo de devolução, feito com todas as linhas do mês (sem o
+limite por produto) e com o acesso de quem baixa, mesmo no PDF de um vendedor só. São por vendedor, do maior valor
+para o menor, com volume e valor (o de erro de lançamento também com o nº de erros); os de recusa e de cliente
+ausente são por cliente, com o vendedor. Na aba Vendedores, o bloco e os rankings seguem os filtros de região e de
+vendedor da página. O arquivo bi/parecer_pdf.py só desenha estes dados: não faz conta.
+
+Arredondamento: a resposta da página sai com 4 casas decimais, o que dá R$ com centavos e % com duas casas (1,23%).
 """
 from __future__ import annotations
 
@@ -998,7 +1111,8 @@ class Devolucoes:
 
     # --- o Parecer -----------------------------------------------------------------------------
     def _parecer(self, i: int, filtro) -> dict:
-        """O bloco de cada vendedor com devolução no mês (regiões BA, ES e Terceirizados) e os rankings por tipo."""
+        """O bloco de cada vendedor com alguma seção do Parecer para mostrar no mês (regiões BA, ES e Terceirizados)
+        e os rankings por tipo."""
         de, ate = _inicio(i), _fim(i)
         mov = [m for m in self._linhas(de, ate, filtro) if m.motivo in SECAO_DO_MOTIVO]
         clientes = {m.cliente for m in mov}

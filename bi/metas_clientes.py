@@ -1,29 +1,57 @@
 """As listas de clientes que mostram o que dá para fazer para melhorar os números: nos cards das abas Metas ES, Metas BA e
 Metas Edir e no painel de desempenho da Gestão (Positivação, Atendimentos, Mussarela e Outras linhas).
 
-A base é sempre a carteira de hoje de cada vendedor: os clientes ativos, sem "PEDIDO BLOQUEADO" no nome (como no
-painel de desempenho).
+Base (a carteira de hoje):
+- a base é sempre a carteira de hoje de cada vendedor: os clientes que estão com ele no cadastro do ERP, ativos e sem
+  "PEDIDO BLOQUEADO" no nome (como no painel de desempenho). Não é a carteira da época da venda;
+- enquanto o cadastro detalhado dos clientes não chega do computador da empresa, a lista de não atendidos sai sem
+  área, cidade e segmento e pode trazer clientes inativos (ela avisa), e a lista do mix não abre.
 
-Página Metas (os vendedores e os meses da página: Calculadora.vendedores_da_visao):
-- Clientes não atendidos (card "Clientes atendidos"): os clientes da carteira com quem o próprio vendedor não teve nota
-  no mês. É a regra do card, que conta o cliente para o vendedor que fez a venda: quem comprou com outro vendedor
-  aparece, marcado com o nome dele. Com vários meses, entra quem passou pelo menos um deles sem comprar com o vendedor
-  (o card soma mês a mês).
-- Clientes que não compraram produtos indicados (card "Composição do faturamento"): os clientes da carteira com quem o
-  vendedor teve nota no período, com o que levaram (notas de qualquer vendedor) comparado ao mix ideal do segmento
-  (CRM › Configurar › Mix ideal, a mesma regra do CRM: um item vale com qualquer um dos seus produtos, "qualquer
-  mussarela" com qualquer produto da linha mussarela, e a equivalência de produtos das Metas vale). Só entra quem
-  deixou de levar algum item. Devolução não tira o item.
+Clientes não atendidos (página Metas, card "Clientes atendidos"):
+- os vendedores e os meses são os da página (Calculadora.vendedores_da_visao);
+- entram os clientes da carteira com quem o próprio vendedor não teve nota válida no mês. É a regra do card, que
+  conta o cliente para o vendedor que fez a venda: quem comprou com outro vendedor aparece, marcado com o nome dele;
+- com vários meses, entra quem passou pelo menos um deles sem comprar com o vendedor (o card soma mês a mês), e a
+  lista diz em quais meses;
+- o número do card pode ser diferente do resumo da lista: o card conta todo comprador para quem o vendedor vendeu,
+  esteja ou não na carteira dele hoje; a lista olha só a carteira de hoje;
+- "Compra média por mês": a venda bruta do cliente (sem descontar devolução, sem os produtos "não conta", com
+  qualquer vendedor) nos 6 meses antes do primeiro mês escolhido, sempre dividida por 6. A lista começa pela maior;
+- "Última compra": a última nota do cliente, com qualquer vendedor, e há quantos dias foi, contados até o dia da
+  cópia do banco.
 
-Painel de desempenho (os vendedores do quadro, o período e o mês dele: do_painel), cada lista com a conta da linha:
-- Positivação: a lista de não atendidos da página Metas, do dia 1º do mês até o fim do período.
+Clientes que não compraram produtos indicados (card "Composição do faturamento"):
+- entram os clientes da carteira com quem o próprio vendedor teve nota no período;
+- o que cada um levou no período (notas de qualquer vendedor) é comparado ao mix ideal do segmento dele (CRM ›
+  Configurar › Mix ideal). A regra do item é a mesma do CRM: um item vale com qualquer um dos seus produtos e
+  "Qualquer mussarela" vale com qualquer produto da linha mussarela do ERP. Aqui o que o cliente levou sai das notas;
+  no CRM, dos pedidos de venda;
+- "levou" um produto = a quantidade somada das notas do período é maior que zero. Devolução não tira o item;
+- a equivalência de produtos das Metas vale no que o cliente comprou (o produto antigo conta como o novo); o item do
+  mix é comparado pelo código que está cadastrado nele;
+- só entra quem deixou de levar algum item. Ficam fora o cliente sem segmento no cadastro e o de segmento sem mix
+  ideal (o resumo da lista diz quantos);
+- "Comprado no período": a venda bruta do cliente no período, com qualquer vendedor, sem os produtos "não conta";
+- a lista começa por quem deixou de levar mais itens e, no empate, por quem comprou mais.
+
+Listas do painel de desempenho: são as dos vendedores do quadro, no período e no mês dele (do_painel), cada lista
+com a conta da linha:
+- Positivação: a lista de não atendidos da página Metas, do dia 1º do mês até o fim do período;
 - Atendimentos: as visitas esperadas no período sem pedido no dia da rota, cliente a cliente, da mesma conta da linha
-  (Painel.atendimentos_clientes), com os pedidos que o cliente fez fora do dia da rota naquela semana.
-- Mussarela: os clientes do período (os que compraram com o vendedor e os esperados na rota, mesmo sem compra) cujo
-  segmento tem "Qualquer mussarela" no mix ideal e que não levaram mussarela. Levar mussarela é comprar um produto do
-  grupo mussarela da página Metas, o mesmo da linha Mussarela do painel.
-- Outras linhas: os mesmos clientes, com o mix ideal sem o item da mussarela (a lista do card da página Metas).
-Cada cliente traz o potencial do mês (a média do que comprou nos 2 meses fechados antes, a conta da meta do dia).
+  (Painel.atendimentos_clientes), com os pedidos que o cliente fez fora do dia da rota naquela semana (de domingo a
+  sábado);
+- Mussarela: os clientes do período (os da carteira que compraram com o vendedor e os esperados na rota, mesmo sem
+  compra) cujo segmento tem "Qualquer mussarela" no mix ideal e que não levaram mussarela, com qualquer vendedor.
+  Levar mussarela é comprar um produto do grupo mussarela da página Metas, o mesmo da linha Mussarela do painel;
+- Outras linhas: os mesmos clientes, com o mix ideal sem o item da mussarela (a lista do card da página Metas);
+- nessas duas, o cliente sem nota do vendedor, mas com pedido de venda no período, aparece marcado: o que ele levou só
+  conta depois da nota.
+
+Potencial do mês:
+- cada cliente das listas do painel traz o potencial do mês: a média do que comprou nos 2 meses fechados antes do mês
+  do período (venda − devolução que desconta, sem os produtos "não conta", com qualquer vendedor), sempre dividida
+  por 2; resultado negativo vira zero. É a conta da meta do dia (bi/desempenho.py);
+- as listas do painel começam pelo maior potencial.
 """
 from __future__ import annotations
 

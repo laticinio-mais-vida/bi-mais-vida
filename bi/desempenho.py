@@ -1,40 +1,146 @@
-"""Painel de desempenho da equipe (página Gestão, abaixo da Equipe): o período (um dia ou uma semana) e o mês de cada
-vendedor da região contra as metas. Veio do Painel Comercial (painel-mais-vida), com as contas do bi-mais-vida.
+"""Painel de desempenho da equipe (página Gestão): o dia ou a semana e o mês de cada vendedor contra as metas.
 
-Período (filtro com atalhos):
-- ultimo_dia: o último dia útil antes de hoje, pelo calendário da região (o padrão);
-- semana: a semana anterior já fechada, de segunda a domingo;
-- hoje: até a última cópia do banco (primeiro horário, 10h, 12h e 15h).
-Os números do período somam os dias dele; os do mês vão do dia 1º até o fim do período (o mês do fim).
+Quadro do dia e do mês: o quadro tem uma coluna por vendedor da equipe do mês, que a página Gestão monta (em regra,
+os vendedores da região com meta no mês), com a nota geral e 9 linhas. O período é escolhido no filtro: "Último dia
+fechado" (o padrão: o último dia antes de hoje com expediente no calendário da região; o sábado conta se as
+Configurações derem peso a ele), "Última semana" (a semana anterior, de segunda a domingo) ou "Hoje" (o dia de hoje,
+com o que já chegou na última cópia do banco). Quatro linhas são do período e somam os dias dele: Atendimentos,
+Faturamento, Mussarela e Outras linhas.
+Cinco são do mês em que o período termina, do dia 1º até o fim do período: Positivação, Ticket médio, Frequência,
+Efetividade e % Troca. Em cada linha, % = realizado ÷ meta; sem meta, a linha fica "sem meta"; sem realizado, "sem
+dados". Faturamento, mussarela e outras linhas são o realizado da página Metas: a venda menos a devolução que
+desconta, sem os produtos "não conta", pelo vendedor e pela data da nota (a devolução, pela data de entrada). No
+destaque do alto, o faturamento e a meta da equipe são a soma dos vendedores do quadro (periodo, Painel.montar).
 
-Indicadores de cada vendedor:
-- faturamento, mussarela e outras linhas: o realizado da página Metas (Calculadora.movimento_diario), pelo vendedor
-  da nota. A meta do período é a soma da expectativa de cada dia (abaixo); a de mussarela e a de outras, a expectativa
-  × a parte delas na meta do mês. No BA (meta por volume, sem mussarela e outras em R$ na planilha), a meta de cada uma
-  é o volume da METAS PRODUTOS × o preço médio do próprio vendedor no mês anterior (faturamento bruto ÷ volume; sem
-  venda dele do produto nesse mês, o preço da região), ajustada para as duas somarem a meta de faturamento.
-- atendimentos: clientes com pedido na rota do dia ÷ visitas esperadas no dia, com a regra da efetividade (semanal
-  sempre; quinzenal sem compra nos 7 dias antes; mensal sem compra nos 21 dias antes; na área de vários dias, uma
-  visita por semana, que conta no dia do pedido ou, sem pedido, no último dia marcado), pelo vendedor da carteira.
-- efetividade acumulada do mês: a das campanhas (indicadores._efetividade: a média da efetividade de cada dia; na
-  área de vários dias, a semana conta num dia só, o último marcado), meta de 100%.
-- frequência: a das campanhas (semanas com compra ÷ clientes positivados, pelo vendedor da nota). A meta: as compras
-  esperadas de cada um desses clientes no mês inteiro, atendido dentro da periodicidade (compras_esperadas), em média.
-- positivação: clientes distintos com nota no mês, pelo vendedor da nota (a da página Metas) × META CLIENTE.
-- ticket médio: a venda média da página Metas (faturamento ÷ clientes) × meta de faturamento ÷ META CLIENTE.
-- % troca: devoluções e brindes de vencido e danificado ÷ faturamento bruto da carteira (pelo dono do cliente), com
-  teto de 1,5% (atenção acima de 1,0%). Vencido e danificado saem do nome do motivo (motivos_de_troca).
+Meta de venda do dia (expectativa): a meta de faturamento do período é a soma da meta de cada dia dele. A meta de um
+dia sai do saldo do mês: saldo = meta do mês − faturado no mês até a véspera − pedidos de venda em aberto.
+- Com saldo: a parte do dia = saldo × potencial do dia ÷ potencial dos dias que ainda restam no mês (contando o
+  próprio dia); a meta é essa parte, mas nunca menos que o potencial normal do dia.
+- Meta do mês já batida (saldo zero ou negativo): a meta do dia é o potencial normal do dia.
+- Dia sem cliente programado, havendo outros dias com potencial pela frente: meta zero.
+- Nenhum dia com potencial pela frente e ainda com saldo: o saldo é dividido pelos dias úteis que restam, pelo peso
+  de cada dia.
+- Vendedor sem meta no mês: sem meta.
+Exemplo: saldo de R$ 30.000, potencial de hoje R$ 2.000 e potencial de hoje até o fim do mês R$ 20.000: 30.000 ×
+2.000 ÷ 20.000 = R$ 3.000. Com saldo de R$ 10.000, a parte seria R$ 1.000, menor que o potencial: vale R$ 2.000. A
+página Metas mostra essa mesma meta do dia (expectativa, Painel.expectativa_do_dia).
 
-Expectativa diária (a meta do dia, expectativa()):
-1. Potencial do cliente: a média do que ele comprou nos 2 meses fechados antes do mês (a venda menos a devolução que
-   desconta, de qualquer vendedor). Entram os clientes ativos da carteira atual do vendedor (sem "PEDIDO BLOQUEADO").
-2. O potencial de cada cliente é dividido igualmente entre os dias de atendimento dele no mês (os dias da área em
-   areas_atendimento, menos os feriados). O potencial do dia é a soma do que cai nele.
-3. Saldo = meta do mês − faturado no mês até a véspera − pedidos de venda em aberto (feitos no mês, há menos de 8
-   dias, sem nota e não cancelados).
-4. Com saldo: a parte do dia no saldo (pelo potencial dele entre os dias que restam), nunca abaixo do potencial normal
-   do dia. Meta batida (sem saldo): o potencial normal do dia. Sem dia de atendimento pela frente e ainda com saldo: o
-   saldo dividido pelos dias úteis que restam.
+Pedidos em aberto no saldo: entram os pedidos de venda do vendedor do pedido, não cancelados e ainda sem nota, feitos
+no mesmo mês e nos 7 dias antes do dia (há menos de 8 dias; os 8 dias são fixos no código). Vale o que está em aberto
+na última cópia do banco, não o que estava em aberto naquele dia: por isso a meta de um dia que já passou pode mudar
+depois, quando um pedido vira nota. Enquanto os pedidos um a um não chegam do computador da empresa, o saldo conta só
+o faturado (sai um aviso) (Painel.abertos, _abertos_em).
+
+Potencial do cliente: é a média mensal do que o cliente comprou nos 2 meses fechados antes do mês (2 meses, fixo no
+código): a venda menos a devolução que desconta, sem os produtos "não conta", com qualquer vendedor, só de comprador
+do tipo CLIENTE; se der negativo, vale zero. Entram os clientes que estão hoje na carteira do vendedor, ativos e sem
+"PEDIDO BLOQUEADO" no nome. O potencial de cada cliente é dividido em partes iguais entre os dias de atendimento dele
+no mês: os dias da semana marcados para a área dele em Gestão › Configurar, menos os feriados da região. O potencial
+do dia é a soma das partes que caem nele. Essa divisão não olha a frequência de compra: o cliente quinzenal ou mensal
+também é repartido por todos os dias da área. Cliente de área sem dia de atendimento fica fora do potencial (a ficha
+do vendedor mostra quantos estão "sem dia") (potenciais, carteira, dias_da_area, plano).
+
+Atendimentos: clientes com pedido na rota do dia ÷ clientes esperados no dia, pelo vendedor da carteira de hoje. Na
+semana, soma dos dias ÷ soma dos dias. Conta clientes, não pedidos: cada cliente uma vez por dia. As visitas
+esperadas seguem a regra da efetividade das campanhas (bi/indicadores.py): cliente ativo, sem "PEDIDO BLOQUEADO", de
+área com dia marcado; o semanal toda semana; o quinzenal só se não teve pedido nos 7 dias antes; o mensal, nos 21
+dias antes (7 e 21 fixos); sem frequência no cadastro conta como semanal; quem não estava previsto e pede no dia
+marcado entra como esperado e atendido. Só vale pedido de venda não cancelado feito num dia marcado para a área do
+cliente. Na área com mais de um dia, o cliente é esperado uma vez por semana (de domingo a sábado): o atendido conta
+no primeiro dia marcado em que pediu; o não atendido só aparece no último dia marcado da semana. Assim, nos primeiros
+dias da semana essa área mostra só atendidos, e todos os que faltaram caem no último dia. Pedido na rota de cliente
+inativo ou bloqueado conta como atendido sem estar entre os esperados (o número pode passar dos esperados). Sem
+nenhum cliente esperado, a linha fica "sem meta".
+
+Efetividade do mês: é a efetividade das campanhas, do dia 1º até o fim do período, sem filtro: a média da efetividade
+de cada dia (pedidos de venda na rota do dia ÷ visitas esperadas no dia; conta pedidos, não clientes), pelo vendedor
+da carteira de hoje. Na área com mais de um dia, a semana conta como um dia só, no último dia marcado, e a semana
+cujo último dia marcado ainda não chegou fica fora. A meta é 100% (fixa no código). Os pedidos e as visitas mostrados
+no cartão somam os dias e, divididos, não dão a média.
+
+Feriado e rota adiantada (atendimentos e efetividade): os atendimentos e a efetividade não descontam feriado: o dia
+de atendimento que cai num feriado entra com os clientes esperados dele, como um dia comum. Já a meta de venda do dia
+e a meta da frequência descontam: nessas duas contas o feriado não é dia de atendimento. O "Último dia fechado" nunca
+é um feriado (ele volta até um dia com expediente), então o feriado aparece na "Última semana" e na efetividade do
+mês. Rota adiantada ou atrasada: o pedido feito fora do dia marcado para a área não conta como atendimento; o cliente
+semanal continua esperado no dia marcado e fica como não atendido; o quinzenal e o mensal que pediram antes deixam de
+ser esperados naquela semana (o pedido conta como compra nos 7 ou 21 dias antes). Essas duas situações explicam
+atendimentos e efetividade mais baixos em semana de feriado.
+
+Positivação e ticket médio: positivação = clientes diferentes com nota no mês (do dia 1º até o fim do período), pelo
+vendedor da nota, contra a META CLIENTE do mês. É a conta da página Metas: vale qualquer nota, de qualquer tipo de
+comprador e de qualquer produto. A positivação das campanhas é mais restrita (só comprador do tipo CLIENTE com
+produto que conta), e os dois números podem diferir. Ticket médio do mês = faturamento do mês ÷ esses clientes; a
+meta é a meta de faturamento ÷ a META CLIENTE. Na tabela da meta de venda diária há também o ticket do período:
+faturamento do período ÷ clientes com nota no período; a meta dele é a meta de venda do período ÷ clientes esperados
+nos atendimentos do período.
+
+Frequência: o realizado é a frequência das campanhas no mês, do dia 1º até o fim do período: semanas com compra,
+somadas cliente a cliente, ÷ clientes que compraram (nota de comprador do tipo CLIENTE, produto que conta, pelo
+vendedor da nota; semana de domingo a sábado). A meta é a média das compras esperadas, no mês inteiro, desses mesmos
+clientes, se cada um for atendido dentro da frequência dele, partindo da última compra antes do mês:
+- semanal (ou sem frequência no cadastro): uma compra por semana que tenha dia de atendimento; a primeira semana não
+  conta se ele já comprou no pedaço dela que ficou no mês anterior;
+- quinzenal: uma a cada 2 semanas; mensal: uma a cada 4 semanas (espera-se compra na semana sem compra nos 7 ou 21
+  dias antes do dia de atendimento; cada compra esperada conta como feita para a seguinte).
+Os dias de atendimento são os da área do cliente no mês, menos os feriados; na área com mais de um dia, vale o
+primeiro dia de cada semana. Cliente de área sem dia de atendimento fica fora da meta, mas continua no realizado. O
+realizado vai só até o fim do período, e a meta é do mês inteiro (Painel.frequencia, compras_esperadas).
+
+% de troca: (devoluções + brindes de vencido e de danificado) ÷ faturamento bruto da carteira, no mês, do dia 1º até
+o fim do período. Conta para o dono do cliente (o vendedor da carteira de hoje); sem dono, ou quando o comprador não
+é do tipo CLIENTE, para o vendedor da nota, da devolução ou do brinde. Vencido e danificado saem do nome do motivo:
+contém "VENCID" ou "DANIFICAD" e não começa com "PERDA". Entram as devoluções não canceladas, pela data de entrada,
+descontem ou não do faturamento, e os brindes com esses motivos. O faturamento bruto é toda a venda da carteira, sem
+descontar devolução e incluindo os produtos "não conta". É um indicador invertido, com teto de 1,5% e atenção acima
+de 1,0% (fixos no código): verde até 1,0%, amarelo até 1,5%, vermelho acima. O % mostrado ao lado é quanto do teto
+foi usado (troca ÷ 1,5%). Sem faturamento bruto no mês, fica "sem dados". Enquanto os brindes não chegam do
+computador da empresa, conta só as devoluções (sai um aviso) (Painel.troca, motivos_de_troca).
+
+Mussarela e outras: o realizado é o faturamento separado pelo grupo do produto (mussarela ou outras linhas). A meta
+do período de cada uma é a meta de venda do dia × a parte dela na meta do mês (meta de mussarela ÷ meta de
+faturamento). A meta do mês vem da planilha de metas quando ela traz mussarela e outras em R$. Quando as duas estão
+vazias (o caso da BA, que tem meta por volume), a meta de cada uma é o volume de cada produto na METAS PRODUTOS × o
+preço médio do próprio vendedor no mês anterior (faturamento bruto ÷ quantidade); se ele não vendeu o produto nesse
+mês, o preço médio da região; no fim, as duas são ajustadas na mesma proporção para somarem a meta de faturamento.
+Produto sem preço do vendedor e da região fica fora dessa divisão (sai um aviso), e produto "não conta" também. Sem
+volume na planilha, ou sem meta de faturamento, não há meta separada de mussarela e de outras (Painel.metas_linhas).
+
+Nota geral: é a média do % de atingimento das 9 linhas do quadro. Cada linha conta no máximo 150% (fixo no código).
+A troca entra invertida: conta o quanto do teto sobrou, 1 − (troca ÷ 1,5%), nunca menos que zero; assim, troca zero
+vale 100% e troca no teto ou acima vale 0%. Linha sem meta ou sem dados fica fora da média. Exemplo: positivação 90%,
+atendimentos 100%, faturamento 160% (conta 150%), mussarela 80%, outras 120%, ticket 100%, frequência 70%,
+efetividade 85% e troca de 0,9% (usou 60% do teto, conta 40%): (90 + 100 + 150 + 80 + 120 + 100 + 70 + 85 + 40) ÷ 9
+= 92,8%. Repare que uma troca "verde" (0,9%) entra na nota como 40% (nota_geral).
+
+Cores: verde = 100% da meta ou mais ("meta batida"); amarelo = de 90% a menos de 100% ("atenção"); vermelho = menos
+de 90% (100% e 90% fixos no código). Na troca é o contrário: verde até 1,0%, amarelo até 1,5%, vermelho acima. A nota
+geral usa as mesmas faixas de 100% e 90%. Neste painel não há ritmo: nas linhas do mês, o realizado até o fim do
+período é comparado com a meta do mês inteiro (bloco, FAIXAS, TROCA).
+
+Evolução mensal: mostra os últimos 12 meses (fixo no código), contando o mês de hoje, da equipe da região (em cada
+mês, os vendedores com meta naquele mês) ou de um vendedor. Atingimento = faturamento ÷ meta do mês. No mês em
+andamento vale a projeção: faturamento ÷ dias úteis passados × dias úteis do mês, com os dias passados contados até a
+data dos dados (o último dia com venda na cópia do banco), que inclui o dia da cópia quando ela já traz notas desse
+dia; a página Metas conta até o dia útil antes da cópia, por isso a projeção pode ser diferente da de lá no mesmo
+dia. Positivação = clientes diferentes com nota no mês (na equipe, sem repetir cliente) ÷ soma da META CLIENTE.
+Frequência = semanas com compra ÷ clientes que compraram. % de troca e ticket médio (faturamento ÷ clientes com nota)
+seguem as contas acima, no mês inteiro (Painel.evolucao).
+
+Faturamento por segmento (pizza): é o faturamento da página Metas de cada mês repartido pelo segmento que o cliente
+tem hoje no cadastro, em cinco grupos, pela palavra que aparece no nome do segmento, nesta ordem: REDES
+(supermercado); PADARIAS (padaria); MERCADO (mercearia, mercado, açougue, atacado); FOOD (restaurante, lanchonete,
+cafeteria, pizzaria, pastelaria, hamburgueria, hotel, pousada, buffet, fábrica de doce, fábrica de salgado, hospital,
+prefeitura, churrascaria); OUTROS (todo o resto, o cliente sem segmento e a venda a quem não é do tipo CLIENTE)
+(segmento_do_painel, Painel.segmentos).
+
+Números fixos e de onde vêm os outros: são fixos no código os 2 meses do potencial, os 8 dias do pedido em aberto, os
+7 e os 21 dias do quinzenal e do mensal, a meta de 100% da efetividade, o teto de 1,5% e a atenção de 1,0% da troca,
+o verde em 100% e o amarelo em 90%, o teto de 150% por linha na nota geral e os 12 meses da evolução. Vêm da planilha
+de metas a meta de faturamento, de mussarela, de outras e a META CLIENTE de cada vendedor no mês, e da METAS PRODUTOS
+o volume por produto. Vêm de Gestão › Configurar os dias de atendimento de cada área. Vêm do cadastro do ERP a
+carteira, a área, o segmento e a frequência de compra (Rede) de cada cliente. Vêm de Configurações os feriados
+locais, o peso do sábado, os produtos "não conta" e os motivos de devolução que descontam.
 """
 from __future__ import annotations
 
@@ -483,7 +589,8 @@ class Painel:
 
     # --- a expectativa de um dia -------------------------------------------------------------
     def _abertos_em(self, abertos: dict, vid: int, d: dt.date) -> float:
-        """Os pedidos em aberto do vendedor no começo do dia d: feitos no mês, há menos de 8 dias."""
+        """Os pedidos em aberto do vendedor que entram no saldo do dia d: feitos no mês e nos 7 dias antes de d (há
+        menos de 8 dias). São os que estão em aberto na cópia de agora (abertos()), também quando d já passou."""
         desde = max(_mes(d), d - dt.timedelta(days=DIAS_PEDIDO_ABERTO - 1))
         return sum(t for dd, t in abertos.get(vid, {}).items() if desde <= dd < d)
 
@@ -632,10 +739,11 @@ class Painel:
 
     def evolucao(self, meses: list[dt.date], time_do_mes: dict[dt.date, list[int]], data_ref: dt.date | None) -> list[dict]:
         """Os últimos meses da equipe (ou de um vendedor), um a um, com as regras da página Metas: faturamento contra a
-        meta (o mês em andamento também projetado pelo ritmo dos dias úteis), positivação (clientes distintos com
-        nota ÷ META CLIENTE), frequência (semanas com compra ÷ clientes positivados), % de troca (vencido + danificado
-        ÷ bruto da carteira), ticket médio (faturamento ÷ clientes) e o faturamento por segmento. time_do_mes: os
-        vendedores que entram em cada mês (os com meta naquele mês; um vendedor só, todos os meses)."""
+        meta (o mês em andamento também projetado pelo ritmo dos dias úteis, contados até data_ref, a data dos dados, e
+        não até o dia útil antes da cópia, como na página Metas), positivação (clientes distintos com nota ÷ META
+        CLIENTE), frequência (semanas com compra ÷ clientes positivados), % de troca (vencido + danificado ÷ bruto da
+        carteira), ticket médio (faturamento ÷ clientes) e o faturamento por segmento. time_do_mes: os vendedores que
+        entram em cada mês (os com meta naquele mês; um vendedor só, todos os meses)."""
         todos = sorted({v for ids in time_do_mes.values() for v in ids})
         if not meses or not todos:
             return []
