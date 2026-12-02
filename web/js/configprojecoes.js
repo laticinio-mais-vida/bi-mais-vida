@@ -171,7 +171,7 @@ function desenharVendedores() {
   el.innerHTML = lista.map((v, i) => {
     const on = pag.has(v.id);
     const antigo = !v.ultima_venda || new Date(v.ultima_venda + "T12:00") < limite;
-    const detalhe = [`código ${v.id}`, v.nome_erp && v.nome_erp.toLowerCase() !== v.nome.toLowerCase() ? `ERP: ${v.nome_erp}` : "",
+    const detalhe = [`código ${v.id}`,
       v.supervisor ? `sup. ${v.supervisor}` : "", v.inativo ? "inativo no ERP" : ""].filter(Boolean).join(" · ");
     const nota = !v.padrao ? "fora das equipes: só entra se marcar" : "";
     return `<div class="cp-vend ${on ? "" : "desligado"} ${antigo ? "antigo" : ""} ${on !== ori.has(v.id) ? "alterado" : ""}" style="--i:${i}">

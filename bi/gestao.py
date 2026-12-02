@@ -1618,15 +1618,16 @@ class Gestao:
         if not texto:
             raise ValueError("diga o vendedor: o código ou o nome")
         catalogo = {v["id"]: v["nome"] for v in self._catalogo(k)}
+        nomes = self.calc.nomes_vendedores()
         for m in self.calc.metas.dados():
-            catalogo.setdefault(m["id_vendedor"], m["vendedor"])
+            catalogo.setdefault(m["id_vendedor"], nomes.get(m["id_vendedor"]) or m["vendedor"])
         if texto.isdigit():
             vid = int(texto)
             nome = catalogo.get(vid) or k.nomes([vid]).get(vid, (None,))[0]
             if not nome:
                 raise ValueError(f"nenhum vendedor com o código {vid}")
             return vid, nome
-        # procura no nome da página e no do ERP ("Ricardo" e "RICARDO - EU"): "ricardo eu" acha os dois juntos
+        # procura no nome da página e no do ERP ("RICARDO - EU"): "ricardo eu" acha os dois juntos
         erp = dict(self.calc.cache.consulta("SELECT id, nome FROM vendedores"))
         partes = _chave(texto).replace("-", " ").split()
 

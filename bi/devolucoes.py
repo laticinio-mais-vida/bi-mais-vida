@@ -13,7 +13,7 @@ descrição de cada uma (DESCRICOES).
 
 A página não depende das outras nem das Configurações das metas: os motivos são fixos aqui, a devolução cancelada nunca
 conta e cada produto fica com o código do ERP. De fora vem só a equipe de cada vendedor, para a região (a mesma do
-Parecer), e o nome curto dele.
+Parecer), e o nome dele (o do cadastro do ERP).
 
 O que entra:
 - devoluções de cliente do cadastro (tipocliente CLIENTE), pela data de entrada e pelo vendedor da devolução, nota a
@@ -49,7 +49,7 @@ import re
 from collections import defaultdict, namedtuple
 
 from . import parecer_pdf
-from .metas import MESES, Calculadora, nome_bonito
+from .metas import MESES, Calculadora, nome_bonito, nome_vendedor
 from .sugestao import curto_mes, indice, ler_mes, rotulo_mes, texto_mes
 
 ABAS = ("resumo", "entrega", "cliente", "vendedores")
@@ -336,7 +336,7 @@ def _principal(valores: dict) -> int | None:
 # --- a página -------------------------------------------------------------------------------
 class Devolucoes:
     def __init__(self, calc: Calculadora, nomes_vendedores):
-        """nomes_vendedores: função que devolve {id: nome curto} (o da planilha de metas; a mesma das Premiações)."""
+        """nomes_vendedores: função que devolve {id: nome} (o do cadastro do ERP; a mesma das Premiações)."""
         self.calc = calc
         self.nomes = nomes_vendedores
 
@@ -510,8 +510,8 @@ class Devolucoes:
                     f"SELECT id, nome, linha, unidade FROM produtos WHERE id IN ({','.join('?' * len(ids))})", ids)}
 
     def _nomes_curtos(self) -> dict[int, str]:
-        """O nome de cada vendedor na página e no nome do arquivo: o da planilha de metas; sem ele, o do ERP."""
-        nomes = {vid: nome_bonito(n) for vid, n in self.calc.nomes_erp().items() if n}
+        """O nome de cada vendedor na página e no nome do arquivo: o do cadastro do ERP (nomes_vendedores)."""
+        nomes = {vid: n for vid, nome in self.calc.nomes_erp().items() if (n := nome_vendedor(nome))}
         nomes.update(self.nomes() or {})
         return nomes
 

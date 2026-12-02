@@ -30,7 +30,7 @@ from collections import defaultdict, namedtuple
 from .credito import TOLERANCIA, dias_prazo
 from .devolucoes import NOME_REGIAO, REGIOES, Devolucoes, regiao_do_grupo
 from .manejo import nome_erp
-from .metas import Calculadora, nome_bonito
+from .metas import Calculadora, nome_bonito, nome_vendedor
 from .sugestao import curto_mes, indice, rotulo_mes, texto_mes
 
 ABAS = ("geral", "cobranca", "vendedores", "pagamento")
@@ -176,7 +176,7 @@ def _primeiro_nome(nome: str | None) -> str:
 # --- a página -------------------------------------------------------------------------------
 class Inadimplencia:
     def __init__(self, calc: Calculadora, nomes_vendedores):
-        """nomes_vendedores: função que devolve {id: nome curto} (o da planilha de metas; a mesma das Devoluções)."""
+        """nomes_vendedores: função que devolve {id: nome} (o do cadastro do ERP; a mesma das Devoluções)."""
         self.calc = calc
         self.nomes = nomes_vendedores
 
@@ -231,7 +231,8 @@ class Inadimplencia:
             f"FROM titulos_receber t{junta} LEFT JOIN clientes c ON c.id = t.id_cliente")
 
     def _nomes_curtos(self) -> dict[int, str]:
-        nomes = {vid: nome_bonito(n) for vid, n in self.calc.nomes_erp().items() if n}
+        """O nome de cada vendedor: o do cadastro do ERP (nomes_vendedores)."""
+        nomes = {vid: n for vid, nome in self.calc.nomes_erp().items() if (n := nome_vendedor(nome))}
         nomes.update(self.nomes() or {})
         return nomes
 

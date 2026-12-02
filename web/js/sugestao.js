@@ -201,7 +201,7 @@ function preencherFiltros(d) {
   // no BA, as equipes BA e Edir viram grupos (marcar o grupo marca a equipe toda); no ES, uma lista só
   const equipes = [...new Set(op.vendedores.map((v) => v.equipe))];
   const nomeEquipe = (e) => `Equipe ${e === "EDIR" ? "Edir" : e}`;
-  itensV = op.vendedores.map((v) => ({ id: v.id, nome: v.nome, grupo: v.equipe, detalhe: `código ${v.id}` }));
+  itensV = op.vendedores.map((v) => ({ id: v.id, nome: v.nome, grupo: v.equipe }));
   filtroV.definir(itensV, escolhidos(d), equipes.map((e) => ({ id: e, nome: equipes.length > 1 ? nomeEquipe(e) : "" })));
   document.getElementById("s-area").innerHTML = `<option value="">Todas as áreas</option>` +
     op.areas.map((a) => `<option value="${a.id}"${a.id === d.filtros.area ? " selected" : ""}>${esc(a.nome)}</option>`).join("");

@@ -475,6 +475,13 @@ class CapasCredito:
         return dt.date.today()
 
     # --- o formulário ---------------------------------------------------------------------
+    def _nomes_vendedores(self) -> dict[int, str]:
+        """{vendedor: o nome de hoje} ({} com o cache ainda sendo preparado: as capas ficam com o nome guardado)."""
+        try:
+            return self.credito.nomes_vendedores() if self.credito.cache.pronto() else {}
+        except RuntimeError:  # o cache fechou no meio (uma cópia nova chegando)
+            return {}
+
     def vendedores(self, permitidos) -> list[dict]:
         """Os vendedores ativos do acesso (None = todos), com o nome de sempre."""
         nomes = self.credito.nomes_vendedores()
@@ -707,8 +714,9 @@ class CapasCredito:
         return {**self.serasa._item(s, usuario, validade, hoje), "pode_excluir": False,
                 "idade_na_capa": idade, "desatualizado_na_capa": idade > validade}
 
-    def _item(self, d: dict, usuario: dict, validade: int, hoje: dt.date) -> dict:
-        """Uma capa registrada para a página. validade: a dos dados do Serasa (dias); hoje: a data de hoje."""
+    def _item(self, d: dict, usuario: dict, validade: int, hoje: dt.date, nomes: dict[int, str]) -> dict:
+        """Uma capa registrada para a página. validade: a dos dados do Serasa (dias); hoje: a data de hoje. nomes: os
+        nomes dos vendedores de hoje (o do cadastro do ERP); o guardado na capa fica para quem não está mais nele."""
         ind = d["indicacao"]
         return {
             "id": d["id"], "tipo": d["tipo"], "tipo_nome": TIPOS[d["tipo"]], "id_cliente": d["id_cliente"],
@@ -718,7 +726,8 @@ class CapasCredito:
             "editada_em": hora(d["editada_em"]), "editada_por": (d["editada_por_nome"] or "usuário excluído")
             if d["editada_em"] else None,
             "cliente": d["cliente"], "cnpj": cnpj_formatado(d["cnpj"]), "razao_social": d["razao_social"],
-            "id_vendedor": d["id_vendedor"], "vendedor": d["vendedor"], "porte": d["porte"],
+            "id_vendedor": d["id_vendedor"], "vendedor": nomes.get(d["id_vendedor"]) or d["vendedor"],
+            "porte": d["porte"],
             "porte_nome": PORTES[d["porte"]]["nome"],
             "pontos": d["pontos"], "faixa": d["faixa"], "faixa_rotulo": FAIXAS[d["faixa"]]["rotulo"], "indicacao": ind,
             "limite_antes": d["limite_antes"], "prazo_antes": d["prazo_antes"],
@@ -766,8 +775,9 @@ class CapasCredito:
         por_cnpj = self.credito.clientes_dos_cnpjs([d["cnpj"] for d in linhas if d["tipo"] == "cadastro"])
         por_id = self.credito.clientes_por_id([d["id_cliente"] for d in linhas if d["id_cliente"]])
         itens, validade, hoje = [], self.serasa.validade(), dt.date.today()
+        nomes = self._nomes_vendedores()
         for d in linhas:
-            x = self._item(d, usuario, validade, hoje)
+            x = self._item(d, usuario, validade, hoje, nomes)
             if d["tipo"] == "reanalise":
                 c = por_id.get(d["id_cliente"])
                 x["erp"] = self._erp(d, c) if c else {"situacao": "fora_do_erp"}
@@ -795,8 +805,8 @@ class CapasCredito:
         if not linhas:
             return []
         dele = self.credito.clientes_por_id([cliente]).get(cliente)
-        validade, hoje = self.serasa.validade(), dt.date.today()
-        return [{**self._item(d, usuario, validade, hoje), **({"erp": self._erp(d, dele)} if dele else {})}
+        validade, hoje, nomes = self.serasa.validade(), dt.date.today(), self._nomes_vendedores()
+        return [{**self._item(d, usuario, validade, hoje, nomes), **({"erp": self._erp(d, dele)} if dele else {})}
                 for d in linhas]
 
     def ultima_em(self, con, cliente: int, cnpj: str | None, antes: dt.datetime | None = None,

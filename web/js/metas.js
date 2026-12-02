@@ -143,10 +143,7 @@ function preencherPeriodo() {
 }
 
 function preencherVendedores(lista) {
-  filtroV.definir(lista.map((v) => ({
-    id: v.id, nome: v.nome,
-    detalhe: `código ${v.id}${v.nome_erp && v.nome_erp.toLowerCase() !== v.nome.toLowerCase() ? ` · ERP: ${v.nome_erp}` : ""}`,
-  })), estado.vendedores);
+  filtroV.definir(lista.map((v) => ({ id: v.id, nome: v.nome })), estado.vendedores);
 }
 
 // Clique num vendedor (ranking, tabela, cartões): mostra só ele; de novo, volta para todos.

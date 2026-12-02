@@ -32,7 +32,7 @@ import numpy as np
 
 from .calendario import REGIOES
 from .configuracao import SUPERVISOR_GRUPO, RegrasNoBanco
-from .metas import MESES, Calculadora, nome_bonito
+from .metas import MESES, Calculadora
 
 HORIZONTE = 6            # meses projetados depois do mês em andamento
 JANELA_TENDENCIA = 12    # meses da reta de tendência
@@ -173,14 +173,8 @@ class Projetor:
         return linhas
 
     def _nomes_vendedores(self) -> dict[int, str]:
-        """Nome da planilha de metas mais recente; quem não está nela fica com o nome do ERP."""
-        nomes = {vid: nome_bonito(n) for vid, n in self.calc.nomes_erp().items() if n}
-        ultimo: dict[int, dt.date] = {}
-        for m in self.calc.metas.dados() + self.calc.metas_produtos.dados():
-            if m["id_vendedor"] not in ultimo or m["mes"] >= ultimo[m["id_vendedor"]]:
-                ultimo[m["id_vendedor"]] = m["mes"]
-                nomes[m["id_vendedor"]] = nome_bonito(m["vendedor"])
-        return nomes
+        """{código: nome} dos vendedores em todo o painel: o do cadastro do ERP (Calculadora.nomes_vendedores)."""
+        return self.calc.nomes_vendedores()
 
     def calcular(self, vendedores: list[int] | None = None, produtos: list[int] | None = None,
                  permitidos: set[int] | None = None, equipes: set[str] | None = None) -> dict:

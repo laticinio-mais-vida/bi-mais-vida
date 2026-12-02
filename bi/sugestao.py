@@ -353,8 +353,8 @@ class _Soma:
 class Sugestao:
     def __init__(self, calc: Calculadora, config, areas, nomes, aprovadas=None, ajustes=None):
         """config: ConfigSugestao (ou algo com atual()). areas: função que devolve os dias de atendimento das áreas
-        ({id_area: [dias ISO]}, bi/gestao.py). nomes: função com {id_vendedor: nome} (o da planilha de metas mais
-        recente, senão o do ERP). aprovadas: MetasAprovadas (bi/aprovacao.py), para a aba de aprovação. ajustes:
+        ({id_area: [dias ISO]}, bi/gestao.py). nomes: função com {id_vendedor: nome} (o do cadastro do ERP,
+        Calculadora.nomes_vendedores). aprovadas: MetasAprovadas (bi/aprovacao.py), para a aba de aprovação. ajustes:
         AjustesVolume (bi/ajustes.py), os ajustes de volume da página (None = só a fórmula)."""
         self.calc = calc
         self.config = config
@@ -1115,7 +1115,7 @@ class Sugestao:
                                  f"{curto_mes(i_meta)} (sem venda no mês base ou área sem faturamento)")
             # "formula" para bi/ajustes.py é o que vale sem o ajuste: a conta dentro da faixa
             mudancas.append({"v": v, "a": a, "p": p, "volume": volume, "formula": ln["proposta"], "preco": ln["preco"],
-                             "produto": nome_p[0], "unidade": nome_p[1] or "",
+                             "produto": nome_p[0], "unidade": nome_p[1] or "", "nome": nomes.get(v),
                              "grupo": "mussarela" if regras.grupo_produto(p) == "mussarela" else "outras"})
         alteradas = self.ajustes.gravar(dt.date(i_meta // 12, i_meta % 12 + 1, 1), mudancas, autor, self.aprovadas)
         return {"estado": estado, "mes": texto_mes(i_meta), "gravados": len(mudancas), "aprovadas": alteradas}

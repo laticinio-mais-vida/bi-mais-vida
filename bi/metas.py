@@ -37,6 +37,12 @@ def nome_bonito(nome: str) -> str:
     return "".join(p if p.upper() in _SIGLAS else p.capitalize() for p in partes)
 
 
+def nome_vendedor(nome) -> str:
+    """O nome do vendedor como está no cadastro do ERP ("RICARDO ES", "THAIS - CENTRAL"), só sem os espaços repetidos.
+    É o nome do vendedor em todo o painel (Calculadora.nomes_vendedores)."""
+    return " ".join(str(nome or "").replace("\xa0", " ").split())
+
+
 def _div(a: float, b: float) -> float | None:
     return a / b if b else None
 
@@ -143,6 +149,18 @@ class Calculadora:
     def nomes_erp(self) -> dict[int, str]:
         return dict(self.cache.consulta("SELECT id, nome FROM vendedores"))
 
+    def nomes_vendedores(self) -> dict[int, str]:
+        """{código: nome} de todo o painel: o nome do cadastro do ERP (nome_vendedor). Só quem não está no cadastro (um
+        vendedor apagado do ERP) fica com o nome da planilha de metas do mês mais recente."""
+        nomes: dict[int, str] = {}
+        ultimo: dict[int, dt.date] = {}
+        for m in self.metas.dados() + self.metas_produtos.dados():
+            vid = m["id_vendedor"]
+            if (vid not in ultimo or m["mes"] >= ultimo[vid]) and nome_vendedor(m["vendedor"]):
+                ultimo[vid], nomes[vid] = m["mes"], nome_vendedor(m["vendedor"])
+        nomes.update({vid: n for vid, nome in self.nomes_erp().items() if (n := nome_vendedor(nome))})
+        return nomes
+
     def avisos(self) -> list[str]:
         return [a for a in (self.metas.aviso, self.metas_produtos.aviso) if a]
 
@@ -169,16 +187,15 @@ class Calculadora:
 
     def _metas(self, regras: Regras, meses: set[dt.date], grupos: list[str]) -> dict[int, dict]:
         """Metas por vendedor nos meses escolhidos, para os grupos da visão (soma os meses e o ID repetido).
-        O nome é o da planilha do mês mais recente."""
+        O nome é o do cadastro do ERP (nomes_vendedores)."""
         saida: dict[int, dict] = {}
-        mes_do_nome: dict[int, dt.date] = {}
+        nomes = self.nomes_vendedores()
         for m in self.metas.dados():
             vid = m["id_vendedor"]
             if m["mes"] not in meses or regras.grupo_vendedor(vid) not in grupos:
                 continue
-            atual = saida.setdefault(vid, {"nome": m["vendedor"], "fat": 0.0, "mus": 0.0, "out": 0.0, "cli": 0.0})
-            if m["mes"] > mes_do_nome.setdefault(vid, m["mes"]):
-                atual["nome"], mes_do_nome[vid] = m["vendedor"], m["mes"]
+            atual = saida.setdefault(vid, {"nome": nomes.get(vid) or f"Vendedor {vid}",
+                                           "fat": 0.0, "mus": 0.0, "out": 0.0, "cli": 0.0})
             atual["fat"] += m["meta_fat"]
             atual["mus"] += m["meta_mus"]
             atual["out"] += m["meta_out"]
@@ -351,13 +368,11 @@ class Calculadora:
         _, metas = self._vendedores_com_meta(self.regras(), info, meses, set(vendedores) if vendedores else None,
                                              permitidos)
         return {"meses": meses, "rotulo": rotulo_periodo(meses),
-                "vendedores": {vid: nome_bonito(m["nome"]) for vid, m in metas.items()}}
+                "vendedores": {vid: m["nome"] for vid, m in metas.items()}}
 
     def _visao_vendedores(self, regras, info, meses, cal, filtro, permitidos):
         do_acesso, metas = self._vendedores_com_meta(regras, info, meses, filtro, permitidos)
-        nomes_erp = self.nomes_erp()
-        lista = sorted(({"id": vid, "nome": nome_bonito(m["nome"]), "nome_erp": nomes_erp.get(vid, "")}
-                        for vid, m in do_acesso.items()), key=lambda x: x["nome"])
+        lista = sorted(({"id": vid, "nome": m["nome"]} for vid, m in do_acesso.items()), key=lambda x: x["nome"])
         ids = sorted(metas)
         mov, por_dia = self._movimento(regras, ids, meses)
         cli_vend, cli_total = self._clientes(ids, meses)
@@ -396,9 +411,7 @@ class Calculadora:
                 tot["cat"][c] += s["cat"][c]
             linhas.append({
                 "id": vid,
-                "nome": nome_bonito(m["nome"]),
-                "nome_planilha": m["nome"].upper(),
-                "nome_erp": nomes_erp.get(vid, ""),
+                "nome": m["nome"],
                 "faturamento": indicador(s["fat"], m["fat"], cal),
                 "mussarela": indicador(s["mus"], m["mus"], cal),
                 "outras": indicador(s["out"], m["out"], cal),
@@ -482,20 +495,17 @@ class Calculadora:
             indicadores[k]["meta_dia_data"] = dias[0] if len(dias) == 1 else None
 
     def _visao_produtos(self, regras, info, meses, cal, filtro, permitidos):
-        nomes_erp = self.nomes_erp()
+        nomes = self.nomes_vendedores()
         metas_prod = defaultdict(lambda: defaultdict(float))  # pid -> vid -> meta
-        nomes_planilha: dict[int, tuple[dt.date, str]] = {}   # nome da planilha do mês mais recente
         escolhidos = set(meses)
         for m in self.metas_produtos.dados():
             if m["mes"] not in escolhidos or regras.grupo_vendedor(m["id_vendedor"]) not in info["grupos"]:
                 continue
             metas_prod[regras.produto(m["id_produto"])][m["id_vendedor"]] += m["meta_volume"]
-            if m["mes"] >= nomes_planilha.get(m["id_vendedor"], (m["mes"], ""))[0]:
-                nomes_planilha[m["id_vendedor"]] = (m["mes"], m["vendedor"])
         todos_ids = sorted({vid for por_v in metas_prod.values() for vid in por_v
                             if permitidos is None or vid in permitidos})
-        lista = sorted(({"id": vid, "nome": nome_bonito(nomes_planilha.get(vid, (None, ""))[1] or nomes_erp.get(vid, str(vid))),
-                         "nome_erp": nomes_erp.get(vid, "")} for vid in todos_ids), key=lambda x: x["nome"])
+        lista = sorted(({"id": vid, "nome": nomes.get(vid) or f"Vendedor {vid}"} for vid in todos_ids),
+                       key=lambda x: x["nome"])
         ids = [v for v in todos_ids if filtro is None or v in filtro]
         mov, _ = self._movimento(regras, ids, meses, com_dias=False)
         produtos_info = {}
@@ -606,15 +616,16 @@ class Calculadora:
         regras = regras or self.regras()
         hoje = self.cache.data_ref() or dt.date.today()
         nomes_erp = {r[0]: r[1:] for r in self.cache.consulta("SELECT id, nome, id_supervisor, supervisor, inativo FROM vendedores")}
-        ultimos: dict[int, tuple[dt.date, str]] = {}
+        nomes = self.nomes_vendedores()
+        ultimos: dict[int, dt.date] = {}
         for m in self.metas.dados() + self.metas_produtos.dados():
-            if m["id_vendedor"] not in ultimos or m["mes"] >= ultimos[m["id_vendedor"]][0]:
-                ultimos[m["id_vendedor"]] = (m["mes"], m["vendedor"])
+            if m["id_vendedor"] not in ultimos or m["mes"] >= ultimos[m["id_vendedor"]]:
+                ultimos[m["id_vendedor"]] = m["mes"]
         vendedores = []
-        for vid, (mes, nome) in ultimos.items():
+        for vid, mes in ultimos.items():
             erp = nomes_erp.get(vid, ("", None, "", 0))
             vendedores.append({
-                "id": vid, "nome": nome_bonito(nome), "nome_erp": erp[0], "supervisor": erp[2] or "",
+                "id": vid, "nome": nomes.get(vid) or f"Vendedor {vid}", "nome_erp": erp[0], "supervisor": erp[2] or "",
                 "inativo": bool(erp[3]), "ultimo_mes": mes.isoformat(), "grupo": regras.grupo_vendedor(vid),
                 "configurado": vid in regras.vendedores,
             })

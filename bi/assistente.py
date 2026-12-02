@@ -57,7 +57,7 @@ from .conversas import MAX_MENSAGENS_CONVERSA, NaoEncontrada, id_valido, novo_id
 from .credito import TOLERANCIA, Credito
 from .indicadores import (BASES as BASES_CAMPANHA, FORMAS as FORMAS_CAMPANHA, MEDIDAS as MEDIDAS_CAMPANHA,
                           PERIODOS_BASE, TIPOS as TIPOS_CAMPANHA, semanas_da_frequencia)
-from .metas import MESES, Calculadora, nome_bonito
+from .metas import MESES, Calculadora, nome_vendedor
 from .projecoes import NOME_EQUIPE
 from .uso import LimitesFixos, da_pessoa, limites_do_ini
 
@@ -199,8 +199,8 @@ class Recorte:
             lambda v: None if pd.isna(v) else nomes.get(int(v), f"Vendedor {int(v)}"))
         clientes["frequencia_semanas"] = clientes["rede"].map(semanas_da_frequencia).astype("Int32")
 
-        metas = _metas_vendedor(calc, ids)
-        metas_prod = _metas_produto(calc, regras, ids)
+        metas = _metas_vendedor(calc, nomes, ids)
+        metas_prod = _metas_produto(calc, regras, nomes, ids)
         motivos = cache.df("SELECT id AS id_motivo, nome AS motivo FROM motivos")
         motivos["desconta"] = motivos["id_motivo"].isin(sorted(regras.motivos))
 
@@ -360,7 +360,13 @@ class Recorte:
             LEFT JOIN vendedores v ON v.id_vendedor = t.id_vendedor""")
 
 
-def _metas_vendedor(calc: Calculadora, ids):
+def _nomes_das_metas(df: pd.DataFrame, nomes: dict[int, str]) -> list[str]:
+    """O nome de cada linha das metas: o do cadastro do ERP (o mesmo da tabela vendedores); quem não está nele fica com
+    o da planilha."""
+    return [nomes.get(int(v)) or nome_vendedor(n) for v, n in zip(df["id_vendedor"], df["vendedor"])]
+
+
+def _metas_vendedor(calc: Calculadora, nomes: dict[int, str], ids):
     linhas = [{**m, "aprovada": bool(m.get("aprovada"))} for m in calc.metas.dados()
               if ids is None or m["id_vendedor"] in ids]
     df = pd.DataFrame(linhas, columns=["mes", "id_vendedor", "vendedor", "meta_fat", "meta_mus", "meta_out", "meta_cli",
@@ -368,20 +374,20 @@ def _metas_vendedor(calc: Calculadora, ids):
     df = df.groupby(["mes", "id_vendedor"], as_index=False).agg(
         vendedor=("vendedor", "last"), meta_faturamento=("meta_fat", "sum"), meta_mussarela=("meta_mus", "sum"),
         meta_outras=("meta_out", "sum"), meta_clientes=("meta_cli", "sum"), aprovada_no_painel=("aprovada", "max"))
-    df["vendedor"] = df["vendedor"].map(nome_bonito)
+    df["vendedor"] = _nomes_das_metas(df, nomes)
     df.insert(0, "ano", [m.year for m in df["mes"]])
     df["mes"] = [m.month for m in df["mes"]]
     return df
 
 
-def _metas_produto(calc: Calculadora, regras, ids):
+def _metas_produto(calc: Calculadora, regras, nomes: dict[int, str], ids):
     linhas = [{**m, "id_produto": regras.produto(m["id_produto"]), "aprovada": bool(m.get("aprovada"))}
               for m in calc.metas_produtos.dados() if ids is None or m["id_vendedor"] in ids]
     df = pd.DataFrame(linhas, columns=["mes", "id_vendedor", "vendedor", "id_produto", "produto", "meta_volume", "aprovada"])
     df = df.groupby(["mes", "id_vendedor", "id_produto"], as_index=False).agg(
         vendedor=("vendedor", "last"), produto=("produto", "last"), meta_volume=("meta_volume", "sum"),
         aprovada_no_painel=("aprovada", "max"))
-    df["vendedor"] = df["vendedor"].map(nome_bonito)
+    df["vendedor"] = _nomes_das_metas(df, nomes)
     df.insert(0, "ano", [m.year for m in df["mes"]])
     df["mes"] = [m.month for m in df["mes"]]
     return df
@@ -1597,7 +1603,7 @@ escreva esse bloco."""
 class Assistente:
     def __init__(self, ini: configparser.ConfigParser, calc: Calculadora, nomes_vendedores, registro,
                  cliente=None, conversas=None, reanalises=None, limites=None):
-        """nomes_vendedores: função que devolve {id: nome} (o da planilha de metas mais recente, senão o do ERP).
+        """nomes_vendedores: função que devolve {id: nome} (o do cadastro do ERP, Calculadora.nomes_vendedores).
         registro: o registro de uso (bi/uso.py). conversas: o histórico (bi/conversas.py).
         reanalises: as reanálises de crédito (bi/reanalise.py), para quem tem a página de crédito.
         limites: os limites salvos pelo administrador (bi/uso.py, LimitesAssistente); sem eles, os do config.ini.

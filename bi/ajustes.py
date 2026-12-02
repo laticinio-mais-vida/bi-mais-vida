@@ -57,9 +57,11 @@ class AjustesVolume:
 
     def gravar(self, mes: dt.date, mudancas: list[dict], autor: dict | None, aprovadas=None) -> list[str]:
         """Grava os ajustes de um mês, numa transação: mudancas = [{"v", "a", "p", "volume" (None = volta à fórmula),
-        "formula", "preco", "produto", "unidade", "grupo"}]. Quem tem a meta aprovada no mês ganha uma aprovação nova
-        com as diferenças (aprovadas: MetasAprovadas). Devolve o nome dos vendedores com a aprovada alterada."""
+        "formula", "preco", "produto", "unidade", "grupo", "nome" (opcional: o nome de hoje do vendedor)}]. Quem tem a
+        meta aprovada no mês ganha uma aprovação nova com as diferenças (aprovadas: MetasAprovadas), com o nome de hoje.
+        Devolve o nome dos vendedores com a aprovada alterada."""
         alteradas = []
+        nome_de = {m["v"]: m["nome"] for m in mudancas if m.get("nome")}
         with self.banco.conexao() as con:
             con.execute("SELECT pg_advisory_xact_lock(%s)", [TRAVA])  # a mesma trava da aprovação
             atuais = {(v, a, p): float(vol) for v, a, p, vol in con.execute(
@@ -90,6 +92,7 @@ class AjustesVolume:
             if aprovadas is not None and deltas:
                 for v, r in sorted(ultimas(con, mes, deltas).items()):
                     if r["aprovada"]:
+                        r = {**r, "vendedor": nome_de.get(v) or r["vendedor"]}
                         inserir(con, mes, {**somar_ajustes(r, deltas[v]), "aprovada": True}, autor)
                         alteradas.append(r["vendedor"])
         with self._trava:  # relê no próximo uso

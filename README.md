@@ -74,6 +74,10 @@ cada pedido (ver abaixo).
 - **Planilhas de metas:** são relidas sempre que o arquivo muda. Se estiverem abertas e bloqueadas, vale a
   última leitura boa e aparece um aviso no painel. A meta **aprovada no painel** (Sugestão de Metas › Configurar ›
   Aprovação de metas) vale no lugar das linhas das duas planilhas daquele vendedor e mês.
+- **Nome do vendedor:** em todo o painel (páginas, PDFs, Excel, Assistente e API) é o do cadastro do ERP, como está lá
+  ("RICARDO ES", "THAIS - CENTRAL"), só sem os espaços repetidos. O nome da coluna VENDEDOR das planilhas não aparece:
+  serve só para quem não está mais no cadastro do ERP (`bi/metas.py` `Calculadora.nomes_vendedores`). As capas de
+  crédito guardam o nome do dia, mas mostram o de hoje.
 
 ### Pedidos de venda no cache
 
@@ -704,8 +708,8 @@ com a **média dos 6 meses anteriores**.
   para o WhatsApp. Nos terceirizados, quem vendeu sem devolução vira uma linha só ("Outros N sem devolução"). O clique num
   vendedor abre o bloco dele como sai no Parecer, com o botão **PDF do vendedor**.
 - **Parecer em PDF** (no topo): o documento BA + ES, o de cada região e **Todos os PDFs (zip)**, com as pastas de antes
-  (`Parecer Devoluções Setembro-2026.pdf`, `BA/… BA.pdf`, `BA/… Jamille.pdf`, …, `TERCEIRIZADOS/… Terceirizados.pdf`). O
-  nome do vendedor no arquivo é o da planilha de metas. Os PDFs são montados na hora, com o acesso de quem baixa.
+  (`Parecer Devoluções Setembro-2026.pdf`, `BA/… BA.pdf`, `BA/… JAMILLE - PS.pdf`, …, `TERCEIRIZADOS/… Terceirizados.pdf`). O
+  nome do vendedor no arquivo é o do cadastro do ERP. Os PDFs são montados na hora, com o acesso de quem baixa.
 - **Acesso:** a página é liberada em Usuários, e cada pessoa vê só os vendedores do acesso dela, como nas outras páginas.
   As regiões são as desses vendedores. Os terceirizados (vendedores sem equipe) só aparecem para quem vê todos os
   vendedores (ou tem um deles na lista de "Só alguns"); os PDFs também seguem o acesso.
@@ -1169,7 +1173,7 @@ python app.py --simular "ricardo eu" --meta 100000 --planilha simulacao.xlsx
 
 - **Antes de hoje**, com o realizado de verdade; **de hoje em diante**, a projeção: o vendedor vende exatamente a
   meta de cada dia, então o saldo de hoje se distribui pelos dias que restam.
-- O vendedor vai pelo código ou por pedaços do nome (o da planilha e o do ERP, como "ricardo eu"); com mais de um
+- O vendedor vai pelo código ou por pedaços do nome do ERP (como "ricardo eu"); com mais de um
   achado, a resposta lista os códigos.
 - **Opções:** `--meta` (sem ela, a da planilha ou a aprovada), `--mes AAAA-MM`, `--hoje AAAA-MM-DD` e `--faturado`
   (o faturado no mês até ontem, para os cenários "e se ele tivesse vendido X").

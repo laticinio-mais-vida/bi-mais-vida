@@ -64,7 +64,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from . import premiacoes_pdf
 from .configuracao import RegrasNoBanco
-from .metas import Calculadora, nome_bonito
+from .metas import Calculadora, nome_bonito, nome_vendedor
 from .sugestao import curto_mes, indice, ler_mes, rotulo_mes, texto_mes
 
 ESTADOS = ("BA", "ES")
@@ -663,6 +663,7 @@ class Premiacoes:
         regras = self.calc.regras()
         faixas = self.config.atual()["vendedores"]["faixas"]
         m = _inicio(i)
+        nomes = self.nomes() or {}
         metas: dict[int, dict] = {}
         for r in self.calc.metas.dados():
             vid, meta = r["id_vendedor"], r.get("meta_cli") or 0
@@ -672,7 +673,8 @@ class Premiacoes:
             if grupo == "OCULTO" or (equipes is not None and grupo not in equipes) \
                     or (permitidos is not None and vid not in permitidos):
                 continue
-            x = metas.setdefault(vid, {"meta": 0.0, "grupo": grupo, "nome": r["vendedor"], "aprovada": False})
+            x = metas.setdefault(vid, {"meta": 0.0, "grupo": grupo, "aprovada": False,
+                                       "nome": nomes.get(vid) or nome_vendedor(r["vendedor"]) or f"Vendedor {vid}"})
             x["meta"] += meta
             x["aprovada"] = x["aprovada"] or bool(r.get("aprovada"))
         atendidos, total_atendidos = self.calc._clientes(sorted(metas), [m])
@@ -683,7 +685,7 @@ class Premiacoes:
             f = faixa_vendedor(pct, faixas)
             prox = proxima_faixa(pct, faixas)
             linhas.append({
-                "id": vid, "nome": nome_bonito(x["nome"]), "equipe": x["grupo"],
+                "id": vid, "nome": x["nome"], "equipe": x["grupo"],
                 "estado": "ES" if x["grupo"] == "ES" else "BA", "aprovada": x["aprovada"],
                 "meta": x["meta"], "atendidos": real, "pct": pct,
                 "faixa": f, "premio": f["valor"] if f else 0.0,
@@ -1252,7 +1254,7 @@ class Premiacoes:
         for v, nome, inativo in cache.consulta("SELECT id, nome, inativo FROM vendedores"):
             estado = regras.grupo_conhecido(v)
             if (estado in ESTADOS and not inativo) or v in ligados.values():
-                vendedores.append({"id": v, "nome": nomes.get(v) or nome_bonito(nome or f"Vendedor {v}"),
+                vendedores.append({"id": v, "nome": nomes.get(v) or nome_vendedor(nome) or f"Vendedor {v}",
                                    "estado": estado, "inativo": bool(inativo)})
         vendedores.sort(key=lambda x: x["nome"].upper())
         return {"promotores": promotores, "vendedores_comissao": vendedores, "sem_comissao_promotores": sem}

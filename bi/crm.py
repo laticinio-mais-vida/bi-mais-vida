@@ -513,7 +513,7 @@ class Crm:
     def __init__(self, calc, config: ConfigCrm, nomes_vendedores):
         self.calc = calc
         self.config = config
-        self.nomes_vendedores = nomes_vendedores  # função: {vendedor: nome} (o da planilha de metas)
+        self.nomes_vendedores = nomes_vendedores  # função: {vendedor: nome} (o do cadastro do ERP)
         self._trava = threading.Lock()
         self._trava_conta = threading.Lock()  # uma conta por vez (ver _dados)
         self._memo: tuple = (None, None)

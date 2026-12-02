@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
     def listas(self, **kw) -> ClientesDaMeta:
         pasta = Path(tempfile.mkdtemp(dir=self._tmp.name))  # um cache por chamada
         self.calc = criar_calc(pasta, fora=(999,), extras=True, **kw)
-        return ClientesDaMeta(self.calc, ConfigCrmFixa(self.mix), lambda: {ES: "Rubens", BA: "Thais", EDIR: "Edir"})
+        return ClientesDaMeta(self.calc, ConfigCrmFixa(self.mix), self.calc.nomes_vendedores)  # os nomes do ERP
 
 
 class TestNaoAtendidos(Base):
@@ -65,8 +65,8 @@ class TestNaoAtendidos(Base):
     def test_quem_comprou_com_outro_vendedor_aparece_marcado(self):
         d = self.listas(vendas_extras=[(D(2026, 9, 8), ES, 12, "CLIENTE", 27, 90.0, 3.0)]).nao_atendidos("ba", SET)
         por_id = {c["id"]: c for c in d["itens"]}
-        self.assertEqual(por_id[12]["outros"], ["Rubens"])
-        self.assertEqual(por_id[12]["vendedor"], {"id": BA, "nome": "Thais"})
+        self.assertEqual(por_id[12]["outros"], ["RUBENS - ES"])
+        self.assertEqual(por_id[12]["vendedor"], {"id": BA, "nome": "THAIS - CENTRAL"})
         self.assertEqual(por_id[7]["outros"], [])
         self.assertEqual(d["resumo"]["com_outro"], 1)
 

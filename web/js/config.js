@@ -385,7 +385,7 @@ function secaoVendedores(alvo) {
         const alt = (cfg.vendedores[v.id] ?? v.grupo) !== (orig.vendedores[v.id] ?? v.grupo);
         const [a, m] = v.ultimo_mes.split("-");
         return `<div class="vend-linha ${antigo ? "antigo" : ""} ${alt ? "alterado" : ""}" data-id="${v.id}" style="--i:${i}">
-          <div class="prod-nome">${esc(v.nome)}<small>ERP: ${esc(v.nome_erp || "—")} · código ${v.id}${v.inativo ? " · inativo" : ""}</small></div>
+          <div class="prod-nome">${esc(v.nome)}<small>código ${v.id}${v.inativo ? " · inativo" : ""}</small></div>
           <div style="font-size:13px;color:var(--tinta-2)">Supervisor: <b>${esc(v.supervisor || "—")}</b><br><span style="color:var(--tinta-3)">Última meta: ${MESES[Number(m) - 1]}/${a}</span></div>
           <div class="seletor v4" data-v="${idx}"><span class="marcador"></span>
             ${GRUPOS_VEND.map((x) => `<button type="button" data-g="${x.id}" class="${x.id === g ? "ativo" : ""}">${x.nome}</button>`).join("")}
