@@ -263,13 +263,11 @@ class TestLaco(Base):
     def test_historico_so_texto_com_consultas_anteriores(self):
         api = ClienteFalso([resposta(bloco_texto("Em agosto foram R$ 4.000,00."))] * 2)
         a = criar_assistente(self.pasta, self.calc, cliente=api)
-        # resposta longa no histórico não trava a conversa; a pergunta vai até 50 mil caracteres
+        # sem limite de tamanho: resposta longa no histórico não trava a conversa, e a pergunta vai inteira
         longa = [{"papel": "usuario", "texto": "liste tudo"}, {"papel": "assistente", "texto": "y" * 100000},
-                 {"papel": "usuario", "texto": "z" * 50000}]
+                 {"papel": "usuario", "texto": "z" * 200000}]
         a.responder(USUARIO_ADMIN, longa, None, None)
-        self.assertEqual(len(api.pedidos[0]["messages"][1]["content"]), 100000)
-        with self.assertRaises(ErroAssistente):
-            a.responder(USUARIO_ADMIN, [*longa[:2], {"papel": "usuario", "texto": "z" * 50001}], None, None)
+        self.assertEqual([len(m["content"]) for m in api.pedidos[0]["messages"]], [10, 100000, 200000])
         api.pedidos.clear()
         conversa = [
             {"papel": "usuario", "texto": "quanto a padaria da maria comprou em setembro?"},
@@ -528,7 +526,7 @@ class TestHistorico(Base):
         with self.assertRaises(ErroAssistente) as e:
             a.perguntar(USUARIO_VIS, id_, "mais uma", None, None)
         self.assertIn("limite de 100 perguntas", str(e.exception))
-        for pergunta in ("", "   ", "x" * 50001):
+        for pergunta in ("", "   "):
             with self.assertRaises(ErroAssistente):
                 a.perguntar(USUARIO_VIS, None, pergunta, None, None)
         self.assertEqual(self.api.pedidos, [])

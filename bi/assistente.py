@@ -73,7 +73,6 @@ DIAS_SEMANA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "dom
 NOME_TIPO = {"FUNCIONARIO": "Funcionário", "FORNECEDOR": "Fornecedor", "PRODUTOR": "Produtor"}
 MAX_MENSAGENS = 20
 MAX_REGISTROS_AGENDA = 60  # dias concluídos que historico_atividade devolve (os mais recentes)
-MAX_TEXTO = 50000  # caracteres de uma pergunta; a resposta não tem limite aqui (o max_tokens já segura o tamanho)
 MAX_RESULTADO = 12000  # caracteres de um resultado de ferramenta devolvido à IA
 MAX_SQL = 8000
 MAX_ARQUIVOS = 5  # arquivos para baixar numa resposta
@@ -2124,8 +2123,8 @@ class Assistente:
                 raise ErroAssistente("conversa fora de ordem; comece uma nova conversa")
             if not texto:
                 raise ErroAssistente("escreva uma pergunta")
-            if papel == "usuario" and len(texto) > MAX_TEXTO:
-                raise ErroAssistente("mensagem longa demais")
+            # sem limite de tamanho na pergunta e na resposta (o max_tokens segura a resposta; acima do que a IA lê
+            # de uma vez, a API recusa)
             if papel == "usuario":
                 prefixo = f"<consultas_anteriores>\n{consultas}\n</consultas_anteriores>\n\n" if consultas else ""
                 saida.append({"role": "user", "content": prefixo + texto})
@@ -2151,8 +2150,6 @@ class Assistente:
         pergunta = str(pergunta or "").strip()
         if not pergunta:
             raise ErroAssistente("escreva uma pergunta")
-        if len(pergunta) > MAX_TEXTO:
-            raise ErroAssistente("mensagem longa demais")
         dono = usuario["id"]
         try:
             if conversa_id:
