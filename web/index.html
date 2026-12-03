@@ -27,24 +27,32 @@
     </button>
     <span class="lateral-titulo">Painel Mais Vida</span>
   </div>
-  <nav class="lateral-nav">
+  <nav class="lateral-nav" id="lateral-nav">
     <span class="lateral-secao"><span>Páginas</span></span>
-    <a href="#/metas" class="lateral-item" data-rota="metas" data-pagina="metas" hidden><span data-icone="alvo"></span><span class="rotulo">Metas</span></a>
-    <a href="#/projecoes" class="lateral-item" data-rota="projecoes" data-pagina="projecoes" hidden><span data-icone="tendencia"></span><span class="rotulo">Projeções</span></a>
-    <a href="#/sugestao" class="lateral-item" data-rota="sugestao" data-pagina="sugestao" hidden><span data-icone="foguete"></span><span class="rotulo">Sugestão de Metas</span></a>
-    <a href="#/premiacoes" class="lateral-item" data-rota="premiacoes" data-pagina="premiacoes" hidden><span data-icone="trofeu"></span><span class="rotulo">Premiações</span></a>
-    <a href="#/devolucoes" class="lateral-item" data-rota="devolucoes" data-pagina="devolucoes" hidden><span data-icone="devolucao"></span><span class="rotulo">Devoluções</span></a>
-    <a href="#/assistente" class="lateral-item" data-rota="assistente" data-pagina="assistente" hidden><span data-icone="conversa"></span><span class="rotulo">Assistente</span></a>
-    <a href="#/gestao" class="lateral-item" data-rota="gestao" data-pagina="gestao" hidden><span data-icone="quadro"></span><span class="rotulo">Gestão</span></a>
-    <a href="#/credito" class="lateral-item" data-rota="credito" data-pagina="credito" hidden><span data-icone="cartao"></span><span class="rotulo">Crédito</span></a>
-    <a href="#/manejo" class="lateral-item" data-rota="manejo" data-pagina="manejo" hidden><span data-icone="loja"></span><span class="rotulo">Manejo da Base</span></a>
-    <a href="#/crm" class="lateral-item" data-rota="crm" data-pagina="crm" hidden><span data-icone="estrela"></span><span class="rotulo">CRM</span></a>
-    <a href="#/inadimplencia" class="lateral-item" data-rota="inadimplencia" data-pagina="inadimplencia" hidden><span data-icone="ampulheta"></span><span class="rotulo">Inadimplência</span></a>
+    <p class="lateral-dica" id="lateral-dica" hidden>Arraste as páginas para mudar a ordem.</p>
+    <!-- Esta é a ordem padrão. Cada pessoa pode arrastar as páginas para outra ordem (guardada no navegador dela). -->
+    <div class="lateral-paginas" id="lateral-paginas">
+      <a href="#/gestao" class="lateral-item" data-rota="gestao" data-pagina="gestao" hidden><span data-icone="quadro"></span><span class="rotulo">Gestão</span></a>
+      <a href="#/metas" class="lateral-item" data-rota="metas" data-pagina="metas" hidden><span data-icone="alvo"></span><span class="rotulo">Metas</span></a>
+      <a href="#/projecoes" class="lateral-item" data-rota="projecoes" data-pagina="projecoes" hidden><span data-icone="tendencia"></span><span class="rotulo">Projeções</span></a>
+      <a href="#/sugestao" class="lateral-item" data-rota="sugestao" data-pagina="sugestao" hidden><span data-icone="foguete"></span><span class="rotulo">Sugestão de Metas</span></a>
+      <a href="#/premiacoes" class="lateral-item" data-rota="premiacoes" data-pagina="premiacoes" hidden><span data-icone="trofeu"></span><span class="rotulo">Premiações</span></a>
+      <a href="#/devolucoes" class="lateral-item" data-rota="devolucoes" data-pagina="devolucoes" hidden><span data-icone="devolucao"></span><span class="rotulo">Devoluções</span></a>
+      <a href="#/assistente" class="lateral-item" data-rota="assistente" data-pagina="assistente" hidden><span data-icone="conversa"></span><span class="rotulo">Assistente</span></a>
+      <a href="#/credito" class="lateral-item" data-rota="credito" data-pagina="credito" hidden><span data-icone="cartao"></span><span class="rotulo">Crédito</span></a>
+      <a href="#/manejo" class="lateral-item" data-rota="manejo" data-pagina="manejo" hidden><span data-icone="loja"></span><span class="rotulo">Manejo da Base</span></a>
+      <a href="#/crm" class="lateral-item" data-rota="crm" data-pagina="crm" hidden><span data-icone="estrela"></span><span class="rotulo">CRM</span></a>
+      <a href="#/inadimplencia" class="lateral-item" data-rota="inadimplencia" data-pagina="inadimplencia" hidden><span data-icone="ampulheta"></span><span class="rotulo">Inadimplência</span></a>
+    </div>
     <div class="lateral-grupo" data-admin hidden>
       <span class="lateral-secao"><span>Administração</span></span>
       <a href="#/usuarios" class="lateral-item" data-rota="usuarios"><span data-icone="escudo"></span><span class="rotulo">Usuários</span></a>
     </div>
   </nav>
+  <div class="lateral-pe">
+    <button class="lateral-item lateral-acao" id="btn-ordem-padrao" type="button" hidden><span data-icone="restaurar"></span><span class="rotulo">Voltar à ordem padrão</span></button>
+    <button class="lateral-item lateral-acao" id="btn-organizar" type="button" aria-pressed="false"><span data-icone="ordenar"></span><span class="rotulo">Organizar o menu</span></button>
+  </div>
 </aside>
 <div class="lateral-fundo" id="lateral-fundo" hidden></div>
 

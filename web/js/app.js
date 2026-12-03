@@ -26,7 +26,7 @@ import { montarConfigCrm, configCrmTemAlteracoes } from "./configcrm.js";
 import { montarInadimplencia, recarregarInadimplencia } from "./inadimplencia.js";
 import { montarUsuarios, usuariosTemAlteracoes } from "./usuarios.js";
 import { ligarMenuUsuario, mostrarUsuario } from "./conta.js";
-import { ligarLateral, marcarPagina, mostrarPaginas } from "./lateral.js";
+import { aplicarOrdem, ligarLateral, marcarPagina, mostrarPaginas, primeiraPagina } from "./lateral.js";
 import { ligarAvisos } from "./avisos.js";
 
 const app = { opcoes: null, estado: null, rota: null, montadas: new Set(), remontar: new Set(), usuario: null, dados: {} };
@@ -35,9 +35,9 @@ const PAGINAS_DE_DADOS = ["metas", "projecoes", "sugestao", "premiacoes", "devol
 
 const ehAdmin = () => app.usuario?.papel === "admin";
 
-// Para criar uma página: acrescente aqui, no index.html (seção e item da lateral) e, se ela for liberada
-// por usuário, em PAGINAS de bi/acesso.py. A configuração de uma página é outra entrada, com `pai`: ela
-// mantém a página de origem marcada na lateral e ganha o link de volta no topo.
+// Para criar uma página: acrescente aqui, no index.html (seção e item da lateral, dentro de #lateral-paginas) e, se
+// ela for liberada por usuário, em PAGINAS de bi/acesso.py. A configuração de uma página é outra entrada, com `pai`:
+// ela mantém a página de origem marcada na lateral e ganha o link de volta no topo.
 const PAGINAS = {
   metas: {
     nome: "Metas",
@@ -281,10 +281,18 @@ function rodape() {
     <span>Laticínio Mais Vida</span>`;
 }
 
+// A página que abre quando o link não pede nenhuma (ou pede uma que a pessoa não pode ver): a Gestão; para quem não
+// tem a Gestão, a primeira da barra lateral, na ordem que a pessoa escolheu.
+function paginaInicial(permitidas) {
+  if (permitidas.includes("gestao")) return "gestao";
+  const primeira = primeiraPagina();
+  return permitidas.includes(primeira) ? primeira : permitidas[0];
+}
+
 async function rotear() {
   const permitidas = paginasPermitidas();
   const pedida = location.hash.replace(/^#\/?/, "").split("?")[0];
-  const rota = permitidas.includes(pedida) ? pedida : permitidas[0];
+  const rota = permitidas.includes(pedida) ? pedida : paginaInicial(permitidas);
   const pendente = PAGINAS[app.rota]?.pendente;
   if (app.rota && app.rota !== rota && pendente && pendente() &&
       !confirm("Há alterações não salvas nesta página. Sair mesmo assim?")) {
@@ -402,6 +410,7 @@ async function iniciar() {
   app.usuario = sessao.usuario;
   mostrarUsuario(app.usuario);
   mostrarPaginas(paginasPermitidas());
+  aplicarOrdem(app.usuario.login); // a ordem das páginas que esta pessoa escolheu neste navegador
   ligarMenuUsuario();
   botaoAtualizar();
   await aguardarDados();

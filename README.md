@@ -18,7 +18,11 @@ vendedor e como os clientes pagam.
 
 As páginas ficam na **barra lateral** à esquerda. O botão no topo dela recolhe a barra (só os ícones; o nome
 aparece ao passar o mouse) ou expande, e o painel lembra a escolha neste navegador. No celular, a barra vira
-uma gaveta que abre pelo botão de menu do topo. **Usuários** fica na seção Administração, que só o
+uma gaveta que abre pelo botão de menu do topo. O painel abre na **Gestão** (quem não tem a Gestão abre na
+primeira página da própria barra). Quando as páginas não cabem na altura da tela, a lista rola por dentro da barra.
+Cada pessoa pode mudar a ordem das páginas: arrastando com o mouse a qualquer hora, ou pelo botão **Organizar o
+menu**, no pé da barra (no celular, arrastando pela alça de cada página; no teclado, com as setas), que também volta à
+ordem padrão. A ordem fica guardada no navegador, por login. **Usuários** fica na seção Administração, que só o
 administrador vê. Cada página tem a sua configuração, no botão **Configurar** da barra de filtros dela (só para
 administradores): em Metas abre as Configurações das metas; em Projeções, as Configurações das projeções; no
 Assistente, o que cada pessoa consulta e o uso; na Gestão, os vendedores que cada pessoa acompanha; na Sugestão de

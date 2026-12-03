@@ -1,60 +1,311 @@
 // Barra lateral com as páginas do painel. Recolhida mostra só os ícones (o nome aparece ao passar o mouse);
 // expandida mostra os nomes. Lembra a escolha neste navegador. No celular vira uma gaveta que abre pelo
 // botão de menu do topo e fecha ao escolher a página, tocar fora ou apertar Esc.
-import { guardar, ler } from "./util.js";
+//
+// Quando as páginas não cabem na altura da tela, a lista rola por dentro (o topo e o rodapé da barra ficam parados).
+//
+// Cada pessoa escolhe a ordem das páginas: arrastando com o mouse a qualquer hora, ou pelo botão "Organizar o menu" do
+// rodapé da barra, que também serve no celular (arrastar pela alça) e no teclado (setas para cima e para baixo). A ordem
+// fica guardada neste navegador, por login; a ordem padrão é a do index.html. Usuários (Administração) fica fora disso.
+import { guardar, icone, ler } from "./util.js";
 
 const CHAVE = "mv-lateral";
+const CHAVE_ORDEM = "mv-lateral-ordem:"; // + login
+const LIMIAR = 6; // px que o ponteiro anda apertado antes de começar a arrastar (menos que isso é clique)
+const BORDA = 44; // px perto da borda de cima ou de baixo da lista em que ela rola sozinha enquanto se arrasta
 const celular = () => window.matchMedia("(max-width: 860px)").matches;
+const semMovimento = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const el = {}; // elementos da barra, preenchidos em ligarLateral
+let ordemPadrao = []; // as rotas na ordem do index.html
+let chaveOrdem = null; // definida em aplicarOrdem, quando o login é conhecido
+let organizando = false;
+let voltarRecolhida = false; // Organizar abre a barra recolhida; Concluir a recolhe de novo
+
+const itens = () => [...el.paginas.querySelectorAll(".lateral-item")];
+const visiveis = () => itens().filter((a) => !a.hidden);
+const rotas = (lista) => lista.map((a) => a.dataset.rota);
+const padraoVisivel = () => { const v = new Set(rotas(visiveis())); return ordemPadrao.filter((r) => v.has(r)); };
+const ehPadrao = () => rotas(visiveis()).join() === padraoVisivel().join();
+
+function expandir(aberta) {
+  document.body.classList.toggle("lateral-aberta", aberta);
+  el.alternar.setAttribute("aria-expanded", String(aberta));
+  el.alternar.setAttribute("aria-label", aberta ? "Recolher o menu" : "Expandir o menu");
+  el.alternar.title = aberta ? "Recolher o menu" : "Expandir o menu";
+}
+
+function fecharGaveta() {
+  if (!document.body.classList.contains("lateral-gaveta")) return;
+  organizar(false);
+  document.body.classList.remove("lateral-gaveta");
+  el.fundo.hidden = true;
+  el.menu.setAttribute("aria-expanded", "false");
+}
 
 export function ligarLateral() {
   const corpo = document.body;
-  const alternar = document.getElementById("btn-lateral");
-  const menu = document.getElementById("btn-menu");
-  const fundo = document.getElementById("lateral-fundo");
+  Object.assign(el, {
+    lateral: document.getElementById("lateral"),
+    nav: document.getElementById("lateral-nav"),
+    paginas: document.getElementById("lateral-paginas"),
+    dica: document.getElementById("lateral-dica"),
+    alternar: document.getElementById("btn-lateral"),
+    menu: document.getElementById("btn-menu"),
+    fundo: document.getElementById("lateral-fundo"),
+    organizar: document.getElementById("btn-organizar"),
+    padrao: document.getElementById("btn-ordem-padrao"),
+  });
+  ordemPadrao = rotas(itens());
+  // a alça que aparece no modo Organizar: é por ela que o dedo arrasta (o resto do item deixa a lista rolar)
+  itens().forEach((a) => a.insertAdjacentHTML("beforeend", `<span class="lateral-alca" aria-hidden="true">${icone("alca")}</span>`));
 
-  const expandir = (aberta) => {
-    corpo.classList.toggle("lateral-aberta", aberta);
-    alternar.setAttribute("aria-expanded", String(aberta));
-    alternar.setAttribute("aria-label", aberta ? "Recolher o menu" : "Expandir o menu");
-    alternar.title = aberta ? "Recolher o menu" : "Expandir o menu";
-  };
   const abrirGaveta = () => {
     corpo.classList.add("lateral-gaveta");
-    fundo.hidden = false;
-    menu.setAttribute("aria-expanded", "true");
-    document.querySelector(".lateral-item:not([hidden])")?.focus();
-  };
-  const fecharGaveta = () => {
-    if (!corpo.classList.contains("lateral-gaveta")) return;
-    corpo.classList.remove("lateral-gaveta");
-    fundo.hidden = true;
-    menu.setAttribute("aria-expanded", "false");
+    el.fundo.hidden = false;
+    el.menu.setAttribute("aria-expanded", "true");
+    document.querySelector(".lateral-item[data-rota]:not([hidden])")?.focus();
   };
 
   // primeira visita: aberta em telas largas, recolhida nas menores
   expandir(ler(CHAVE, window.innerWidth >= 1280));
   requestAnimationFrame(() => corpo.classList.add("lateral-pronta")); // sem animação ao carregar a página
 
-  alternar.addEventListener("click", () => {
+  el.alternar.addEventListener("click", () => {
     if (celular()) return fecharGaveta();
+    voltarRecolhida = false; // quem mexe na barra durante o Organizar decide como ela fica
+    organizar(false);
     const aberta = !corpo.classList.contains("lateral-aberta");
     expandir(aberta);
     guardar(CHAVE, aberta);
   });
-  menu.addEventListener("click", abrirGaveta);
-  fundo.addEventListener("click", fecharGaveta);
+  el.menu.addEventListener("click", abrirGaveta);
+  el.fundo.addEventListener("click", fecharGaveta);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && corpo.classList.contains("lateral-gaveta")) { fecharGaveta(); menu.focus(); }
+    if (e.key !== "Escape") return;
+    if (organizando) { organizar(false); el.organizar.focus(); return; }
+    if (corpo.classList.contains("lateral-gaveta")) { fecharGaveta(); el.menu.focus(); }
   });
-  document.querySelectorAll(".lateral-item").forEach((a) => a.addEventListener("click", fecharGaveta));
+  document.querySelectorAll(".lateral-item[data-rota]").forEach((a) => a.addEventListener("click", fecharGaveta));
   window.matchMedia("(max-width: 860px)").addEventListener("change", fecharGaveta);
+
+  el.organizar.addEventListener("click", () => organizar(!organizando));
+  el.padrao.addEventListener("click", () => {
+    comAnimacao(() => ordenar(ordemPadrao));
+    salvarOrdem();
+    el.organizar.focus(); // o botão Voltar à ordem padrão some
+  });
+
+  ligarRolagem();
+  ligarRotulos();
+  ligarArrastar();
+}
+
+// ---------- rolagem ----------
+function ligarRolagem() {
+  // A barra de rolagem ocupa a folga da direita: os itens ficam da mesma largura com ou sem ela.
+  const medir = () => {
+    const barra = el.nav.offsetWidth - el.nav.clientWidth;
+    el.nav.style.paddingRight = barra ? `${Math.max(2, 14 - barra)}px` : "";
+  };
+  new ResizeObserver(medir).observe(el.nav);
+}
+
+// Deixa o item à vista dentro da lista (a página aberta, o que se move com o teclado).
+function mostrarItem(a) {
+  const r = a.getBoundingClientRect(), n = el.nav.getBoundingClientRect();
+  if (r.top < n.top) el.nav.scrollTop -= n.top - r.top + 8;
+  else if (r.bottom > n.bottom) el.nav.scrollTop += r.bottom - n.bottom + 8;
+}
+
+// Na barra recolhida, o nome aparece numa etiqueta ao lado do ícone. Ela é fixa na tela (a lista que rola cortaria uma
+// etiqueta presa ao item), então a altura dela vem do item, medida ao passar o mouse ou focar e a cada rolagem.
+function ligarRotulos() {
+  const medir = (a) => {
+    if (a) a.style.setProperty("--rotulo-y", `${a.getBoundingClientRect().top + a.offsetHeight / 2}px`);
+  };
+  el.lateral.addEventListener("pointerover", (e) => medir(e.target.closest(".lateral-item")));
+  el.lateral.addEventListener("focusin", (e) => medir(e.target.closest(".lateral-item")));
+  el.nav.addEventListener("scroll", () => medir(el.lateral.querySelector(".lateral-item:hover, .lateral-item:focus-visible")),
+    { passive: true });
+}
+
+// ---------- ordem das páginas ----------
+// Põe as páginas na ordem salva por esta pessoa neste navegador.
+export function aplicarOrdem(login) {
+  chaveOrdem = CHAVE_ORDEM + login;
+  const salva = ler(chaveOrdem, null);
+  if (Array.isArray(salva)) ordenar(mesclar(salva));
+  mostrarBotoes();
+}
+
+// A ordem salva, sem as páginas que não existem mais; as que ela não conhece (criadas depois que a pessoa organizou)
+// entram logo depois da que vem antes delas na ordem padrão.
+function mesclar(salva) {
+  const ordem = salva.filter((r, i) => ordemPadrao.includes(r) && salva.indexOf(r) === i);
+  ordemPadrao.forEach((r, i) => {
+    if (ordem.includes(r)) return;
+    const antes = ordemPadrao.slice(0, i).reverse().find((x) => ordem.includes(x));
+    ordem.splice(antes ? ordem.indexOf(antes) + 1 : 0, 0, r);
+  });
+  return ordem;
+}
+
+function ordenar(ordem) {
+  const porRota = new Map(itens().map((a) => [a.dataset.rota, a]));
+  ordem.forEach((r) => el.paginas.appendChild(porRota.get(r)));
+}
+
+// Guarda a ordem que a pessoa vê; voltando à padrão, apaga a guardada (e segue a padrão se ela mudar um dia).
+function salvarOrdem() {
+  if (chaveOrdem) {
+    if (ehPadrao()) { try { localStorage.removeItem(chaveOrdem); } catch { /* sem armazenamento */ } }
+    else guardar(chaveOrdem, rotas(itens()));
+  }
+  mostrarBotoes();
+}
+
+function mostrarBotoes() {
+  el.padrao.hidden = !organizando || ehPadrao();
+}
+
+// Muda a ordem e anima os itens que trocaram de lugar, do lugar antigo para o novo.
+function comAnimacao(mudar, exceto = null) {
+  const antes = new Map(visiveis().map((a) => [a, a.offsetTop]));
+  mudar();
+  if (semMovimento()) return;
+  antes.forEach((topo, a) => {
+    const d = topo - a.offsetTop;
+    if (d && a !== exceto) {
+      a.animate([{ transform: `translateY(${d}px)` }, { transform: "none" }], { duration: 180, easing: "cubic-bezier(.2, .8, .2, 1)" });
+    }
+  });
+}
+
+// Troca o item de lugar com o vizinho visível. Quem anda no DOM é o vizinho: o item continua com o foco e com o
+// ponteiro preso a ele (tirar o item do lugar soltaria os dois).
+function trocar(a, vizinho) {
+  if (vizinho.offsetTop < a.offsetTop) el.paginas.insertBefore(vizinho, a.nextElementSibling);
+  else el.paginas.insertBefore(vizinho, a);
+}
+
+// Modo Organizar: os itens mostram a alça, o clique não abre a página e as setas do teclado movem o item com foco.
+function organizar(ligar) {
+  if (ligar === organizando) return;
+  organizando = ligar;
+  if (ligar && !celular() && !document.body.classList.contains("lateral-aberta")) { voltarRecolhida = true; expandir(true); }
+  else if (!ligar && voltarRecolhida) { voltarRecolhida = false; expandir(false); }
+  document.body.classList.toggle("lateral-organizando", ligar);
+  el.organizar.setAttribute("aria-pressed", String(ligar));
+  el.organizar.innerHTML = ligar
+    ? `${icone("visto")}<span class="rotulo">Concluir</span>`
+    : `${icone("ordenar")}<span class="rotulo">Organizar o menu</span>`;
+  el.dica.hidden = !ligar;
+  mostrarBotoes();
+}
+
+function ligarArrastar() {
+  const pai = el.paginas;
+  let toque = null; // o ponteiro apertado num item: { a, id, x0, y0, y, pega, arrastando }
+  let arrastou = false; // o clique que vem logo depois de soltar não abre a página
+  let quadro = 0;
+
+  pai.addEventListener("dragstart", (e) => e.preventDefault()); // sem o arrastar de link do navegador
+
+  // No modo Organizar o clique não abre a página; fora dele, só o clique que fecha um arrastar.
+  pai.addEventListener("click", (e) => {
+    if (!organizando && !arrastou) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  pai.addEventListener("keydown", (e) => {
+    if (!organizando || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    const a = e.target.closest(".lateral-item");
+    if (!a) return;
+    e.preventDefault();
+    const vis = visiveis();
+    const vizinho = vis[vis.indexOf(a) + (e.key === "ArrowUp" ? -1 : 1)];
+    if (!vizinho) return;
+    comAnimacao(() => trocar(a, vizinho));
+    mostrarItem(a);
+    salvarOrdem();
+  });
+
+  pai.addEventListener("pointerdown", (e) => {
+    const a = e.target.closest(".lateral-item");
+    if (!a || toque || e.button !== 0) return;
+    // O dedo (ou a caneta) arrasta só pela alça do modo Organizar; fora dela, rola a lista e toca na página.
+    if (e.pointerType !== "mouse" && !(organizando && e.target.closest(".lateral-alca"))) return;
+    arrastou = false;
+    toque = { a, id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, arrastando: false };
+    window.addEventListener("pointermove", mover);
+    window.addEventListener("pointerup", soltar);
+    window.addEventListener("pointercancel", soltar);
+  });
+
+  function mover(e) {
+    if (e.pointerId !== toque.id) return;
+    toque.y = e.clientY;
+    if (toque.arrastando || Math.hypot(e.clientX - toque.x0, e.clientY - toque.y0) < LIMIAR) return;
+    toque.arrastando = arrastou = true;
+    toque.pega = toque.y0 - toque.a.getBoundingClientRect().top; // a altura em que o item foi pego
+    try { toque.a.setPointerCapture(toque.id); } catch { /* o ponteiro já foi solto */ }
+    toque.a.classList.add("arrastando");
+    document.body.classList.add("lateral-arrastando");
+    quadro = requestAnimationFrame(passo);
+  }
+
+  // A cada quadro: rola a lista se o ponteiro está perto da borda, põe o item sob o ponteiro e troca de lugar com o
+  // vizinho cujo meio ele passou.
+  function passo() {
+    const { a } = toque;
+    const n = el.nav.getBoundingClientRect();
+    if (toque.y < n.top + BORDA) el.nav.scrollTop -= Math.ceil((n.top + BORDA - toque.y) / 4);
+    else if (toque.y > n.bottom - BORDA) el.nav.scrollTop += Math.ceil((toque.y - n.bottom + BORDA) / 4);
+
+    // A troca segue o ponteiro (para levar ao primeiro ou ao último lugar, basta passar do meio dele); o desenho do
+    // item fica entre o primeiro e o último lugar da lista.
+    const livre = toque.y - pai.getBoundingClientRect().top - toque.pega;
+    const centro = livre + a.offsetHeight / 2;
+    const topos = visiveis().map((v) => v.offsetTop);
+    for (;;) {
+      const vis = visiveis();
+      const i = vis.indexOf(a);
+      const ant = vis[i - 1], prox = vis[i + 1];
+      if (ant && centro < ant.offsetTop + ant.offsetHeight / 2) comAnimacao(() => trocar(a, ant), a);
+      else if (prox && centro > prox.offsetTop + prox.offsetHeight / 2) comAnimacao(() => trocar(a, prox), a);
+      else break;
+    }
+    const topo = Math.min(Math.max(...topos), Math.max(Math.min(...topos), livre));
+    a.style.translate = `0 ${topo - a.offsetTop}px`;
+    quadro = requestAnimationFrame(passo);
+  }
+
+  function soltar(e) {
+    if (e.pointerId !== toque.id) return;
+    window.removeEventListener("pointermove", mover);
+    window.removeEventListener("pointerup", soltar);
+    window.removeEventListener("pointercancel", soltar);
+    const { a, arrastando } = toque;
+    toque = null;
+    if (!arrastando) return;
+    cancelAnimationFrame(quadro);
+    const de = a.style.translate;
+    a.style.translate = "";
+    a.classList.remove("arrastando");
+    document.body.classList.remove("lateral-arrastando");
+    if (de && !semMovimento()) a.animate([{ translate: de }, { translate: "0 0" }], { duration: 160, easing: "ease-out" });
+    salvarOrdem();
+    setTimeout(() => { arrastou = false; }, 0); // o clique, se vier, chega antes disto
+  }
 }
 
 export function marcarPagina(rota) {
-  document.querySelectorAll(".lateral-item").forEach((a) => {
+  document.querySelectorAll(".lateral-item[data-rota]").forEach((a) => {
     const ativa = a.dataset.rota === rota;
     a.classList.toggle("ativa", ativa);
-    if (ativa) a.setAttribute("aria-current", "page");
+    if (ativa) { a.setAttribute("aria-current", "page"); mostrarItem(a); }
     else a.removeAttribute("aria-current");
   });
 }
@@ -63,3 +314,6 @@ export function marcarPagina(rota) {
 export function mostrarPaginas(permitidas) {
   document.querySelectorAll(".lateral-item[data-pagina]").forEach((a) => { a.hidden = !permitidas.includes(a.dataset.pagina); });
 }
+
+// A primeira página da barra, na ordem desta pessoa.
+export const primeiraPagina = () => visiveis()[0]?.dataset.rota;

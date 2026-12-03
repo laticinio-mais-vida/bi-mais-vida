@@ -76,6 +76,9 @@ const ICONES = {
   elo: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   // ampulheta: o prazo que passou (página Inadimplência)
   ampulheta: '<path d="M6 3h12M6 21h12"/><path d="M7.5 3v3.2c0 2 1.3 3.4 4.5 5.8 3.2-2.4 4.5-3.8 4.5-5.8V3"/><path d="M7.5 21v-3.2c0-2 1.3-3.4 4.5-5.8 3.2 2.4 4.5 3.8 4.5 5.8V21"/>',
+  // setas para cima e para baixo: organizar a ordem das páginas na barra lateral; a alça (seis pontos) marca o que arrasta
+  ordenar: '<path d="M7 20V4M3.5 7.5 7 4l3.5 3.5"/><path d="M17 4v16M13.5 16.5 17 20l3.5-3.5"/>',
+  alca: '<circle cx="9" cy="6" r=".9"/><circle cx="15" cy="6" r=".9"/><circle cx="9" cy="12" r=".9"/><circle cx="15" cy="12" r=".9"/><circle cx="9" cy="18" r=".9"/><circle cx="15" cy="18" r=".9"/>',
 };
 
 export function icone(nome, classe = "") {
