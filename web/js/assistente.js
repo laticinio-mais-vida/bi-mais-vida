@@ -82,7 +82,7 @@ export async function montarAssistente(container, contexto) {
       <section class="cartao chat entra" style="--i:1">
         <div class="chat-mensagens" id="a-msgs" aria-live="polite"></div>
         <form class="chat-entrada" id="a-form">
-          <textarea id="a-texto" rows="1" maxlength="4000" placeholder="Faça uma pergunta sobre os dados…" aria-label="Sua pergunta"></textarea>
+          <textarea id="a-texto" rows="1" maxlength="50000" placeholder="Faça uma pergunta sobre os dados…" aria-label="Sua pergunta"></textarea>
           <button class="btn primario" type="submit" id="a-enviar">${icone("enviar")}<span>Enviar</span></button>
         </form>
         <p class="chat-rodape" id="a-rodape">As respostas são geradas por IA com os dados do painel. Confira os números importantes em “Como cheguei nesse número”.</p>
@@ -168,7 +168,7 @@ async function iniciarHistorico() {
 function escreverPergunta(q) {
   novaConversa({ substituir: true });
   const caixa = raiz.querySelector("#a-texto");
-  caixa.value = q.slice(0, 4000);
+  caixa.value = q.slice(0, 50000);
   ajustarAltura(caixa);
   caixa.focus();
   caixa.setSelectionRange(caixa.value.length, caixa.value.length);
