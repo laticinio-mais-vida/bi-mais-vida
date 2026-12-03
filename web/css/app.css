@@ -297,8 +297,7 @@ body.com-lateral.lateral-pronta { transition: padding-left .35s var(--suave), ba
 .lateral-item.ativa::before { content: ""; position: absolute; left: -14px; top: 11px; bottom: 11px; width: 4px; border-radius: 0 4px 4px 0; background: var(--laranja); }
 [data-theme="dark"] .lateral-item.ativa { background: var(--surface-3); color: #fff; }
 .lateral-item .rotulo { transition: opacity .2s .08s; }
-.lateral-paginas { position: relative; display: flex; flex-direction: column; gap: 4px; user-select: none; -webkit-user-select: none; }
-.lateral-paginas .lateral-item { -webkit-user-drag: none; }
+.lateral-paginas { position: relative; display: flex; flex-direction: column; gap: 4px; }
 .lateral-pe { flex: none; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--lateral-linha); }
 .lateral-acao {
   width: 100%; height: 42px; border: 0; background: none; cursor: pointer;
@@ -310,7 +309,8 @@ body.com-lateral.lateral-pronta { transition: padding-left .35s var(--suave), ba
 /* modo Organizar: alça à direita, contorno em cada página, o clique não abre a página */
 .lateral-alca { display: none; place-items: center; margin: 0 -8px 0 auto; padding: 8px; opacity: .6; touch-action: none; cursor: grab; }
 .lateral-item .lateral-alca .ic { width: 18px; height: 18px; color: inherit; }
-.lateral-organizando .lateral-paginas .lateral-item { cursor: grab; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
+.lateral-organizando .lateral-paginas { user-select: none; -webkit-user-select: none; }
+.lateral-organizando .lateral-paginas .lateral-item { cursor: grab; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); -webkit-user-drag: none; }
 .lateral-organizando .lateral-paginas .lateral-item.ativa { box-shadow: 0 10px 24px -12px rgba(0, 0, 0, .55); }
 .lateral-organizando .lateral-paginas .lateral-alca { display: grid; }
 .lateral-organizando #btn-organizar { background: var(--laranja); color: #fff; }
@@ -338,7 +338,6 @@ body.lateral-arrastando, body.lateral-arrastando * { cursor: grabbing !important
   }
   body.com-lateral:not(.lateral-aberta) .lateral-item:hover .rotulo,
   body.com-lateral:not(.lateral-aberta) .lateral-item:focus-visible .rotulo { opacity: 1; transform: translate(0, -50%); }
-  body.com-lateral.lateral-arrastando:not(.lateral-aberta) .lateral-item .rotulo { opacity: 0; }
   body.com-lateral:not(.lateral-aberta) .lateral-dica { display: none; }
 }
 

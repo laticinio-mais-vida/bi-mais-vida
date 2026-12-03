@@ -4,9 +4,9 @@
 //
 // Quando as páginas não cabem na altura da tela, a lista rola por dentro (o topo e o rodapé da barra ficam parados).
 //
-// Cada pessoa escolhe a ordem das páginas: arrastando com o mouse a qualquer hora, ou pelo botão "Organizar o menu" do
-// rodapé da barra, que também serve no celular (arrastar pela alça) e no teclado (setas para cima e para baixo). A ordem
-// fica guardada neste navegador, por login; a ordem padrão é a do index.html. Usuários (Administração) fica fora disso.
+// Cada pessoa escolhe a ordem das páginas, só pelo botão "Organizar o menu" do rodapé da barra: nele, arrasta com o mouse,
+// com o dedo (pela alça) ou move com as setas do teclado. Fora dele, as páginas não se arrastam. A ordem fica guardada
+// neste navegador, por login; a ordem padrão é a do index.html. Usuários (Administração) fica fora disso.
 import { guardar, icone, ler } from "./util.js";
 
 const CHAVE = "mv-lateral";
@@ -207,14 +207,12 @@ function organizar(ligar) {
 function ligarArrastar() {
   const pai = el.paginas;
   let toque = null; // o ponteiro apertado num item: { a, id, x0, y0, y, pega, arrastando }
-  let arrastou = false; // o clique que vem logo depois de soltar não abre a página
   let quadro = 0;
 
-  pai.addEventListener("dragstart", (e) => e.preventDefault()); // sem o arrastar de link do navegador
-
-  // No modo Organizar o clique não abre a página; fora dele, só o clique que fecha um arrastar.
+  // No modo Organizar o link não se arrasta pelo navegador e o clique não abre a página.
+  pai.addEventListener("dragstart", (e) => { if (organizando) e.preventDefault(); });
   pai.addEventListener("click", (e) => {
-    if (!organizando && !arrastou) return;
+    if (!organizando) return;
     e.preventDefault();
     e.stopPropagation();
   }, true);
@@ -234,10 +232,10 @@ function ligarArrastar() {
 
   pai.addEventListener("pointerdown", (e) => {
     const a = e.target.closest(".lateral-item");
-    if (!a || toque || e.button !== 0) return;
-    // O dedo (ou a caneta) arrasta só pela alça do modo Organizar; fora dela, rola a lista e toca na página.
-    if (e.pointerType !== "mouse" && !(organizando && e.target.closest(".lateral-alca"))) return;
-    arrastou = false;
+    // Só no modo Organizar. O mouse pega o item em qualquer ponto; o dedo (ou a caneta) só pela alça, e no resto do
+    // item rola a lista.
+    if (!organizando || !a || toque || e.button !== 0) return;
+    if (e.pointerType !== "mouse" && !e.target.closest(".lateral-alca")) return;
     toque = { a, id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, arrastando: false };
     window.addEventListener("pointermove", mover);
     window.addEventListener("pointerup", soltar);
@@ -248,7 +246,7 @@ function ligarArrastar() {
     if (e.pointerId !== toque.id) return;
     toque.y = e.clientY;
     if (toque.arrastando || Math.hypot(e.clientX - toque.x0, e.clientY - toque.y0) < LIMIAR) return;
-    toque.arrastando = arrastou = true;
+    toque.arrastando = true;
     toque.pega = toque.y0 - toque.a.getBoundingClientRect().top; // a altura em que o item foi pego
     try { toque.a.setPointerCapture(toque.id); } catch { /* o ponteiro já foi solto */ }
     toque.a.classList.add("arrastando");
@@ -297,7 +295,6 @@ function ligarArrastar() {
     document.body.classList.remove("lateral-arrastando");
     if (de && !semMovimento()) a.animate([{ translate: de }, { translate: "0 0" }], { duration: 160, easing: "ease-out" });
     salvarOrdem();
-    setTimeout(() => { arrastou = false; }, 0); // o clique, se vier, chega antes disto
   }
 }
 
