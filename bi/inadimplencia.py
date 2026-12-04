@@ -94,8 +94,6 @@ menor.
 Alertas da lista: cada alerta mostra os clientes da lista que caem nele e o valor inadimplente deles.
 - Vendeu para inadimplente: o cliente recebeu título novo nos últimos 90 dias e, no dia da emissão, tinha em outro
   título uma parcela vencida há mais de 7 dias e ainda não paga.
-- Sem bloqueio no ERP: a parcela mais antiga passa de 30 dias de atraso e o cadastro não está bloqueado (o alerta só
-  existe quando o bloqueio veio no cache).
 - Acima do limite: o total em aberto passa do limite de crédito do cadastro (só para quem tem limite maior que zero).
 - Reincidente: 3 ou mais "meses com atraso".
 - Mais de 180 dias: a parcela mais antiga passa de 180 dias de atraso.
@@ -161,7 +159,6 @@ MESES_FLUXO = 12      # meses antes do atual nos gráficos por mês (entrou × r
 JANELA = 365          # dias das vendas a prazo, da pontualidade e do "de cada R$ 100"
 PASSOS = (0, 7, 15, 30, 60, 90)  # "de cada R$ 100 que vencem, quanto passa de N dias" (0 = passa do vencimento)
 DIAS_VENDA_ALERTA = 90   # vendeu a prazo nos últimos N dias para quem já estava inadimplente
-DIAS_SEM_BLOQUEIO = 30   # inadimplente há mais de N dias e sem bloqueio no ERP
 MESES_REINCIDENTE = 3    # atrasou mais de 7 dias em N ou mais meses dos últimos 12
 DIAS_ANTIGO = 180        # vencido há mais de N dias: pouca chance de receber
 DIAS_MUITO_ANTIGO = 365  # "dos quais R$ X há mais de 1 ano"
@@ -181,8 +178,6 @@ def alertas_da_lista(modo: str = "parcelas") -> tuple:
         ("vendeu", "Vendeu para inadimplente",
          f"Recebeu venda a prazo nos últimos {DIAS_VENDA_ALERTA} dias quando já tinha {vencida} há mais de "
          f"{TOLERANCIA} dias."),
-        ("sem_bloqueio", "Sem bloqueio no ERP",
-         f"Tem {vencida} há mais de {DIAS_SEM_BLOQUEIO} dias e o cadastro não está bloqueado no ERP."),
         ("acima_limite", "Acima do limite", "O total em aberto passa do limite de crédito do cadastro."),
         ("reincidente", "Reincidente",
          f"Atrasou mais de {TOLERANCIA} dias em {MESES_REINCIDENTE} ou mais meses dos últimos 12."),
@@ -668,7 +663,6 @@ class Inadimplencia:
         historico = self._historico(clientes, hoje)
         compras = self._ultimas_compras(clientes, hoje)
         vendeu = self._vendas_a_inadimplentes(ids, hoje)
-        sem_bloqueio = self.calc.cache.sem_bloqueio
         itens = []
         for c in clientes:
             ps = sorted(devedores[c], key=lambda a: (a.vencimento, a.titulo, a.numero or 0))
@@ -680,7 +674,6 @@ class Inadimplencia:
             limite = cad["limite"] if cad["limite"] > 0 else None
             alertas = [k for k, vale in (
                 ("vendeu", c in vendeu),
-                ("sem_bloqueio", not sem_bloqueio and dias > DIAS_SEM_BLOQUEIO and not cad["bloqueado"]),
                 ("acima_limite", limite is not None and em_aberto > limite + 0.005),
                 ("reincidente", h["meses_com_atraso"] >= MESES_REINCIDENTE),
                 ("antigo", dias > DIAS_ANTIGO)) if vale]
@@ -705,8 +698,6 @@ class Inadimplencia:
         itens.sort(key=lambda x: (-x["inadimplente"], x["nome"]))
         resumo = []
         for k, nome, descricao in alertas_da_lista(self.modo()):
-            if k == "sem_bloqueio" and sem_bloqueio:
-                continue
             dele = [x for x in itens if k in x["alertas"]]
             linha = {"id": k, "nome": nome, "descricao": descricao, "clientes": len(dele),
                      "valor": sum(x["inadimplente"] for x in dele)}
@@ -716,9 +707,9 @@ class Inadimplencia:
                                    "valor": sum(v["valor"] for v in vendeu.values())}
             resumo.append(linha)
         avisos = []
-        if sem_bloqueio:
-            avisos.append("O bloqueio dos clientes no ERP ainda não chegou do computador da empresa: a coluna e o alerta "
-                          "de bloqueio aparecem depois da próxima atualização.")
+        if self.calc.cache.sem_bloqueio:
+            avisos.append("O bloqueio dos clientes no ERP ainda não chegou do computador da empresa: a coluna do bloqueio "
+                          "aparece depois da próxima atualização.")
         return {
             "itens": itens,
             "total": {"inadimplente": sum(x["inadimplente"] for x in itens), "clientes": len(itens),

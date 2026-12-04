@@ -219,16 +219,16 @@ class TestCobranca(Base):
         acougue = next(x for x in d["itens"] if x["id"] == 3)
         self.assertEqual((acougue["inadimplente"], acougue["dias"], acougue["faixa"], acougue["em_aberto"],
                           acougue["meses_com_atraso"], acougue["atrasos_12m"]), (900.0, 259, "181+", 1200.0, 3, 3))
-        self.assertEqual(acougue["alertas"], ["vendeu", "sem_bloqueio", "acima_limite", "reincidente", "antigo"])
+        # o bloqueio no ERP é só uma coluna: não há alerta de "sem bloqueio"
+        self.assertEqual(acougue["alertas"], ["vendeu", "acima_limite", "reincidente", "antigo"])
+        self.assertEqual(acougue["bloqueado"], False)
         self.assertEqual(acougue["vendeu"], {"titulos": 1, "valor": 300.0, "ultima": "2026-09-20"})
         resumo = {x["id"]: x for x in d["alertas"]}
         self.assertEqual({k: (x["clientes"], x["valor"]) for k, x in resumo.items()},
-                         {"vendeu": (1, 900.0), "sem_bloqueio": (1, 900.0), "acima_limite": (2, 3400.0),
-                          "reincidente": (1, 900.0), "antigo": (1, 900.0)})
+                         {"vendeu": (1, 900.0), "acima_limite": (2, 3400.0), "reincidente": (1, 900.0),
+                          "antigo": (1, 900.0)})
         self.assertEqual(resumo["vendeu"]["vendas"], {"dias": 90, "clientes": 1, "titulos": 1, "valor": 300.0})
         self.assertIn("já tinha parcela vencida há mais de 7 dias", resumo["vendeu"]["descricao"])
-        # a padaria tem 28 dias e está bloqueada: não entra no alerta de bloqueio
-        self.assertNotIn("sem_bloqueio", next(x for x in d["itens"] if x["id"] == 2)["alertas"])
 
     def test_vendido_por_outro_vendedor_e_sem_bloqueio_no_cache(self):
         # o 104 (título de um vendedor da BA, cliente da carteira do ES) passa a ter 9 dias de atraso
@@ -244,8 +244,8 @@ class TestCobranca(Base):
         mercado = next(x for x in d["itens"] if x["id"] == 1)
         self.assertEqual((mercado["inadimplente"], mercado["vendido_por_outro"], mercado["vendedor"]["id"],
                           mercado["bloqueado"]), (850.0, True, ES, None))
-        self.assertNotIn("sem_bloqueio", {x["id"] for x in d["alertas"]})
-        self.assertTrue(any("bloqueio" in a for a in d["avisos"]))
+        self.assertEqual([x["id"] for x in d["alertas"]], ["vendeu", "acima_limite", "reincidente", "antigo"])
+        self.assertTrue(any("coluna do bloqueio" in a for a in d["avisos"]))
 
 
 class TestVendedores(Base):

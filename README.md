@@ -2077,7 +2077,6 @@ Num título de R$ 3.000 em 3 parcelas, com a 1ª paga e a 2ª atrasada, o crédi
 
 - **Vendeu para inadimplente:** recebeu venda a prazo nos últimos 90 dias quando já tinha parcela vencida há mais de 7
   dias. O cartão "Vendido a quem já devia" soma todo cliente do recorte, mesmo o que já pagou depois.
-- **Sem bloqueio no ERP:** parcela vencida há mais de 30 dias e cadastro não bloqueado.
 - **Acima do limite:** o total em aberto passa do limite de crédito do cadastro.
 - **Reincidente:** atrasou mais de 7 dias em 3 ou mais meses dos últimos 12.
 - **Mais de 180 dias:** tem parcela vencida há mais de 180 dias.
