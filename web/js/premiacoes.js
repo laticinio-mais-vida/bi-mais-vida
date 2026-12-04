@@ -1,6 +1,7 @@
 // Página Premiações: os vendedores (a página "Premiacao Vendedores" do Power BI), os supervisores (os regulamentos de
 // nov/2026: um quadro por supervisor, com as parcelas, a trava, o bônus e o desconto) e a Comissão (a comissão dos
-// vendedores das equipes BA e ES), uma aba para cada, como as abas da página de Metas. A conta fica no servidor
+// vendedores das equipes BA e ES e, num total só por produto, a dos terceirizados e PJ), uma aba para cada, como as abas
+// da página de Metas. A conta fica no servidor
 // (bi/premiacoes.py); aqui é a apresentação: os cartões, as tabelas dos vendedores e da comissão (que viram imagem para
 // o WhatsApp), os quadros dos supervisores, a comissão por produto e o passo a passo. As abas e os quadros que cada
 // pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário); o PDF da tabela da aba é montado lá também.
@@ -103,8 +104,10 @@ function atualizarUrl() {
   history.replaceState(null, "", `#/premiacoes${s ? `?${s}` : ""}`);
 }
 
-// O que a aba mostra: sem linhas (nenhum vendedor do acesso no mês), o PDF fica desligado.
-const temTabela = (d) => d && (d.aba === "supervisores" ? d.supervisores.length > 0 : d.vendedores.length > 0);
+// O que a aba mostra: sem linhas (nenhum vendedor do acesso no mês), o PDF fica desligado. Na Comissão, o resumo dos
+// terceirizados e PJ também conta.
+const temTabela = (d) => d && (d.aba === "supervisores" ? d.supervisores.length > 0
+  : d.vendedores.length > 0 || (d.aba === "comissao" && (d.terceirizados?.produtos.length || 0) > 0));
 
 async function carregar(silencioso = false) {
   const conteudo = document.getElementById("p-conteudo");
@@ -669,9 +672,11 @@ function rotuloBrindes(motivos) {
 
 function renderComissao(d) {
   const t = d.total;
+  const terc = d.terceirizados; // null: o acesso não vê todos os vendedores (o resumo soma todos os terceirizados)
   if (!d.vendedores.length) {
     return `<section class="cartao secao vazio entra" style="--i:1">${icone("moeda")}<p>Nenhum vendedor das equipes BA e ES do seu acesso vendeu em ${esc(d.mes.rotulo)}.</p></section>
-      ${comoComissao(d, 2)}`;
+      ${terc ? tabelaTerceirizados(d, 2) : ""}
+      ${comoComissao(d, 3)}`;
   }
   const brindes = rotuloBrindes(d.motivos_brindes);
   const aPagar = kpi({
@@ -696,10 +701,70 @@ function renderComissao(d) {
     meta: d.sem_brindes ? "os brindes ainda não chegaram do computador da empresa" : `de <b>${fmt.moeda(t.brindes)}</b> em brindes ${esc(brindes)}`,
     rodape: d.motivos_brindes.slice(0, 4).map((m) => [`${m.id} · ${esc(motivoCurto(m.nome))}`, ""]),
   });
-  return `<section class="kpis secao n4 pr-kpis">${aPagar}${vendas}${devolucoes}${descBrindes}</section>
-    ${tabelaComissao(d, 5, brindes)}
-    ${detalheComissao(d, 6)}
-    ${comoComissao(d, 7)}`;
+  const venderam = terc ? terc.vendedores.filter((v) => v.vendeu).length : 0;
+  const terceirizados = !terc ? "" : kpi({
+    i: 5, cor: "var(--s-mus)", ic: "pessoas", rotulo: "Terceirizados e PJ", valor: fmt.moeda2(0), contar: terc.total.comissao,
+    meta: `um total só, sobre <b>${fmt.moeda(terc.total.vendido)}</b> vendidos por ${venderam} vendedor${venderam === 1 ? "" : "es"}`,
+    rodape: [["sem desconto de devoluções e brindes", ""], ["à parte do a pagar dos vendedores", ""]],
+  });
+  return `<section class="kpis secao ${terc ? "n5" : "n4"} pr-kpis">${aPagar}${vendas}${devolucoes}${descBrindes}${terceirizados}</section>
+    ${tabelaComissao(d, 6, brindes)}
+    ${detalheComissao(d, 7)}
+    ${terc ? tabelaTerceirizados(d, 8) : ""}
+    ${comoComissao(d, 9)}`;
+}
+
+// "1.004,30 kg" e "7.146 un": kg com duas casas; unidade sem casa quando é inteira.
+function quantidade(v, unidade) {
+  if (v == null) return "—";
+  const kg = /^KG/i.test(unidade || "");
+  const casas = kg || Math.abs(v - Math.round(v)) > 1e-6 ? 2 : 0;
+  const n = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas }).format(v);
+  return `${n}<small class="fraco"> ${kg ? "kg" : "un"}</small>`;
+}
+
+// Terceirizados e PJ: um total só, com o resumo por produto (a aba RESUMO COMISSÃO da planilha do RH), sem desconto.
+function tabelaTerceirizados(d, i) {
+  const terc = d.terceirizados;
+  const t = terc.total;
+  const nomes = terc.vendedores.map((v) => esc(v.nome)).join(", ");
+  const linhas = terc.produtos.map((p, k) => `<tr style="--i:${k}">
+      <td class="rotulo">${esc(p.nome)}</td>
+      <td>${quantidade(p.quantidade, p.unidade)}</td>
+      <td>${fmt.moeda2(p.vendido)}</td>
+      <td>${fmt.moeda2(p.preco_medio)}</td>
+      <td>${p.devolvida ? quantidade(p.devolvida, p.unidade) : "—"}</td>
+      <td>${fmt.moeda2(p.comissao)}</td>
+      <td class="total">${fmt.moeda2(p.por_unidade)}</td></tr>`).join("");
+  const corpo = `
+    <div class="relatorio-cab">
+      <img src="/img/logo-maisvida.png" alt="Mais Vida">
+      <div>
+        <div class="rt">Comissão dos terceirizados e PJ · ${esc(d.mes.rotulo)}</div>
+        <div class="rs">${d.situacao === "final" ? "Mês fechado" : "Prevista (mês em andamento)"} · dados até ${fmt.semana(d.data_ref)}, ${fmt.data(d.data_ref)}</div>
+      </div>
+      <div class="rl"><span>Comissão: a gravada no ERP em cada venda</span><span>Sem desconto de devoluções e brindes</span></div>
+    </div>
+    <table class="relatorio-tabela pr-tabela pr-com pr-terc">
+      <thead><tr><th>Produto</th><th>Quantidade</th><th>Vendido</th><th>Preço médio</th><th>Devolvida</th><th>Comissão</th>
+        <th class="total">Comissão por unidade</th></tr></thead>
+      <tbody>${linhas || `<tr><td class="rotulo" colspan="7">Nenhum dos terceirizados e PJ vendeu em ${esc(d.mes.rotulo)}.</td></tr>`}</tbody>
+      <tfoot><tr><td class="rotulo">Total · ${t.produtos} produto${t.produtos === 1 ? "" : "s"}</td><td></td><td>${fmt.moeda2(t.vendido)}</td>
+        <td></td><td></td><td>${fmt.moeda2(t.comissao)}</td><td class="total"></td></tr></tfoot>
+    </table>`;
+  const arquivo = `comissao-terceirizados-${d.mes.valor}`;
+  return `
+  <section class="cartao secao entra" style="--i:${i}">
+    <div class="cartao-cab">
+      <div><h3>${icone("pessoas")}Terceirizados e PJ</h3>
+        <p class="sub">Um total só, por produto: a comissão que o ERP gravou nas vendas a cliente deles, sem desconto · comissão por unidade = comissão ÷ (quantidade − devolvida) · entram ${nomes || "ninguém (escolha em Configurar)"}</p></div>
+      <div class="acoes-relatorio">
+        <button class="btn" data-captura="copiar" data-arquivo="${arquivo}" title="Copia a tabela como imagem para colar no WhatsApp">${icone("disco")}Copiar imagem</button>
+        <button class="btn icone" data-captura="baixar" data-arquivo="${arquivo}" title="Baixar a tabela como imagem (PNG)">${icone("abaixo")}</button>
+      </div>
+    </div>
+    <div class="tabela-rolagem relatorio-rolagem"><div class="relatorio">${corpo}</div></div>
+  </section>`;
 }
 
 function tabelaComissao(d, i, brindes) {
@@ -845,7 +910,7 @@ function comoComissao(d, i) {
       <div class="metodo-corpo">
         <ol class="metodo-passos">
           <li><b>Quem entra:</b> os vendedores das equipes BA e ES (pelas Configurações das metas ou pelo supervisor no
-            ERP), que no ERP ganham comissão sobre a venda. O Edir e os terceiros ganham sobre o recebimento e ficam fora.</li>
+            ERP), menos os da lista Terceirizados e PJ, que vão num total à parte (veja abaixo).</li>
           <li><b>O %:</b> é do vendedor para cada produto, na tabela de comissão do ERP (vendedor × produto). Para mudar um
             %, mude no ERP.</li>
           <li><b>Comissão das vendas:</b> a que o ERP gravou em cada item de venda a cliente não cancelada: o valor do item
@@ -864,6 +929,19 @@ function comoComissao(d, i) {
           <li><b>A pagar:</b> a comissão das vendas mais a de promotor, menos os dois descontos. Fica negativa quando as
             devoluções do mês passam da comissão.</li>
         </ol>
+        <h4>Terceirizados e PJ</h4>
+        <ul class="metodo-passos">
+          <li><b>Um total só:</b> a comissão deles não é paga por vendedor; vai num total, com um resumo por produto (como a
+            aba RESUMO COMISSÃO da planilha do RH). Quem entra fica em Premiações › Configurar › Comissão; quem está lá sai
+            da tabela dos vendedores.</li>
+          <li><b>Comissão:</b> a que o ERP gravou em cada item de venda a cliente não cancelada deles, a mesma conta das
+            vendas dos vendedores. O total é a soma dela: devoluções e brindes <b>não</b> descontam.</li>
+          <li><b>Devolvida e comissão por unidade:</b> a devolvida é a quantidade das devoluções não canceladas deles, de
+            todos os motivos, pela data da nota; só entra na comissão por unidade = comissão ÷ (quantidade − devolvida).
+            Preço médio = vendido ÷ quantidade.</li>
+          <li>O resumo só aparece para quem vê todos os vendedores, porque soma todos eles. Promotor ligado a um
+            terceirizado ou PJ fica fora da aba (a página avisa o valor).</li>
+        </ul>
         <h4>Bom saber</h4>
         <ul class="metodo-passos">
           <li>Devolução ou brinde de um produto sem % na tabela do vendedor não desconta (aparece marcado em Comissão por

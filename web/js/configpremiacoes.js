@@ -2,7 +2,8 @@
 // pesos, meta do mix, prêmio da inadimplência e as metas de todo mês de clientes novos e de reativação); as regras dos
 // supervisores (as faixas, a trava, o bônus, o desconto pelo vencido, os dias sem comprar da reativação, os produtos
 // fora do mix e os dias de atraso da inadimplência); as metas de um supervisor num mês; os motivos dos brindes que
-// descontam da comissão e quem recebe a comissão de cada promotor; e, em "Acesso por usuário", as abas e os quadros de supervisor que cada visualizador vê (os
+// descontam da comissão, quem recebe a comissão de cada promotor e quem vai no total dos terceirizados e PJ; e, em
+// "Acesso por usuário", as abas e os quadros de supervisor que cada visualizador vê (os
 // vendedores dele, em todas as páginas, ficam em Usuários; aqui só aparecem, para avisar do quadro que ficaria de fora).
 // Tudo vale depois de Salvar; as regras, para todos os meses.
 import { api, esc, fmt, icone, toast } from "./util.js";
@@ -19,7 +20,7 @@ const SECOES = [["vendedores", "usuario", "Vendedores"], ["supervisores", "pesso
 const ABAS = [
   ["vendedores", "usuario", "Vendedores", "a premiação de cada vendedor pela meta de clientes"],
   ["supervisores", "pessoas", "Supervisores", "os quadros dos supervisores, que somam a carteira inteira do estado"],
-  ["comissao", "moeda", "Comissão", "a comissão de cada vendedor das equipes BA e ES"],
+  ["comissao", "moeda", "Comissão", "a comissão de cada vendedor das equipes BA e ES e o total dos terceirizados e PJ"],
 ];
 const NOME_EQUIPE = { ES: "ES", BA: "BA", EDIR: "Edir" };
 
@@ -161,7 +162,7 @@ function ligarPadrao(alvo) {
     const metasMes = rasc.supervisores.metas_mes;
     rasc = clone(dados.padrao);
     rasc.supervisores.metas_mes = metasMes; // as metas trocadas em cada mês ficam
-    toast("Padrão aplicado (faixas dos vendedores, supervisores, regras, brindes da comissão e promotores); as metas de cada mês ficam. Confira e salve");
+    toast("Padrão aplicado (faixas dos vendedores, supervisores, regras, brindes da comissão, promotores e terceirizados); as metas de cada mês ficam. Confira e salve");
     renderSecao();
   });
 }
@@ -405,13 +406,23 @@ function secaoRegras(alvo) {
 // ======================================================================================
 // Comissão: os brindes que descontam e quem recebe a comissão de cada promotor
 // ======================================================================================
+// A equipe de quem pode ir para os terceirizados e PJ, em palavras.
+function equipeTerc(v) {
+  if (v.equipe === "ES" || v.equipe === "BA") return `Equipe ${v.equipe}`;
+  if (v.equipe === "EDIR") return "Edir";
+  if (v.equipe === "OCULTO") return "Oculto nas Metas";
+  return v.terceiros_erp ? "Supervisor TERCEIROS no ERP" : "Sem equipe";
+}
+
 function secaoComissao(alvo) {
   const c = rasc.comissao;
   const recebe = Object.fromEntries(c.promotores.map((x) => [x.promotor, x.vendedor]));
   const vendedores = dados.vendedores_comissao || [];
+  const terc = new Set(c.terceirizados);
+  const rotuloVend = (v) => `${v.nome}${v.estado ? ` (${v.estado})` : ""}${v.inativo ? " · inativo" : ""}${terc.has(v.id) ? " · terceirizado/PJ: não entra" : ""}`;
   const opcoes = (p) => {
     const atual = recebe[p.id];
-    const lista = vendedores.map((v) => `<option value="${v.id}"${v.id === atual ? " selected" : ""}>${esc(v.nome)}${v.estado ? ` (${esc(v.estado)})` : ""}${v.inativo ? " · inativo" : ""}</option>`);
+    const lista = vendedores.map((v) => `<option value="${v.id}"${v.id === atual ? " selected" : ""}>${esc(rotuloVend(v))}</option>`);
     if (atual != null && !vendedores.some((v) => v.id === atual)) {
       lista.unshift(`<option value="${atual}" selected>Vendedor ${atual} (fora das equipes BA e ES)</option>`);
     }
@@ -427,7 +438,7 @@ function secaoComissao(alvo) {
       <p class="sub">A comissão das vendas é a que o ERP gravou em cada venda (o % do vendedor para o produto no dia da
         venda); a de promotor, o valor de cada item × o % do promotor gravado nele. Delas saem todas as devoluções do mês e os brindes
         dos motivos marcados abaixo, × o % de hoje da tabela do ERP. Os % de cada vendedor, promotor e produto ficam no ERP:
-        para mudar um %, mude lá. Entram só as equipes BA e ES.</p></div></div>
+        para mudar um %, mude lá. Entram só as equipes BA e ES, menos os terceirizados e PJ (no fim desta tela).</p></div></div>
     <h3 class="pr-config-tit">Brindes que descontam da comissão <small class="fraco">padrão: danificado (10, 11 e 12) e vencido (16); as devoluções descontam todas</small></h3>
     <div class="pr-config-motivos">
       ${dados.motivos.map((m) => `<label><input type="checkbox" data-motivo-com="${m.id}"${c.motivos_brindes.includes(m.id) ? " checked" : ""}>${m.id} · ${esc(m.nome)}</label>`).join("")}
@@ -443,8 +454,34 @@ function secaoComissao(alvo) {
         <tbody>${linhas || `<tr><td class="esq" colspan="3">Nenhum promotor com comissão.</td></tr>`}</tbody>
       </table>
     </div>
+    <h3 class="pr-config-tit">Terceirizados e PJ <small class="fraco">a comissão de quem está marcado vai num total só, por produto, sem desconto de devoluções e brindes; ele sai da tabela dos vendedores</small></h3>
+    <p class="sub">Como a aba RESUMO COMISSÃO da planilha do RH. Padrão: os oito do supervisor TERCEIROS no ERP e os PJ
+      Rubens ES e Franquelin R13. O resumo só aparece para quem vê todos os vendedores.</p>
+    <div class="tabela-rolagem">
+      <table class="dados pr-config-terc">
+        <thead><tr><th>Entra</th><th>Vendedor</th><th>Equipe</th><th>Comissão no último ano</th></tr></thead>
+        <tbody>${(dados.terceirizaveis || []).map((v) => `<tr>
+          <td class="centro"><input type="checkbox" data-terc="${v.id}" aria-label="${esc(v.nome)} nos terceirizados e PJ"${terc.has(v.id) ? " checked" : ""}></td>
+          <td class="esq">${esc(v.nome)} <small class="fraco">${v.id}</small>${v.inativo ? ` <span class="chip">inativo</span>` : ""}</td>
+          <td>${esc(equipeTerc(v))}</td>
+          <td>${v.comissao_12m ? fmt.moeda2(v.comissao_12m) : "—"}</td></tr>`).join("") || `<tr><td class="esq" colspan="4">Nenhum vendedor com comissão.</td></tr>`}</tbody>
+      </table>
+    </div>
     ${rodapePadrao()}
   </section>`;
+  alvo.querySelectorAll("[data-terc]").forEach((cx) => cx.addEventListener("change", () => {
+    const id = Number(cx.dataset.terc);
+    c.terceirizados = cx.checked ? [...new Set([...c.terceirizados, id])].sort((a, b) => a - b)
+      : c.terceirizados.filter((v) => v !== id);
+    terc.clear();
+    c.terceirizados.forEach((v) => terc.add(v));
+    // os nomes nas listas de quem recebe a comissão de promotor dizem quem não entra mais
+    alvo.querySelectorAll("[data-promotor] option").forEach((o) => {
+      const v = vendedores.find((x) => String(x.id) === o.value);
+      if (v) o.textContent = rotuloVend(v);
+    });
+    atualizarBarra();
+  }));
   alvo.querySelectorAll("[data-motivo-com]").forEach((cx) => cx.addEventListener("change", () => {
     const id = Number(cx.dataset.motivoCom);
     c.motivos_brindes = cx.checked ? [...new Set([...c.motivos_brindes, id])].sort((a, b) => a - b)

@@ -7,7 +7,8 @@ número de fábrica, que pode ter sido trocado em Configurar (o quadro "Como ...
 números em vigor), e "fixo no código" é o que não muda pela tela.
 
 Geral — quem não aparece, o "hoje" da página e Final × Prevista: vendedor marcado como "Oculto" em Metas › Configurar
-não entra em nenhuma das três abas. O "hoje" das contas é o dia em que os dados foram extraídos do ERP, e não o "dados
+não entra em nenhuma das três abas, a não ser no resumo dos terceirizados e PJ da Comissão, que tem a lista própria. O
+"hoje" das contas é o dia em que os dados foram extraídos do ERP, e não o "dados
 até" que a página mostra, que é o último dia com venda. O mês aparece como Final quando o dia da extração já passou do
 último dia do mês; antes disso aparece como Prevista, e os valores ainda mudam.
 
@@ -128,7 +129,8 @@ EOMONTH(-2)). Na reativação, os títulos de venda do ERP vão até 2012. São 
 o código não as confere.
 
 Comissão — quem entra e a comissão das vendas: só os vendedores das equipes BA e ES (pelas Configurações das metas ou,
-para vendedor sem configuração, pelo supervisor dele no ERP). O Edir, os terceiros e os marcados "Oculto" ficam fora. A
+para vendedor sem configuração, pelo supervisor dele no ERP), menos os da lista Terceirizados e PJ, que vão num resumo à
+parte. O Edir, os terceiros fora dessa lista e os marcados "Oculto" ficam fora. A
 linha aparece no mês em que o vendedor tem venda, devolução, brinde ou comissão como promotor. Só entram vendas,
 devoluções e brindes de tipo CLIENTE. Entram todos os produtos: a lista "Não conta" e as equivalências das Metas não
 valem aqui.
@@ -159,19 +161,40 @@ continua ganhando, como "SAMIRA - VENDA CALL CENTER", nas vendas que a central f
   promotor vai para um vendedor só (um vendedor pode receber de vários). Promotor sem ligação não entra, e só entra se
   quem recebe é das equipes BA ou ES. Padrão: os promotores "… CALL CENTER" dos vendedores, menos o "ROBSON - VENDAS
   CALL CENTER", que o padrão deixa de fora, e as promotoras Jamille e Michele.
+- Promotor ligado a alguém da lista Terceirizados e PJ não entra em lugar nenhum (o resumo deles soma só a comissão das
+  vendas): quem vê o resumo recebe um aviso com o valor do mês.
 - Na linha do vendedor, Devolvido, Brindes e os dois descontos juntam os dele e os dos promotores ligados a ele.
 - Se a comissão de promotor ainda não chegou do computador da empresa, a aba mostra só a das vendas, e a página avisa.
 
-Comissão — nota histórica (não é regra): a aba não vem do Power BI. O Edir e os terceiros ficam fora porque, no ERP,
+Comissão — terceirizados e PJ: a comissão deles vai num total só, com um resumo por produto (a aba RESUMO COMISSÃO da
+planilha do RH), e não por vendedor. Quem entra é a lista de Configurar › Comissão; padrão: os oito do supervisor
+TERCEIROS no ERP (Ailton TX, Franquelin Itabela, Robert, Edir, George SSA, ST, Julio ES e Elielton) e os PJ Rubens ES e
+Franquelin R13. Entram mesmo se marcados "Oculto" nas Metas; quem está na lista sai da tabela dos vendedores.
+- Por produto, nas vendas não canceladas a cliente deles no mês: quantidade, vendido (R$) e a comissão que o ERP gravou
+  em cada item (a mesma das vendas dos vendedores). Preço médio = vendido ÷ quantidade.
+- Devolvida = a quantidade das devoluções não canceladas de cliente deles, de todos os motivos, pela data da nota (como
+  o relatório de devoluções do ERP). Sem as notas no cache, pela data de entrada, e a página avisa.
+- Comissão por unidade = comissão ÷ (quantidade − devolvida); "—" quando tudo voltou.
+- Total = a soma da comissão das vendas: devoluções e brindes NÃO descontam (decisão do usuário, como na planilha).
+- Só os produtos vendidos no mês. A linha de total não tem quantidade nem comissão por unidade (misturaria kg e unidade).
+- Arredondamento: cada linha ao centavo; o total soma os valores exatos e arredonda uma vez, como a linha de total do
+  relatório do ERP (somar as linhas pode dar um centavo de diferença).
+- Quem vê: só quem vê todos os vendedores, porque o resumo soma todos eles. Quem é do supervisor TERCEIROS no ERP,
+  vende no mês e não está na lista nem nas equipes BA e ES gera um aviso.
+
+Comissão — nota histórica (não é regra): a aba não vem do Power BI. O Edir e os terceiros ficavam fora porque, no ERP,
 ganham comissão sobre o recebimento, e não sobre a venda. A conta do promotor (valor do item × % gravado) é a do
-relatório de comissão do ERP, que o RH paga: em out/26 bateu no centavo para Samira, Ricardo EU, Jamille e Michele. São
+relatório de comissão do ERP, que o RH paga: em out/26 bateu no centavo para Samira, Ricardo EU, Jamille e Michele. O
+resumo dos terceirizados e PJ (dez/2026) bateu produto a produto com a planilha "Comissão Outubro 2026" do RH: o total
+dela, R$ 75.799,27, soma os valores do relatório já arredondados a três casas; o do ERP e o do painel é R$ 75.799,24. São
 informações de quando a aba foi feita: o código não as confere.
 
 Geral — acesso: as abas e os quadros de supervisor de cada visualizador ficam em Premiações › Configurar › Acesso por
 usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela Usuários: cada aba mostra só esses
 vendedores, e os totais somam só eles. O quadro de um supervisor soma a carteira inteira do estado, então só aparece
 para quem vê todos os vendedores (sem lista de "só alguns") e tem a equipe do estado dele; sem nenhum quadro, a aba
-Supervisores some. O administrador vê tudo. O PDF de cada aba (bi/premiacoes_pdf.py) sai com o mesmo acesso.
+Supervisores some. O resumo dos terceirizados e PJ, na aba Comissão, só para quem vê todos os vendedores (sem lista de
+vendedores nem de equipes). O administrador vê tudo. O PDF de cada aba (bi/premiacoes_pdf.py) sai com o mesmo acesso.
 """
 from __future__ import annotations
 
@@ -224,6 +247,23 @@ PROMOTORES_PADRAO = (
     (110, 150),  # RICARDO EUNAPOLIS → RICARDO - EU
     (111, 157),  # WALDREY → WALDREY - ES
 )
+# O padrão dos terceirizados e PJ da comissão (dez/2026): a comissão deles vai num total só, por produto (a aba RESUMO
+# COMISSÃO da planilha do RH de out/26, que tem estes dez). Os oito do supervisor TERCEIROS no ERP e dois PJ das equipes
+# ES e BA, que saem da lista dos vendedores.
+TERCEIRIZADOS_PADRAO = (
+    2,    # AILTON - TX
+    61,   # FRANQUELIN - ITABELA
+    62,   # ROBERT
+    85,   # EDIR - PS
+    103,  # GEORGE SSA
+    105,  # ST
+    106,  # JULIO ES
+    113,  # FRANQUELINR13 - ITABELA (PJ, equipe BA)
+    120,  # ELIELTON
+    124,  # RUBENS - ES (PJ, equipe ES)
+)
+SUPERVISOR_TERCEIROS = "TERCEIROS"  # o supervisor dos terceirizados no ERP: quem é dele e falta na lista gera um aviso
+MAX_TERCEIRIZADOS = 300
 JANELA_DE, JANELA_ATE = 7, 2  # inadimplência: meses de emissão, contados para trás a partir do mês escolhido
 _EPS = 1e-9
 
@@ -269,9 +309,10 @@ def padrao() -> dict:
         },
         # Os brindes que descontam da comissão: "BRINDE - DANIFICADO, PROBLEMA NA PRODUÇÃO", "... NA LOGÍSTICA",
         # "... NO CLIENTE" e "BRINDE - VENCIDO". As devoluções descontam todas. promotores: quem recebe a comissão de
-        # cada promotor do ERP.
+        # cada promotor do ERP. terceirizados: os vendedores cuja comissão vai no total dos terceirizados e PJ.
         "comissao": {"motivos_brindes": [10, 11, 12, 16],
-                     "promotores": [{"promotor": p, "vendedor": v} for p, v in PROMOTORES_PADRAO]},
+                     "promotores": [{"promotor": p, "vendedor": v} for p, v in PROMOTORES_PADRAO],
+                     "terceirizados": sorted(TERCEIRIZADOS_PADRAO)},
     }
 
 
@@ -495,12 +536,17 @@ def _valida(cfg: dict) -> dict:
                                        "dias de atraso da inadimplência", 0, 365),
         "metas_mes": _metas_mes(sup_in.get("metas_mes"), {s["id"]: s["nome"] for s in lista}),
     }
-    # As versões salvas antes da aba Comissão não têm a seção, e as de antes da comissão de promotor (dez/2026) não têm
-    # a ligação dos promotores: ficam com o padrão.
+    # As versões salvas antes da aba Comissão não têm a seção, as de antes da comissão de promotor (dez/2026) não têm
+    # a ligação dos promotores e as de antes dos terceirizados (dez/2026) não têm a lista deles: ficam com o padrão.
     com_in = cfg.get("comissao") or {}
+    terceirizados = _inteiros(com_in.get("terceirizados", base["comissao"]["terceirizados"]),
+                              "terceirizados e PJ da comissão")
+    if len(terceirizados) > MAX_TERCEIRIZADOS:
+        raise ValueError(f"use no máximo {MAX_TERCEIRIZADOS} vendedores em terceirizados e PJ")
     comissao = {"motivos_brindes": _inteiros(com_in.get("motivos_brindes", base["comissao"]["motivos_brindes"]),
                                              "motivos dos brindes da comissão"),
-                "promotores": _promotores(com_in.get("promotores", base["comissao"]["promotores"]))}
+                "promotores": _promotores(com_in.get("promotores", base["comissao"]["promotores"])),
+                "terceirizados": terceirizados}
     return {"versao": 2, "vendedores": {"faixas": faixas}, "supervisores": sup, "comissao": comissao}
 
 
@@ -644,6 +690,11 @@ def _mes(i: int) -> dict:
 
 def _limpar(texto) -> str:
     return " ".join(str(texto or "").replace("\xa0", " ").split())
+
+
+def _em_lista(itens: list[str]) -> str:
+    """"A", "A e B", "A, B e C"."""
+    return itens[0] if len(itens) == 1 else f"{', '.join(itens[:-1])} e {itens[-1]}" if itens else ""
 
 
 _CODIGO_CLIENTE = re.compile(r"\s*\(\s*CLIENTE\s+[\d.,/-]+\s*\)", re.I)
@@ -1210,12 +1261,121 @@ class Premiacoes:
         return {i: nome_bonito(n) for i, n in cache.consulta(
             f"SELECT id, nome FROM promotores WHERE id IN ({','.join('?' * len(ids))})", ids) if n}
 
+    @staticmethod
+    def ve_terceirizados(permitidos: set[int] | None, equipes: set[str] | None) -> bool:
+        """O resumo dos terceirizados e PJ soma todos eles: só quem vê todos os vendedores (sem lista de vendedores nem
+        de equipes na tela Usuários) o vê, como os quadros dos supervisores."""
+        return permitidos is None and equipes is None
+
+    def _terceirizados(self, de: dt.date, ate: dt.date, ids: list[int]) -> dict:
+        """O resumo por produto da comissão dos terceirizados e PJ no mês (a aba RESUMO COMISSÃO da planilha do RH): a
+        quantidade, o vendido e a comissão que o ERP gravou nas vendas a cliente deles, a quantidade devolvida (devoluções
+        não canceladas de cliente, pela data da nota) e a comissão por unidade = comissão ÷ (quantidade − devolvida). O
+        total é a soma da comissão, sem desconto. Só os produtos vendidos no mês."""
+        cache = self.calc.cache
+        prod: dict[int, dict] = {}
+        venderam: set[int] = set()
+        avisos = []
+
+        def x(pid):
+            return prod.setdefault(pid, {"quantidade": 0.0, "vendido": 0.0, "comissao": 0.0, "devolvida": 0.0})
+
+        if ids:
+            lista = ",".join("?" * len(ids))
+            for vid, pid, q, v in cache.consulta(
+                    "SELECT id_vendedor, id_produto, SUM(quantidade), SUM(valor) FROM vendas_clientes_itens WHERE "
+                    f"tipocliente = 'CLIENTE' AND data BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1, 2",
+                    [de, ate, *ids]):
+                x(pid)["quantidade"] += q or 0
+                x(pid)["vendido"] += v or 0
+                venderam.add(vid)
+            for pid, c in cache.consulta(
+                    "SELECT id_produto, SUM(comissao) FROM comissoes_vendas WHERE tipocliente = 'CLIENTE' "
+                    f"AND data BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1", [de, ate, *ids]):
+                x(pid)["comissao"] += c or 0
+            # A data da nota, como o relatório de devoluções do ERP da planilha; sem as notas, a de entrada.
+            if cache.sem_devolucoes_notas:
+                tabela, data = "devolucoes_clientes_itens", "data"
+                avisos.append("As devoluções nota a nota ainda não chegaram do computador da empresa: nos terceirizados "
+                              "e PJ, a quantidade devolvida conta pela data de entrada, e não pela data da nota, até a "
+                              "próxima atualização.")
+            else:
+                tabela, data = "devolucoes_notas", "emissao"
+            for pid, q in cache.consulta(
+                    f"SELECT id_produto, SUM(quantidade) FROM {tabela} WHERE tipocliente = 'CLIENTE' AND NOT cancelada "
+                    f"AND {data} BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1", [de, ate, *ids]):
+                if pid in prod:
+                    prod[pid]["devolvida"] += q or 0
+        vendidos = sorted(p for p, r in prod.items() if r["quantidade"] or r["vendido"] or r["comissao"])
+        cadastro = {} if not vendidos else {p: (n, u) for p, n, u in cache.consulta(
+            f"SELECT id, nome, unidade FROM produtos WHERE id IN ({','.join('?' * len(vendidos))})", vendidos)}
+        produtos = []
+        for pid in vendidos:
+            r = prod[pid]
+            quantidade, devolvida = round(r["quantidade"], 3), round(r["devolvida"], 3)
+            nome, unidade = cadastro.get(pid, (None, None))
+            produtos.append({
+                "id": pid, "nome": _limpar(nome) or f"Produto {pid}", "unidade": _limpar(unidade).upper(),
+                "quantidade": quantidade, "vendido": centavos(r["vendido"]),
+                "preco_medio": _div(r["vendido"], quantidade), "devolvida": devolvida,
+                "comissao": centavos(r["comissao"]),
+                "por_unidade": r["comissao"] / (quantidade - devolvida) if quantidade - devolvida > _EPS else None,
+            })
+        produtos.sort(key=lambda p: p["nome"].upper())  # como na planilha do RH
+        nomes = self.nomes()
+        # O total soma os valores exatos e arredonda uma vez, como a linha de total do relatório do ERP: somar as linhas
+        # já arredondadas pode dar um ou dois centavos de diferença.
+        return {
+            "produtos": produtos,
+            "total": {"vendido": centavos(sum(prod[p]["vendido"] for p in vendidos)),
+                      "comissao": centavos(sum(prod[p]["comissao"] for p in vendidos)), "produtos": len(produtos)},
+            "vendedores": sorted(({"id": v, "nome": nomes.get(v) or f"Vendedor {v}", "vendeu": v in venderam}
+                                  for v in ids), key=lambda v: v["nome"].upper()),
+            "sem_devolucoes_notas": bool(cache.sem_devolucoes_notas),
+            "avisos": avisos,
+        }
+
+    def _avisos_terceirizados(self, i: int, regras, terceiros: set[int], fora: dict[int, int],
+                              mov: dict[int, dict[int, dict]]) -> list[str]:
+        """Para quem vê os terceirizados: o promotor ligado a um terceirizado ou PJ (a comissão de promotor dele fica fora
+        da aba) e quem é do supervisor TERCEIROS no ERP, vendeu no mês e não está na lista nem nas equipes BA e ES."""
+        cache = self.calc.cache
+        nomes = self.nomes()
+        avisos = []
+        if fora and not cache.sem_comissao_promotores:
+            ps = sorted(fora)
+            com = cache.consulta(
+                "SELECT id_promotor, SUM(comissao) FROM comissoes_promotores WHERE tipo = 'venda' AND tipocliente = "
+                f"'CLIENTE' AND data BETWEEN ? AND ? AND id_promotor IN ({','.join('?' * len(ps))}) GROUP BY 1 ORDER BY 1",
+                [_inicio(i), _fim(i), *ps])
+            nomes_prom = self._nomes_promotores(p for p, c in com if (c or 0) >= 0.005)
+            for p, c in com:
+                if (c or 0) >= 0.005:
+                    valor = f"{centavos(c):,.2f}".replace(",", "§").replace(".", ",").replace("§", ".")
+                    avisos.append(f"A comissão como promotor de {nomes_prom.get(p) or f'Promotor {p}'} em "
+                                  f"{rotulo_mes(i)} (R$ {valor}) fica fora da aba: o promotor está ligado a "
+                                  f"{nomes.get(fora[p]) or f'Vendedor {fora[p]}'}, que está em Terceirizados e PJ, e esse "
+                                  "total soma só a comissão das vendas.")
+        do_erp = {v for v, s in cache.consulta("SELECT id, supervisor FROM vendedores")
+                  if _limpar(s).upper() == SUPERVISOR_TERCEIROS}
+        faltam = sorted((nomes.get(v) or f"Vendedor {v}" for v, por_produto in mov.items()
+                         if v in do_erp and v not in terceiros and regras.grupo_conhecido(v) not in ESTADOS
+                         and any(r["vendido"] or r["comissao"] for r in por_produto.values())), key=str.upper)
+        if faltam:
+            um = len(faltam) == 1
+            avisos.append(f"{_em_lista(faltam)} {'é' if um else 'são'} do supervisor TERCEIROS no ERP e "
+                          f"{'vendeu' if um else 'venderam'} em {rotulo_mes(i)}, mas não {'está' if um else 'estão'} em "
+                          "Terceirizados e PJ nem nas equipes BA e ES: a comissão fica fora da aba. Para entrar no total "
+                          "dos terceirizados, marque em Premiações › Configurar › Comissão.")
+        return avisos
+
     def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
                  equipes: set[str] | None = None, abas: list[str] | None = None) -> dict:
         """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (o
         valor de cada item × o % do promotor gravado nele, nas vendas dos promotores ligados a ele), menos as devoluções
-        e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. abas: as que o
-        usuário vê (None = abas_do_acesso só pelos vendedores)."""
+        e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. Os terceirizados e PJ
+        (lista em Configurar) saem dessa lista e vão num resumo por produto à parte, só para quem vê todos os vendedores.
+        abas: as que o usuário vê (None = abas_do_acesso só pelos vendedores)."""
         self._conferir(detalhe=True)
         cache = self.calc.cache
         if cache.sem_comissao:
@@ -1225,7 +1385,11 @@ class Premiacoes:
         regras = self.calc.regras()
         cfg = self.config.atual()["comissao"]
         motivos = cfg["motivos_brindes"]
-        ligacao = {x["promotor"]: x["vendedor"] for x in cfg["promotores"]}
+        terceiros = set(cfg["terceirizados"])
+        ver_terceiros = self.ve_terceirizados(permitidos, equipes)
+        # O promotor ligado a um terceirizado ou PJ não entra: o total deles soma só a comissão das vendas.
+        ligacao = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] not in terceiros}
+        fora = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] in terceiros}
         pcts = {(v, p): pct for v, p, pct in cache.consulta(
             "SELECT id_vendedor, id_produto, MAX(pct) FROM comissoes_percentuais GROUP BY 1, 2")}
         pcts_prom = {} if cache.sem_comissao_promotores else {(pr, p): pct for pr, p, pct in cache.consulta(
@@ -1236,7 +1400,7 @@ class Premiacoes:
         estados = {}
         for vid in sorted(set(mov) | set(mov_prom)):
             estado = regras.grupo_conhecido(vid)
-            if estado in ESTADOS and (equipes is None or estado in equipes) \
+            if estado in ESTADOS and vid not in terceiros and (equipes is None or estado in equipes) \
                     and (permitidos is None or vid in permitidos):
                 estados[vid] = estado
         nomes_produtos = {p["id"]: p["nome"] for p in self._nomes_produtos(
@@ -1307,11 +1471,18 @@ class Premiacoes:
             avisos.append(f"R$ {valor} em devoluções e brindes ({n_sem_pct} produto{'s' if n_sem_pct != 1 else ''} "
                           "de algum vendedor) não descontam: o vendedor (ou o promotor) não tem % de comissão para o "
                           "produto na tabela do ERP. Veja em Comissão por produto.")
+        terceirizados = None
+        if ver_terceiros and terceiros:
+            terceirizados = self._terceirizados(_inicio(i), _fim(i), sorted(terceiros))
+            avisos += terceirizados.pop("avisos")
+        if ver_terceiros:
+            avisos += self._avisos_terceirizados(i, regras, terceiros, fora, mov)
         return {
             **self._base("comissao", i, meses, abas if abas is not None else self.abas_do_acesso(permitidos, equipes)),
             "vendedores": linhas,
             "total": total,
             "por_estado": por_estado,
+            "terceirizados": terceirizados,
             "motivos_brindes": self._nomes_motivos(motivos),
             "sem_brindes": bool(cache.sem_brindes),
             "sem_comissao_promotores": bool(cache.sem_comissao_promotores),
@@ -1352,7 +1523,31 @@ class Premiacoes:
             "produtos": produtos,
             "automatico": {sid: {"fat": m["auto"]["fat"], "cli": m["auto"]["cli"]} for sid, m in metas.items()},
             **self._config_promotores(cfg, regras, desde),
+            "terceirizaveis": self._config_terceirizados(cfg, regras, desde),
         }
+
+    def _config_terceirizados(self, cfg: dict, regras, desde: dt.date) -> list[dict]:
+        """Para Configurar › Comissão › Terceirizados e PJ: os vendedores que dá para marcar (os marcados, os do padrão,
+        os do supervisor TERCEIROS no ERP e os com comissão gravada desde `desde`), com a equipe nas Metas, se são do
+        supervisor TERCEIROS, a comissão desde `desde` e se estão inativos. Os marcados primeiro, depois pela comissão."""
+        cache = self.calc.cache
+        marcados = set(cfg["comissao"]["terceirizados"])
+        com_ano = {} if cache.sem_comissao else dict(cache.consulta(
+            "SELECT id_vendedor, SUM(comissao) FROM comissoes_vendas WHERE tipocliente = 'CLIENTE' AND data >= ? "
+            "GROUP BY 1", [desde]))
+        cadastro = {v: (n, _limpar(s).upper() == SUPERVISOR_TERCEIROS, bool(ina))
+                    for v, n, s, ina in cache.consulta("SELECT id, nome, supervisor, inativo FROM vendedores")}
+        ids = (marcados | set(TERCEIRIZADOS_PADRAO) | {v for v, (_, t, _) in cadastro.items() if t}
+               | {v for v, c in com_ano.items() if (c or 0) >= 0.005})
+        nomes = self.nomes()
+        saida = []
+        for v in ids:
+            nome, terceiros_erp, inativo = cadastro.get(v, (None, False, False))
+            saida.append({"id": v, "nome": nomes.get(v) or nome_vendedor(nome) or f"Vendedor {v}",
+                          "equipe": regras.grupo_conhecido(v), "terceiros_erp": terceiros_erp, "inativo": inativo,
+                          "comissao_12m": round(com_ano.get(v) or 0, 2)})
+        saida.sort(key=lambda x: (x["id"] not in marcados, -x["comissao_12m"], x["nome"].upper()))
+        return saida
 
     def _config_promotores(self, cfg: dict, regras, desde: dt.date) -> dict:
         """Para Configurar › Comissão: os promotores que dá para ligar (os já ligados, os do padrão e os com comissão

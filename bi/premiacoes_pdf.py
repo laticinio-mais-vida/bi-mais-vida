@@ -1,7 +1,8 @@
 """A tabela de cada aba da página Premiações em PDF (fpdf2), em A4 deitado:
 - Vendedores: a tabela da premiação (a mesma que vira imagem para o WhatsApp), com as faixas no cabeçalho;
 - Supervisores: a tabela dos indicadores de cada quadro, com as parcelas e o valor a receber;
-- Comissão: a tabela da comissão de cada vendedor (das vendas e como promotor), com os totais por estado no cabeçalho.
+- Comissão: a tabela da comissão de cada vendedor (das vendas e como promotor), com os totais por estado no cabeçalho,
+  e, para quem vê todos os vendedores, o resumo por produto dos terceirizados e PJ (um total só, sem desconto).
 Só as tabelas (decisão do usuário): sem a conta passo a passo dos supervisores, as listas de clientes ou o detalhe por
 produto da comissão. As observações da página vão no fim. Os dados vêm prontos de bi/premiacoes.py
 (Premiacoes.calcular), já com o acesso de quem baixa; o PDF não mostra códigos internos do ERP, só nomes.
@@ -31,6 +32,8 @@ COL_SUPERVISOR = [("Indicador", 92, "L"), ("Realizado", 36, "R"), ("Meta", 40, "
 COL_COMISSAO = [("Vendedor", 50, "L"), ("Estado", 13, "C"), ("Vendido", 27, "R"), ("Comissão das vendas", 27, "R"),
                 ("% médio", 16, "R"), ("Como promotor", 26, "R"), ("Devolvido", 25, "R"), ("- Comissão", 21, "R"),
                 ("Brindes", 23, "R"), ("- Comissão", 21, "R"), ("A pagar", 24, "R")]
+COL_TERCEIRIZADOS = [("Produto", 89, "L"), ("Quantidade", 30, "R"), ("Vendido", 32, "R"), ("Preço médio", 28, "R"),
+                     ("Devolvida", 28, "R"), ("Comissão", 32, "R"), ("Comissão por unidade", 34, "R")]
 
 
 # --- formatos (os mesmos da página: web/js/util.js fmt) --------------------------------------------
@@ -337,26 +340,74 @@ def rotulo_brindes(motivos: list[dict]) -> str:
 
 def _comissao(doc, d: dict) -> None:
     brindes = rotulo_brindes(d["motivos_brindes"])
+    terc = d.get("terceirizados")
     estados = " · ".join(f"{e['estado']}: {_plural(e['vendedores'], 'vendedor', 'vendedores')}, {moeda(e['a_pagar'])}"
                          for e in d.get("por_estado") or [])
+    if terc:
+        estados += (" · " if estados else "") + f"Terceirizados e PJ: {moeda(terc['total']['comissao'])}"
     _cabecalho(doc, f"Comissão dos vendedores · {mes_titulo(d)}",
                [_situacao(d), f"A comissão das vendas a clientes e a de promotor, menos as devoluções e os brindes "
-                f"{brindes}. Só as equipes BA e ES.", *([estados] if estados else [])],
+                f"{brindes}. Só as equipes BA e ES" + ("; os terceirizados e PJ vão num total à parte." if terc else "."),
+                *([estados] if estados else [])],
                ["Vendas e promotor: o % gravado no ERP", f"Descontos: devoluções e brindes {brindes}",
                 "× o % de hoje da tabela do ERP"])
     if not d["vendedores"]:
         _vazio(doc, f"Nenhum vendedor das equipes BA e ES do seu acesso vendeu em {d['mes']['rotulo']}.")
+    else:
+        traco = lambda v: moeda(v) if v else "—"  # noqa: E731
+        desconto = lambda v: f"- {moeda(v)}" if v else "—"  # noqa: E731
+        sem_brindes, sem_promotor = d.get("sem_brindes"), d.get("sem_comissao_promotores")
+        linhas = [[v["nome"], v["estado"], moeda(v["vendido"]), moeda(v["comissao_vendas"]), pct(v["pct"], 2),
+                   "…" if sem_promotor else traco(v.get("comissao_promotor")), traco(v["devolvido"]),
+                   desconto(v["desc_devolucoes"]), "…" if sem_brindes else traco(v["brindes"]),
+                   desconto(v["desc_brindes"]), moeda(v["a_pagar"])] for v in d["vendedores"]]
+        t = d["total"]
+        _tabela(doc, COL_COMISSAO, linhas,
+                [["Total", str(t["vendedores"]), moeda(t["vendido"]), moeda(t["comissao_vendas"]), pct(t["pct"], 2),
+                  "…" if sem_promotor else traco(t.get("comissao_promotor")), traco(t["devolvido"]),
+                  desconto(t["desc_devolucoes"]), "…" if sem_brindes else traco(t["brindes"]),
+                  desconto(t["desc_brindes"]), moeda(t["a_pagar"])]])
+    if terc:
+        _terceirizados(doc, d, terc)
+
+
+def quantidade(v: float | None, unidade: str) -> str:
+    """Kg com duas casas; unidade sem casa quando é inteira: "1.004,30 kg", "7.146 un"."""
+    if v is None:
+        return "—"
+    kg = (unidade or "").upper().startswith("KG")
+    casas = 2 if kg or abs(v - round(v)) > 1e-6 else 0
+    return f"{_br(v, casas)} {'kg' if kg else 'un'}"
+
+
+def _terceirizados(doc, d: dict, terc: dict) -> None:
+    """O resumo por produto dos terceirizados e PJ (um total só, sem desconto), como a aba RESUMO COMISSÃO do RH."""
+    if doc.get_y() + 40 > doc.page_break_trigger:
+        doc.add_page()
+    else:
+        doc.ln(7)
+    y = doc.get_y()
+    doc.set_font("helvetica", "B", 12)
+    doc.set_text_color(*MARINHO)
+    doc.cell(0, 6, _pdf("Terceirizados e PJ · um total só, por produto"), new_x="LMARGIN", new_y="NEXT")
+    doc.set_xy(doc.l_margin, y)
+    doc.set_text_color(*TINTA)
+    doc.cell(0, 6, _pdf(f"Total: {moeda(terc['total']['comissao'])}"), align="R", new_x="LMARGIN", new_y="NEXT")
+    doc.set_font("helvetica", size=8.5)
+    doc.set_text_color(*CINZA)
+    nomes = [v["nome"] for v in terc["vendedores"]]
+    doc.multi_cell(0, 4.4, _pdf(
+        "A comissão que o ERP gravou nas vendas a cliente deles, sem desconto de devoluções ou brindes; a devolvida "
+        "(pela data da nota) só entra na comissão por unidade = comissão ÷ (quantidade − devolvida). Entram: "
+        f"{_em_lista(nomes)}."), align="L", new_x="LMARGIN", new_y="NEXT")
+    doc.ln(1.5)
+    if not terc["produtos"]:
+        _vazio(doc, f"Nenhum dos terceirizados e PJ vendeu em {d['mes']['rotulo']}.")
         return
-    traco = lambda v: moeda(v) if v else "—"  # noqa: E731
-    desconto = lambda v: f"- {moeda(v)}" if v else "—"  # noqa: E731
-    sem_brindes, sem_promotor = d.get("sem_brindes"), d.get("sem_comissao_promotores")
-    linhas = [[v["nome"], v["estado"], moeda(v["vendido"]), moeda(v["comissao_vendas"]), pct(v["pct"], 2),
-               "…" if sem_promotor else traco(v.get("comissao_promotor")), traco(v["devolvido"]),
-               desconto(v["desc_devolucoes"]), "…" if sem_brindes else traco(v["brindes"]),
-               desconto(v["desc_brindes"]), moeda(v["a_pagar"])] for v in d["vendedores"]]
-    t = d["total"]
-    _tabela(doc, COL_COMISSAO, linhas,
-            [["Total", str(t["vendedores"]), moeda(t["vendido"]), moeda(t["comissao_vendas"]), pct(t["pct"], 2),
-              "…" if sem_promotor else traco(t.get("comissao_promotor")), traco(t["devolvido"]),
-              desconto(t["desc_devolucoes"]), "…" if sem_brindes else traco(t["brindes"]),
-              desconto(t["desc_brindes"]), moeda(t["a_pagar"])]])
+    linhas = [[p["nome"], quantidade(p["quantidade"], p["unidade"]), moeda(p["vendido"]), moeda(p["preco_medio"]),
+               quantidade(p["devolvida"], p["unidade"]) if p["devolvida"] else "—", moeda(p["comissao"]),
+               moeda(p["por_unidade"])] for p in terc["produtos"]]
+    t = terc["total"]
+    _tabela(doc, COL_TERCEIRIZADOS, linhas,
+            [[f"Total ({_plural(t['produtos'], 'produto', 'produtos')})", "", moeda(t["vendido"]), "", "",
+              moeda(t["comissao"]), ""]])

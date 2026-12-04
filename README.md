@@ -496,11 +496,13 @@ depois, como **final**.
   pelo regulamento dela). Cada quadro mostra os indicadores (realizado, meta, alcance, a faixa atingida e a parcela) e
   **A conta**, do conquistado ao valor a receber. "Ver as contas" mostra de onde sai cada número, a carteira de cada
   vendedor e as listas dos clientes novos e das reativações.
-- **Comissão:** a comissão de cada vendedor das equipes BA e ES (veja [A aba Comissão](#a-aba-comissão)).
+- **Comissão:** a comissão de cada vendedor das equipes BA e ES e, num total só por produto, a dos terceirizados e PJ
+  (veja [A aba Comissão](#a-aba-comissão)).
 - **Como é calculado:** o passo a passo de cada aba, com as regras em vigor.
 - **Baixar PDF:** a tabela da aba aberta, no mês escolhido, em PDF (A4 deitado), montada no servidor com o acesso de quem
   baixa: na aba Vendedores, a tabela da premiação com as faixas; na Supervisores, a tabela dos indicadores de cada quadro,
-  com as parcelas conquistadas e o valor a receber; na Comissão, a tabela por vendedor, com os totais por estado. Só as
+  com as parcelas conquistadas e o valor a receber; na Comissão, a tabela por vendedor, com os totais por estado, e o
+  resumo por produto dos terceirizados e PJ (para quem vê todos os vendedores). Só as
   tabelas: sem a conta passo a passo dos supervisores, as listas de clientes ou a comissão por produto. As observações da
   página vão no fim, e o PDF não mostra códigos do ERP, só nomes.
 - **Acesso:** a página é liberada em Usuários, e cada pessoa vê só os vendedores do acesso dela (também em Usuários). As
@@ -585,7 +587,7 @@ todos os meses com dados, mesmo sem META.
   valor do item × %).
 - Na devolução, o ERP grava só o %, às vezes 0, e não o valor. O brinde não tem %.
 - No cadastro do vendedor, as equipes BA e ES ganham comissão sobre a venda. O Edir e os terceiros ganham sobre o
-  recebimento e ficam fora da aba.
+  recebimento; na prática, o RH soma a comissão gravada nas vendas deles num total só (veja Terceirizados e PJ, abaixo).
 - **Comissão de promotor (conferido no ERP em 01/12/2026):** cada item de venda também grava o % e o valor do promotor
   da venda (`LISTAVENDA.COMISSAOPROMOTOR` e `VALORCOMISSAOPROMOTOR`), pela tabela de promotores (`CONFIGCOMISSAOVENDEDOR`,
   linhas de promotor). A empresa usa o promotor para a **comissão dividida**: quem passa um cliente para a central continua
@@ -619,12 +621,31 @@ Devolução ou brinde de um produto sem % na tabela do vendedor (ou do promotor)
 Quando o próprio vendedor vende ao cliente com o promotor dele (aconteceu com Rubens e Waldrey), o ERP grava as duas
 comissões, e as duas entram.
 
+**Terceirizados e PJ (dez/2026):** a comissão deles não é paga por vendedor: vai num total só, com um resumo por
+produto, como a aba RESUMO COMISSÃO da planilha "Comissão Outubro 2026" do RH. Quem entra fica em Configurar › Comissão;
+o padrão são os oito do supervisor TERCEIROS no ERP (Ailton TX, Franquelin Itabela, Robert, Edir, George SSA, ST, Julio ES
+e Elielton) e os PJ Rubens ES e Franquelin R13, que saem da tabela dos vendedores (decisão do usuário em 04/12/2026).
+- Por produto, nas vendas a cliente não canceladas deles: quantidade, vendido, preço médio (vendido ÷ quantidade) e a
+  comissão que o ERP gravou em cada item. **Devolvida** = a quantidade das devoluções não canceladas deles, de todos os
+  motivos, pela **data da nota** (como o relatório de devoluções do ERP); só entra na **comissão por unidade** = comissão
+  ÷ (quantidade − devolvida).
+- **Total = a soma da comissão das vendas, sem desconto de devoluções ou brindes** (como na planilha). Cada linha é
+  arredondada ao centavo; o total soma os valores exatos, como a linha de total do relatório do ERP.
+- Conferência de out/26: os 28 produtos batem com a planilha. O total do painel é R$ 75.799,24, o mesmo da linha de
+  total do relatório do ERP; a planilha dá R$ 75.799,27 porque soma os valores do relatório já arredondados a três
+  casas. A devolvida de dois produtos (Morango 170 g e Ameixa 900 g) mudou depois que o relatório foi tirado (13/11).
+- Só para quem vê todos os vendedores (sem lista de vendedores nem de equipes em Usuários). Promotor ligado a um
+  terceirizado ou PJ (o "RUBENS ES - VENDA CALL CENTER", no padrão) fica fora da aba, e ela avisa o valor do mês. Quem é
+  do supervisor TERCEIROS no ERP, vende no mês e não está na lista nem nas equipes BA e ES também gera um aviso.
+- Sem as devoluções nota a nota no cache (código anterior no PC), a devolvida conta pela data de entrada, e a aba avisa.
+
 **Na tela:**
 - **Cartões:** o total a pagar, por estado; a comissão das vendas, o % médio e a de promotor; o desconto das
-  devoluções; o dos brindes.
+  devoluções; o dos brindes; e, para quem vê todos os vendedores, o total dos terceirizados e PJ.
 - **Tabela por vendedor:** com a coluna "Como promotor"; vira imagem para o WhatsApp (Copiar imagem).
 - **Comissão por produto:** do vendedor escolhido (ou clicado na tabela), com o % médio gravado e o % de hoje da tabela;
   abaixo, "Como promotor" (um resumo por promotor ligado a ele) e a soma até o a pagar.
+- **Terceirizados e PJ:** o resumo por produto, com o total; também vira imagem (Copiar imagem).
 
 A comissão vem de duas tabelas do cache (`comissoes_vendas` e `comissoes_percentuais`). Enquanto o computador da
 empresa não manda os dados com elas (código anterior), a aba avisa que a comissão ainda não chegou. A de promotor vem de
@@ -650,7 +671,8 @@ valem para **todos os meses**: mudar uma faixa ou um peso recalcula também os m
 - **Comissão:** os motivos dos brindes que descontam da comissão (as devoluções descontam todas) e quem recebe a
   comissão de cada promotor do ERP (a lista mostra os ligados, os do padrão e os com comissão no último ano; "não
   entra" tira o promotor). O padrão liga os "… VENDA CALL CENTER" de cada vendedor e as promotoras Jamille e Michele. Os %
-  de cada vendedor, promotor e produto ficam no ERP.
+  de cada vendedor, promotor e produto ficam no ERP. E quem vai no total dos **terceirizados e PJ** (a lista mostra os
+  marcados, os do padrão, os do supervisor TERCEIROS no ERP e os com comissão no último ano, com a equipe de cada um).
 - **Acesso por usuário:** como as "Abas por usuário" de Metas: para cada visualizador, se vê a página, quais abas
   (Vendedores, Supervisores, Comissão) e, com a aba Supervisores, quais quadros (Marcos, Ronaldo, Valdirene). Fica no
   cadastro da pessoa (coluna `premiacoes`, migração 041), não nas regras: salvar só o acesso não grava uma versão nova das
