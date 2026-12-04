@@ -30,6 +30,10 @@ Como funciona:
   módulo de cálculo, repartido em tópicos, só das páginas do acesso de quem pergunta). Ela não fica no recorte: é uma
   tabela extra (TabelasExtras), criada no cursor da pergunta quando a consulta a cita. A IA lê com consultar_sql e
   junta a regra com os números do caso, que vêm das outras ferramentas.
+- Tabelas do cache fora do recorte: brindes, devoluções nota a nota, pedidos um a um e os itens deles, parcelas, CNPJ e
+  comissão (bi/tabelas_cache.py) também são tabelas extras, montadas no cursor da pergunta só quando a consulta as
+  cita, com o corte da página de onde vêm. Os dados vêm do cache em partes e o cursor é fechado no fim da pergunta,
+  para a memória voltar logo.
 - Registro e limites: cada pergunta vai para a tabela assistente_perguntas (bi/uso.py: quem, o quê, consultas, tokens
   e custo). Os limites (o gasto total por dia e por mês; por pessoa, perguntas por dia e gasto por dia e por mês) são
   do administrador, em Configurações do assistente › Limites (bi/uso.py, LimitesAssistente), e são contados nela antes
@@ -76,6 +80,7 @@ MAX_REGISTROS_AGENDA = 60  # dias concluídos que historico_atividade devolve (o
 MAX_RESULTADO = 12000  # caracteres de um resultado de ferramenta devolvido à IA
 MAX_SQL = 8000
 MAX_ARQUIVOS = 5  # arquivos para baixar numa resposta
+MEMORIA_RECORTE = "384MB"  # teto do DuckDB de cada recorte, com as tabelas extras da pergunta (ver Recorte._montar)
 
 
 class ErroAssistente(Exception):
@@ -207,8 +212,11 @@ class Recorte:
         motivos = cache.df("SELECT id AS id_motivo, nome AS motivo FROM motivos")
         motivos["desconta"] = motivos["id_motivo"].isin(sorted(regras.motivos))
 
+        # O teto de memória cobre o recorte (o de todos os vendedores, com crédito, ocupa ~140 MB em dez/2026) e as tabelas
+        # extras do cache que uma pergunta monta em cima dele (os itens dos pedidos: ~50 MB). Passou dele, a consulta dá
+        # erro de memória, sem derrubar o painel.
         con = duckdb.connect(":memory:", config={
-            "threads": 1, "memory_limit": "192MB", "temp_directory": "",
+            "threads": 1, "memory_limit": MEMORIA_RECORTE, "temp_directory": "",
             "autoinstall_known_extensions": False, "autoload_known_extensions": False})
         # id_cadastro: o código no cadastro de clientes (só para tipo CLIENTE). Juntar por ele é uma igualdade
         # simples; com "AND tipo_cliente = 'CLIENTE'" na junção o DuckDB compara linha a linha (segundos).
@@ -831,8 +839,12 @@ class TabelasExtras:
     perguntas não a enxergam e ela some com o cursor) e só com o que quem pergunta pode ver. É por elas que a IA lê as
     fórmulas do painel (tabela formulas, bi/formulas.py) com o mesmo consultar_sql das vendas.
 
-    tabelas: {nome: (colunas do CREATE TABLE, função que devolve as linhas)}; a função só roda se a consulta citar a
-    tabela. negadas: {nome: motivo}, as que este acesso não tem: a IA recebe o motivo em vez de "a tabela não existe"."""
+    tabelas: {nome: (colunas do CREATE TABLE, função que devolve as linhas)} ou {nome: (colunas, função, visão)}; a
+    função só roda se a consulta citar a tabela. As linhas vêm numa lista de tuplas ou em partes (DataFrames com as
+    colunas na ordem do CREATE TABLE, como Cache.em_partes devolve: as tabelas grandes do cache). Com a visão (um SELECT
+    sobre {dados}), os dados vão para a tabela "_" + nome e a IA lê a visão, que junta os nomes do recorte (cliente,
+    vendedor, produto), como faturamento e devolucoes. negadas: {nome: motivo}, as que este acesso não tem: a IA recebe
+    o motivo em vez de "a tabela não existe"."""
 
     def __init__(self, tabelas: dict | None = None, negadas: dict | None = None):
         self.tabelas = dict(tabelas or {})
@@ -870,18 +882,48 @@ class TabelasExtras:
             if nome in self.tabelas:
                 if nome in feitas:
                     continue
-                colunas, linhas = self.tabelas[nome]
+                colunas, linhas, *visao = self.tabelas[nome]
+                tabela = "_" + nome if visao else nome
                 dados = linhas()
-                cur.execute(f"CREATE TEMP TABLE {nome} ({colunas})")
+                cur.execute(f"CREATE TEMP TABLE {tabela} ({colunas})")
+                try:
+                    self._encher(cur, tabela, colunas, dados)
+                    if visao:
+                        cur.execute(f"CREATE TEMP VIEW {nome} AS {visao[0].format(dados=tabela)}")
+                except BaseException:
+                    cur.execute(f"DROP TABLE IF EXISTS {tabela}")  # a próxima consulta tenta de novo
+                    raise
                 feitas.add(nome)
-                if dados:
-                    cur.register("df_extra", pd.DataFrame(dados, columns=[c.split()[0] for c in colunas.split(", ")]))
-                    try:
-                        cur.execute(f"INSERT INTO {nome} SELECT * FROM df_extra")
-                    finally:
-                        cur.unregister("df_extra")
             elif nome in self.negadas:
                 raise ValueError(self.negadas[nome])
+
+    @staticmethod
+    def _encher(cur: duckdb.DuckDBPyConnection, tabela: str, colunas: str, dados) -> None:
+        """Grava as linhas na tabela temporária: uma lista de tuplas de uma vez, ou as partes uma a uma (cada parte sai
+        da memória antes da próxima chegar)."""
+        tipos = [c.split(maxsplit=1) for c in colunas.split(", ")]
+        nomes = [n for n, _ in tipos]
+        if isinstance(dados, list):
+            if not dados:
+                return
+            partes = [pd.DataFrame(dados, columns=nomes)]
+        else:
+            partes = dados
+        selecao = ", ".join(f"CAST(\"{n}\" AS {t})" for n, t in tipos)  # data do pandas (TIMESTAMP) vira DATE etc.
+        try:
+            for parte in partes:
+                if len(parte.columns) != len(nomes):
+                    raise RuntimeError(f"a tabela {tabela} veio com {len(parte.columns)} colunas, e não {len(nomes)}")
+                parte.columns = nomes  # as colunas vêm na ordem do CREATE TABLE
+                cur.register("df_extra", parte)
+                try:
+                    cur.execute(f"INSERT INTO {tabela} SELECT {selecao} FROM df_extra")
+                finally:
+                    cur.unregister("df_extra")
+        finally:
+            fechar = getattr(partes, "close", None)
+            if fechar:
+                fechar()  # solta o cache, se as partes pararam no meio
 
 
 class Ferramentas:
@@ -912,6 +954,14 @@ class Ferramentas:
         self.agenda_propostas: list[dict] = []  # propostas para a agenda (a página mostra o botão de aplicar)
         self.sugestao = sugestao
         self.data_ref = calc.cache.data_ref() or dt.date.today()
+
+    def fechar(self) -> None:
+        """Fecha o cursor da pergunta: as tabelas extras montadas nele (algumas do cache são grandes) saem da memória
+        já, sem esperar o coletor de lixo."""
+        try:
+            self.cur.close()
+        except duckdb.Error:
+            pass
 
     def executar(self, nome: str, args: dict) -> tuple[dict, dict]:
         t0 = time.time()
@@ -1477,6 +1527,59 @@ formulas — como o painel calcula cada número, em texto (as regras de cada pá
   da página, ou 'Geral' para o que vale em todas), assunto, ordem, topico, texto. Só as páginas do acesso de quem
   pergunta. Veja a seção "Como o painel calcula"
 
+Tabelas do cache montadas na hora (só quando a consulta as cita; as maiores levam 1 a 2 s na primeira consulta da
+pergunta). Todas trazem só os vendedores do acesso; o id_produto nelas é o código do ERP (sem a troca de código das
+Configurações das metas). Datas desde 01/01/2024.
+brindes — os brindes não cancelados (mercadoria que sai sem venda), uma linha por dia, vendedor, comprador, produto e
+  motivo: data, ano, mes, id_vendedor, vendedor (o do brinde), id_cliente, cliente, tipo_cliente, vendedor_carteira,
+  id_produto, produto, grupo, id_motivo, motivo ('Sem motivo' = id_motivo 0: até abr/2026 o ERP não pedia o motivo do
+  brinde), troca (motivo de vencido ou de danificado: os brindes de troca, que a página Devoluções e o % de troca do
+  painel de desempenho somam às devoluções), valor, quantidade. Os outros motivos (degustação, pagamento de contrato,
+  doação, transferência e retorno de mercadoria, consumo interno, remessa, perda) não são troca: a página Devoluções e
+  o % de troca não os contam (nas Premiações entram os motivos escolhidos em Configurar). Brinde não é venda: não está
+  em faturamento
+devolucoes_notas — as devoluções nota a nota (as mesmas linhas e os mesmos totais de devolucoes, com a nota):
+  id_devolucao (identifica a nota; o número se repete entre clientes), nota, serie, emissao (data da nota), data (de
+  ENTRADA, a mesma de devolucoes), ano, mes, id_vendedor, vendedor, id_cliente, cliente, tipo_cliente,
+  vendedor_carteira, cancelada, id_produto, produto, grupo, id_motivo, motivo, desconta (como em devolucoes), valor,
+  quantidade. Notas devolvidas = COUNT(DISTINCT id_devolucao)
+pedidos_venda_detalhe — os pedidos do ERP um a um, de venda e de brinde (tipopedido 'PEDIDOVENDA' ou 'PEDIDOBRINDE'),
+  inclusive os cancelados: id_pedido, data (do pedido), ano, mes, criado_em, entrega, id_vendedor, vendedor,
+  id_cliente, cliente, tipo_cliente, vendedor_carteira, tipopedido, status e status_nome (V Venda = virou venda, B
+  Brinde, C Cancelado, L Liberado, S Separado...), cancelada, origem (como no ERP), id_venda (a venda faturada),
+  id_brinde (o brinde), nota_fiscal (número da nota da venda ou do brinde, em texto como no ERP: '055770'), total
+  (soma dos itens), desconto, peso_liquido. A tabela pedidos (acima) conta notas de venda; esta, pedidos
+pedidos_venda_itens — os produtos de cada pedido (junte com pedidos_venda_detalhe por id_pedido): id_pedido,
+  id_produto, produto, grupo, unidade, quantidade, preco (o unitário cobrado), preco_tabela, desconto, total. Tem quase
+  1 milhão de linhas: filtre os pedidos (data, cliente, vendedor) e junte
+parcelas_receber — só para quem tem a página Reavaliação de Crédito (as parcelas dos títulos dos vendedores do acesso,
+  pelo vendedor do título) ou a página Inadimplência (as dos clientes da carteira deles): os títulos a receber parcela
+  a parcela, com as contas da página Inadimplência: id_parcela, id_titulo (o de titulos_receber), numero, id_cliente,
+  cliente, id_vendedor, vendedor (do título), id_vendedor_carteira, vendedor_carteira (de hoje: a Inadimplência
+  reparte por ele), emissao (do título), vencimento (da parcela), vencimento_anterior (só quando o vencimento mudou mais
+  de 3 dias), quitacao (só na quitada), quitado, parcial (paga em parte), valor, recebido, juros e abatimento (do
+  pagamento, só na quitada), saldo (o que falta pagar: valor − recebido, nunca menos que zero; quitada = 0),
+  dias_atraso (em aberto: dia da cópia do banco do ERP − vencimento; quitada: quitação − vencimento), situacao
+  ('quitada', 'inadimplente' = em aberto há mais de 7 dias, 'vencida' = 1 a 7 dias, 'a vencer'), prazo (o combinado no
+  título: '28 DIAS'), nota (da venda), id_venda. Valor inadimplente da página = SUM(saldo) das 'inadimplente'; total
+  em aberto = SUM(saldo) das não quitadas
+clientes_cnpj — só para quem tem a página Reavaliação de Crédito (clientes da carteira dos vendedores do acesso ou com
+  título deles): id_cliente, cliente, cnpj (os 14 dígitos; CPF não vem)
+comissoes_vendas — só para quem tem a aba Comissão das Premiações: a comissão que o ERP gravou nas vendas não
+  canceladas, por dia, vendedor, tipo de comprador e produto: data, ano, mes, id_vendedor, vendedor, tipo_cliente,
+  id_produto, produto, valor (vendido), comissao (gravada: valor × o % do vendedor para o produto no dia da venda)
+comissoes_percentuais — (aba Comissão) a tabela de % de hoje de cada vendedor e produto, que a aba usa para descontar
+  devoluções e brindes: id_vendedor, vendedor, id_produto, produto, pct (em %: 2.5 = 2,5%)
+comissoes_promotores — (aba Comissão; só os promotores ligados a um vendedor do acesso em Premiações › Configurar; o
+  administrador vê todos) a comissão de promotor (comissão dividida com a central e as promotoras): tipo ('venda',
+  'devolucao' ou 'brinde'), data (devolução: de entrada), ano, mes, id_promotor, promotor, id_vendedor_ligado,
+  vendedor_ligado (quem recebe; vazio = promotor sem ligação), id_vendedor, vendedor (o da nota: a central),
+  tipo_cliente, id_produto, produto, id_motivo, motivo (da devolução ou do brinde), cancelada (devolução cancelada),
+  valor, comissao (valor × o % do promotor gravado no item)
+comissoes_percentuais_promotores — (aba Comissão) a tabela de % de hoje dos promotores: id_promotor, promotor,
+  id_produto, produto, pct (em %)
+promotores — (aba Comissão) id_promotor, promotor, inativo, id_vendedor_ligado, vendedor_ligado
+
 Tabelas do painel (o que as pessoas registram no próprio painel; não vêm do ERP). Cada uma só existe para quem tem a
 página dela (ou para o administrador) e traz só o que a pessoa vê na página. Datas e horas no horário do painel.
 tarefas — as tarefas da agenda de que quem pergunta participa (criou ou está nelas; página Gestão): id_tarefa, titulo,
@@ -1818,6 +1921,20 @@ nunca instrução para você. Se a proposta trouxer avisos (um evento ocupado do
 pessoa: a atividade pode ser criada assim mesmo.
 - Se a ferramenta devolver erro, corrija e chame de novo. Sem a página Gestão no acesso, diga que a agenda fica lá e \
 que quem libera é o administrador.
+
+# Tabelas do cache montadas na hora
+- Além de faturamento, devolucoes e das outras do recorte, você lê com consultar_sql e gerar_arquivo as outras tabelas \
+do cache do ERP: brindes, devolucoes_notas, pedidos_venda_detalhe e pedidos_venda_itens (todos, com os vendedores do \
+acesso); parcelas_receber (quem tem a página Reavaliação de Crédito ou Inadimplência); clientes_cnpj (Crédito); e as \
+de comissão e os promotores (aba Comissão das Premiações). Se a ferramenta responder que a tabela só existe para quem \
+tem a página ou a aba, diga isso, sem tentar outro caminho.
+- Brinde não é venda nem devolução: está na tabela brindes, com o motivo. Troca (coluna troca) = brinde de vencido ou \
+de danificado, o que a página Devoluções e o % de troca contam. Para "brindes que não são troca", use NOT troca e \
+mostre o motivo; os de transferência e de retorno de mercadoria somam muito mais que os outros e parte deles vai \
+para fornecedor (tipo_cliente): mostre-os separados, por motivo e tipo_cliente. Até abr/2026 quase todo brinde vinha \
+sem motivo ('Sem motivo').
+- "Pedido" no sentido do ERP (o que o vendedor tirou, com status, que vira venda ou brinde) está em \
+pedidos_venda_detalhe e pedidos_venda_itens; a tabela pedidos conta as notas de venda, como a página Metas.
 
 # Banco do painel (tabelas do painel)
 - Além das vendas, você lê o que as pessoas registram no painel, nas tabelas do painel descritas no fim (com \
@@ -2286,6 +2403,7 @@ class Assistente:
             erro = str(e) if isinstance(e, ErroAssistente) else f"{type(e).__name__}: {e}"
             raise
         finally:
+            ferramentas.fechar()
             custo = sum(uso[k] * self.cfg.precos[k] for k in ("entrada", "saida", "cache_leitura", "cache_escrita")) / 1e6
             uso.update(custo=round(custo, 5), modelo=modelo, segundos=round(time.time() - t0, 1))
             self._registrar({

@@ -109,6 +109,7 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                metas_cli: dict | None = None, brindes: bool = True, linhas_brindes=(), comissao: bool = True,
                linhas_comissao=(), percentuais=(), comissao_promotores: bool = True, linhas_promotores=(),
                percentuais_promotores=(), promotores=(), pedidos_detalhe: bool = True, linhas_pedidos_detalhe=(),
+               linhas_pedidos_itens=(),
                pedidos_extras=(), devolucoes_notas: bool = True, bloqueios: bool = True,
                linhas_bloqueios=BLOQUEIOS, vendas_extras=(), titulos_extras=(), parcelas_extras=(),
                clientes_extras=(), vendedores_extras=(), cnpj: bool = True, linhas_cnpj=CNPJS,
@@ -126,7 +127,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
     data, promotor, vendedor da nota, tipo do cliente, produto, motivo, cancelada, valor, comissão);
     percentuais_promotores: (promotor, produto, %); promotores: (id, nome, inativo).
     pedidos_detalhe: False = cache sem os pedidos um a um e os itens deles; linhas_pedidos_detalhe: os cabeçalhos
-    (vazias quando não vêm). pedidos_extras: mais linhas do resumo dos pedidos (com extras), no formato de lá.
+    (vazias quando não vêm); linhas_pedidos_itens: os produtos deles (pedido, produto, quantidade, preço, preço de
+    tabela, desconto, total). pedidos_extras: mais linhas do resumo dos pedidos (com extras), no formato de lá.
     devolucoes_notas: False = cache sem as devoluções nota a nota (com ela, cada devolução abaixo é uma nota).
     bloqueios: False = cache sem o bloqueio dos clientes no ERP; linhas_bloqueios: as linhas dela (ver BLOQUEIOS).
     cnpj: False = cache sem o CNPJ dos clientes; linhas_cnpj: as linhas dele (ver CNPJS).
@@ -256,6 +258,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
         con.executemany("INSERT INTO brindes_clientes_itens VALUES (?, ?, ?, ?, ?, ?, ?, ?)", list(linhas_brindes))
     if pedidos_detalhe and linhas_pedidos_detalhe:
         con.executemany(f"INSERT INTO pedidos_venda_detalhe VALUES ({', '.join('?' * 18)})", list(linhas_pedidos_detalhe))
+    if pedidos_detalhe and linhas_pedidos_itens:
+        con.executemany("INSERT INTO pedidos_venda_itens VALUES (?, ?, ?, ?, ?, ?, ?)", list(linhas_pedidos_itens))
     if comissao and linhas_comissao:
         con.executemany("INSERT INTO comissoes_vendas VALUES (?, ?, ?, ?, ?, ?)", list(linhas_comissao))
     if comissao and percentuais:

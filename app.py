@@ -75,6 +75,7 @@ from bi.publicacao import ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, ge
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
 from bi.sugestao import ConfigSugestao, Sugestao  # noqa: E402
+from bi.tabelas_cache import TabelasDoCache  # noqa: E402
 from bi.tabelas_painel import TabelasDoPainel  # noqa: E402
 from bi.tarefas import Tarefas  # noqa: E402
 from bi.uso import LimitesAssistente, RegistroUso, da_pessoa, limites_do_ini  # noqa: E402
@@ -211,6 +212,10 @@ class Aplicacao:
         self.manejo = Manejo(self.banco, self.calc, self.config_manejo, self.projetor._nomes_vendedores, self.vps)
         # O que o Assistente lê do banco do painel (tarefas, crédito, manejo, usuários...), com o corte de cada página.
         self.tabelas_painel = TabelasDoPainel(self.banco, self.credito, self.usuarios, self.manejo)
+        # As tabelas do cache do ERP que ficam fora do recorte do Assistente (brindes, pedidos um a um, parcelas, comissão...),
+        # também com o corte de cada página; a de promotor usa a ligação promotor → vendedor de Premiações › Configurar.
+        self.tabelas_cache = TabelasDoCache(self.calc, lambda: {
+            x["promotor"]: x["vendedor"] for x in self.config_premiacoes.atual()["comissao"]["promotores"]})
         # CRM: a nota de 0 a 100 de cada cliente (aderência, pontualidade, mix e rentabilidade), calculada do cache. As
         # regras, o mix ideal de cada segmento e os custos industriais são do administrador (tabela regras).
         self.config_crm = ConfigCrm(self.banco)
@@ -796,14 +801,16 @@ class Manipulador(BaseHTTPRequestHandler):
 
     def _extras_do_assistente(self, usuario: dict) -> TabelasExtras:
         """As tabelas montadas na hora para quem pergunta (ou baixa um arquivo): as fórmulas do painel, só das páginas
-        do acesso dela e, nas Premiações, só das abas e dos quadros de supervisor dela; e as tabelas do banco do painel
-        que ela pode ver."""
+        do acesso dela e, nas Premiações, só das abas e dos quadros de supervisor dela; as tabelas do banco do painel
+        que ela pode ver; e as do cache que ficam fora do recorte (brindes, pedidos um a um, parcelas, comissão...)."""
         paginas, (abas, supervisores) = paginas_permitidas(usuario), premiacoes_permitidas(usuario)
         # As tabelas do banco do painel, cada uma com o corte da página de onde vem (bi/tabelas_painel.py).
         tabelas, negadas = self.app.tabelas_painel.extras(usuario, paginas, lambda: self._ids(usuario))
+        # As tabelas do cache que não ficam no recorte (bi/tabelas_cache.py), com o mesmo corte das páginas.
+        do_cache, negadas_cache = self.app.tabelas_cache.extras(usuario, paginas, abas, lambda: self._ids(usuario))
         return TabelasExtras({"formulas": (COLUNAS_FORMULAS,
                                            lambda: self.app.formulas.linhas(paginas, abas, supervisores)),
-                              **tabelas}, negadas)
+                              **tabelas, **do_cache}, {**negadas, **negadas_cache})
 
     def _perguntar(self, usuario: dict, corpo: dict):
         """Uma pergunta ao Assistente, {conversa, pergunta} (espera a resposta inteira: costuma levar de 10 s a

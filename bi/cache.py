@@ -300,6 +300,20 @@ class Cache:
                 raise RuntimeError("os dados ainda estão sendo preparados")
             return self._con.execute(sql, list(params)).df()
 
+    def em_partes(self, sql: str, params: list | tuple = (), linhas: int = 100_000):
+        """Como df(), mas em partes de até ~`linhas` linhas, uma de cada vez (para copiar uma tabela grande sem juntar
+        tudo na memória do Python). O cache fica travado até a última parte: use num laço até o fim."""
+        with self._trava:
+            if self._con is None:
+                raise RuntimeError("os dados ainda estão sendo preparados")
+            resultado = self._con.execute(sql, list(params))
+            vetores = max(1, linhas // 2048)  # o DuckDB entrega em vetores de 2.048 linhas
+            while True:
+                parte = resultado.fetch_df_chunk(vetores)
+                if not len(parte):
+                    return
+                yield parte
+
     def _abrir(self) -> None:
         con = duckdb.connect(str(self.arquivo), read_only=True)
         info = dict(con.execute("SELECT chave, valor FROM info").fetchall())
