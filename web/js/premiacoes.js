@@ -4,7 +4,8 @@
 // da página de Metas. A conta fica no servidor
 // (bi/premiacoes.py); aqui é a apresentação: os cartões, as tabelas dos vendedores e da comissão (que viram imagem para
 // o WhatsApp), os quadros dos supervisores, a comissão por produto e o passo a passo. As abas e os quadros que cada
-// pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário); o PDF da tabela da aba é montado lá também.
+// pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário); o PDF da tabela da aba e o Excel da Comissão
+// são montados lá também.
 import { api, esc, fmt, icone, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, irParaLogin, MESES } from "./util.js";
 import { ligarCaptura } from "./relatorio.js";
 
@@ -37,6 +38,7 @@ export function montarPremiacoes(container, contexto) {
         <label class="campo" title="Mês"><span class="ic-campo">${icone("calendario")}</span><select id="p-mes" aria-label="Mês"></select></label>
         <label class="campo" title="Ano"><span class="ic-campo">${icone("funil")}</span><select id="p-ano" aria-label="Ano"></select></label>
         <button class="btn" type="button" id="p-pdf" title="Baixa a tabela desta aba em PDF, no mês escolhido" disabled>${icone("arquivo")}<span>Baixar PDF</span></button>
+        <button class="btn" type="button" id="p-excel" title="Baixa a comissão do mês escolhido em Excel: a tabela dos vendedores, a comissão por produto de cada um, a de promotor e a dos terceirizados e PJ" disabled hidden>${icone("abaixo")}<span>Baixar Excel</span></button>
         ${ctx.admin ? `<a class="btn btn-config" href="#/config-premiacoes" title="Faixas dos vendedores, regras e metas dos supervisores, brindes da comissão e o acesso de cada pessoa">${icone("ajustes")}<span>Configurar</span></a>` : ""}
       </div>
     </div>
@@ -61,7 +63,8 @@ export function montarPremiacoes(container, contexto) {
     carregar();
   });
   container.querySelector("#p-mes").addEventListener("change", (e) => { estado.mes = e.target.value; carregar(); });
-  container.querySelector("#p-pdf").addEventListener("click", (e) => baixarPdf(e.currentTarget));
+  container.querySelector("#p-pdf").addEventListener("click", (e) => baixar("pdf", e.currentTarget));
+  container.querySelector("#p-excel").addEventListener("click", (e) => baixar("excel", e.currentTarget));
   container.querySelector("#p-conteudo").addEventListener("click", aoClicar);
   container.querySelector("#p-conteudo").addEventListener("change", (e) => {
     if (e.target.id === "p-com-vendedor") trocarVendedor(Number(e.target.value));
@@ -104,8 +107,8 @@ function atualizarUrl() {
   history.replaceState(null, "", `#/premiacoes${s ? `?${s}` : ""}`);
 }
 
-// O que a aba mostra: sem linhas (nenhum vendedor do acesso no mês), o PDF fica desligado. Na Comissão, o resumo dos
-// terceirizados e PJ também conta.
+// O que a aba mostra: sem linhas (nenhum vendedor do acesso no mês), o PDF e o Excel ficam desligados. Na Comissão, o
+// resumo dos terceirizados e PJ também conta.
 const temTabela = (d) => d && (d.aba === "supervisores" ? d.supervisores.length > 0
   : d.vendedores.length > 0 || (d.aba === "comissao" && (d.terceirizados?.produtos.length || 0) > 0));
 
@@ -115,7 +118,9 @@ async function carregar(silencioso = false) {
   const pedido = ++estado.pedido;
   if (estado.dados) conteudo.classList.add("recarregando");
   const pdf = document.getElementById("p-pdf");
+  const excel = document.getElementById("p-excel");
   if (pdf) pdf.disabled = true;
+  if (excel) excel.disabled = true;
   atualizarUrl();
   try {
     const p = new URLSearchParams();
@@ -129,6 +134,10 @@ async function carregar(silencioso = false) {
     atualizarUrl();
     marcarAba(d.abas);
     if (pdf) pdf.disabled = !temTabela(d);
+    if (excel) { // só a Comissão sai em Excel
+      excel.hidden = d.aba !== "comissao";
+      excel.disabled = !temTabela(d);
+    }
     preencherPeriodo(d);
     ctx.subtitulo(d);
     document.getElementById("p-avisos").innerHTML = (d.avisos || [])
@@ -144,7 +153,7 @@ async function carregar(silencioso = false) {
       estado.aba = null;
       return carregar(silencioso);
     }
-    if (e.status === 403) { // nenhuma aba do acesso (como em Metas): sem abas, mês, ano nem PDF
+    if (e.status === 403) { // nenhuma aba do acesso (como em Metas): sem abas, mês, ano, PDF nem Excel
       marcarAba([]);
       document.querySelector("#p-abas")?.closest(".controles")?.setAttribute("hidden", "");
       document.getElementById("subtitulo-pagina").innerHTML = "<span>Nenhuma aba liberada</span>";
@@ -172,16 +181,16 @@ function preencherPeriodo(d) {
     .map((m) => `<option value="${m.valor}"${m.valor === d.mes.valor ? " selected" : ""}>${nomeMes(Number(m.valor.slice(5)))}</option>`).join("");
 }
 
-// O PDF da tabela da aba aberta, montado agora no servidor com o acesso de quem baixa.
-async function baixarPdf(botao) {
+// O PDF da tabela da aba aberta (ou o Excel da Comissão), montado agora no servidor com o acesso de quem baixa.
+async function baixar(formato, botao) {
   const d = estado.dados;
   if (!d) return;
   const p = new URLSearchParams({ aba: d.aba, mes: d.mes.valor });
   botao.disabled = true;
   botao.classList.add("girando");
-  toast("Montando o PDF…");
+  toast(`Montando o ${formato === "excel" ? "Excel" : "PDF"}…`);
   try {
-    const r = await fetch(`/api/premiacoes/pdf?${p}`);
+    const r = await fetch(`/api/premiacoes/${formato}?${p}`);
     if (r.status === 401) return irParaLogin();
     if (!r.ok) {
       let msg = `erro ${r.status}`;
@@ -190,7 +199,7 @@ async function baixarPdf(botao) {
     }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await r.blob());
-    link.download = nomeDoArquivo(r.headers.get("Content-Disposition")) || "Premiações.pdf";
+    link.download = nomeDoArquivo(r.headers.get("Content-Disposition")) || `Premiações.${formato === "excel" ? "xlsx" : "pdf"}`;
     document.body.appendChild(link);
     link.click();
     link.remove();

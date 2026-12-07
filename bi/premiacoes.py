@@ -194,7 +194,8 @@ usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela 
 vendedores, e os totais somam só eles. O quadro de um supervisor soma a carteira inteira do estado, então só aparece
 para quem vê todos os vendedores (sem lista de "só alguns") e tem a equipe do estado dele; sem nenhum quadro, a aba
 Supervisores some. O resumo dos terceirizados e PJ, na aba Comissão, só para quem vê todos os vendedores (sem lista de
-vendedores nem de equipes). O administrador vê tudo. O PDF de cada aba (bi/premiacoes_pdf.py) sai com o mesmo acesso.
+vendedores nem de equipes). O administrador vê tudo. O PDF de cada aba (bi/premiacoes_pdf.py) e o Excel da
+Comissão (bi/premiacoes_excel.py) saem com o mesmo acesso.
 """
 from __future__ import annotations
 
@@ -205,7 +206,7 @@ import re
 from collections import Counter
 from decimal import ROUND_HALF_UP, Decimal
 
-from . import premiacoes_pdf
+from . import premiacoes_excel, premiacoes_pdf
 from .configuracao import RegrasNoBanco
 from .metas import Calculadora, nome_bonito, nome_vendedor
 from .sugestao import curto_mes, indice, ler_mes, rotulo_mes, texto_mes
@@ -824,6 +825,16 @@ class Premiacoes:
         arquivo). Aba sem nada para mostrar no mês -> ValueError."""
         d = self.calcular(aba, mes, permitidos, equipes, abas, supervisores)
         return premiacoes_pdf.documento(d), premiacoes_pdf.nome_arquivo(d)
+
+    def excel(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
+              equipes: set[str] | None = None, abas: list[str] | None = None,
+              supervisores: list[str] | None = None) -> tuple[bytes, str]:
+        """A aba Comissão em Excel (bi/premiacoes_excel.py), com o mesmo acesso de calcular: (conteúdo, nome do
+        arquivo). Só a Comissão tem Excel: outra aba -> ValueError."""
+        if (aba or "comissao") != "comissao":
+            raise ValueError("só a aba Comissão sai em Excel")
+        d = self.calcular("comissao", mes, permitidos, equipes, abas, supervisores)
+        return premiacoes_excel.documento(d), premiacoes_excel.nome_arquivo(d)
 
     # --- vendedores --------------------------------------------------------------------------
     def vendedores(self, mes: str | None = None, permitidos: set[int] | None = None,

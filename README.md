@@ -505,6 +505,12 @@ depois, como **final**.
   resumo por produto dos terceirizados e PJ (para quem vê todos os vendedores). Só as
   tabelas: sem a conta passo a passo dos supervisores, as listas de clientes ou a comissão por produto. As observações da
   página vão no fim, e o PDF não mostra códigos do ERP, só nomes.
+- **Baixar Excel** (só na aba Comissão): a comissão do mês escolhido em Excel, com o mesmo acesso, para trabalhar os
+  números (valores como números, com filtro no cabeçalho). Planilhas: **Comissão** (a tabela por vendedor, com o total,
+  os totais por estado e as observações), **Por produto** (a comissão por produto de todos os vendedores, com o % da
+  tabela usado nos descontos), **Como promotor** (quando algum vendedor tem) e **Terceirizados e PJ** (para quem vê
+  todos os vendedores). Os descontos saem positivos, na coluna "Desconto"; sem códigos do ERP, só nomes
+  (`bi/premiacoes_excel.py`, `GET /api/premiacoes/excel`).
 - **Acesso:** a página é liberada em Usuários, e cada pessoa vê só os vendedores do acesso dela (também em Usuários). As
   **abas** e os **quadros de supervisor** de cada pessoa são escolhidos em Premiações › Configurar › Acesso por usuário. O
   quadro de um supervisor soma a carteira inteira do estado: só aparece para quem vê todos os vendedores daquele estado

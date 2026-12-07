@@ -1343,7 +1343,7 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json(self.app.sugestao.config_dados(q.get("mes")))
             if url.path == "/api/sugestao/aprovacao":  # estado=BA&mes=2026-11
                 return self._json(self.app.sugestao.aprovacao(q.get("estado"), q.get("mes")))
-            if url.path in ("/api/premiacoes", "/api/premiacoes/pdf"):
+            if url.path in ("/api/premiacoes", "/api/premiacoes/pdf", "/api/premiacoes/excel"):
                 if "premiacoes" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Premiações", HTTPStatus.FORBIDDEN)
                 # aba=vendedores|supervisores|comissao (vazio = a primeira do acesso)&mes=2026-10 (vazio = o mês dos
@@ -1353,6 +1353,10 @@ class Manipulador(BaseHTTPRequestHandler):
                     conteudo, nome = self.app.premiacoes.pdf(*acesso)
                     log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                     return self._baixavel(conteudo, TIPO_PDF, nome)
+                if url.path == "/api/premiacoes/excel":  # a aba Comissão em Excel, também com o acesso de quem baixa
+                    conteudo, nome = self.app.premiacoes.excel(*acesso)
+                    log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                    return self._baixavel(conteudo, TIPOS_ARQUIVO[EXCEL][1], nome)
                 return self._json(self.app.premiacoes.calcular(*acesso))
             if url.path == "/api/premiacoes/config":
                 return self._json({**self.app.premiacoes.config_dados(q.get("mes")), **self._acesso_premiacoes()})

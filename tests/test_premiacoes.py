@@ -13,6 +13,7 @@ import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import duckdb
@@ -138,12 +139,29 @@ def ind(cartao: dict, k: str) -> dict | None:
 
 TEM_PYPDF = importlib.util.find_spec("pypdf") is not None
 TEM_FPDF = importlib.util.find_spec("fpdf") is not None
+TEM_XLSX = importlib.util.find_spec("xlsxwriter") is not None
 
 
 def texto_pdf(conteudo: bytes) -> str:
     """O texto de um PDF (o pypdf é o mesmo que lê o Serasa na página de crédito)."""
     from pypdf import PdfReader
     return "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(conteudo)).pages)
+
+
+def planilhas_excel(conteudo: bytes) -> dict[str, list[list]]:
+    """Cada planilha de um Excel, na ordem: as linhas com as células em ordem (vazias como None; números como texto)."""
+    from bi.planilhas import _abas, _linhas, _strings
+    saida = {}
+    with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+        strings = _strings(z)
+        for nome, caminho in _abas(z):
+            saida[nome] = [[c.get(j) for j in range(max(c, default=-1) + 1)] for c in _linhas(z, caminho, strings)]
+    return saida
+
+
+def linha_de(planilha: list[list], primeira: str) -> list:
+    """A linha que começa com o texto dado."""
+    return next(ln for ln in planilha if ln and ln[0] == primeira)
 
 
 class TestFuncoes(unittest.TestCase):
@@ -1133,6 +1151,80 @@ class TestComissao(unittest.TestCase):
                        "R$ 2,43", "Edir e Vendedor 501", "Terceirizados e PJ: R$ 85,00", "Rubens"):
             self.assertIn(trecho, texto)
         self.assertNotIn("Terceirizados", texto_pdf(p.pdf("comissao", "2026-09", {BA})[0]))
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_da_comissao(self):
+        p = self.montar()
+        conteudo, nome = p.excel("comissao", "2026-09")
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026.xlsx")
+        folhas = planilhas_excel(conteudo)
+        self.assertEqual(list(folhas), ["Comissão", "Por produto"])  # sem promotor nem terceirizados neste mês
+        com = folhas["Comissão"]
+        self.assertEqual(com[0][0], "Comissão dos vendedores · Setembro de 2026")
+        self.assertEqual(linha_de(com, "Vendedor")[-1], "A pagar")
+        # os números como números: vendido, comissão, % médio, promotor, devolvido, descontos, brindes e o a pagar
+        rubens = linha_de(com, "Rubens")
+        self.assertEqual(rubens[1], "ES")
+        self.assertEqual([float(x) for x in rubens[2:4]], [1500, 14])
+        self.assertAlmostEqual(float(rubens[4]), 14 / 1500)
+        self.assertEqual([float(x) for x in rubens[6:]], [150, 3.5, 30, 0.9, 9.6])
+        self.assertEqual(float(rubens[5]), 0)  # sem comissão de promotor: zero (o "—" da tela), para somar no Excel
+        self.assertEqual(float(linha_de(com, "Thais")[-1]), 71.25)
+        self.assertEqual(float(linha_de(com, "Total (2 vendedores)")[-1]), 80.85)
+        self.assertTrue(any(ln and ln[0] and "BA: 1 vendedor, R$ 71,25" in ln[0] for ln in com))
+        self.assertTrue(any(ln and ln[0] and ln[0].startswith("• ") and "não descontam" in ln[0] for ln in com))
+        # por produto: os três do Rubens, e o brinde do produto sem % da Thais marcado
+        prod = folhas["Por produto"]
+        self.assertEqual(linha_de(prod, "Vendedor")[2:4], ["Produto", "Vendido"])
+        self.assertEqual(sum(1 for ln in prod if ln and ln[0] == "Rubens"), 3)
+        self.assertTrue(any(ln[0] == "Thais" and ln[8] == "sem % na tabela" for ln in prod if len(ln) > 8))
+        liquido = sum(float(ln[11]) for ln in prod if ln and ln[0] == "Rubens")
+        self.assertAlmostEqual(liquido, 9.6)  # o líquido dos produtos fecha com o a pagar (sem promotor)
+        total = linha_de(prod, "Total")
+        self.assertEqual((float(total[3]), float(total[5]), float(total[11])), (6900, 89, 80.85))  # o da Comissão
+        self.assertFalse(any("3643" in str(c) for ln in prod for c in ln))  # nada de código de produto
+        with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+            estilos = z.read("xl/styles.xml").decode()
+            folha = z.read("xl/worksheets/sheet1.xml").decode()
+        self.assertIn('formatCode="&quot;R$&quot; #,##0.00;-&quot;R$&quot; #,##0.00"', estilos)
+        self.assertIn('formatCode="0.00%"', estilos)
+        self.assertNotIn("<f>", folha)  # valores, não fórmulas
+        self.assertIn("<autoFilter", folha)
+        # o mesmo acesso da página; só a Comissão tem Excel
+        self.assertEqual([ln[0] for ln in planilhas_excel(p.excel("comissao", "2026-09", {BA})[0])["Comissão"]
+                          if ln and ln[0] in ("Rubens", "Thais")], ["Thais"])
+        with self.assertRaises(ValueError):
+            p.excel("vendedores", "2026-09")
+        with self.assertRaises(PermissionError):
+            p.excel("comissao", "2026-09", None, None, ["vendedores"], [])
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_com_promotor(self):
+        conteudo, _ = self.montar(self.ligar((89, ES), (70, BA)), promotores=True).excel("comissao", "2026-09")
+        folhas = planilhas_excel(conteudo)
+        self.assertEqual(list(folhas), ["Comissão", "Por produto", "Como promotor"])
+        rubens = linha_de(folhas["Comissão"], "Rubens")
+        self.assertEqual((float(rubens[5]), float(rubens[-1])), (18, 24.6))
+        sam = next(ln for ln in folhas["Como promotor"] if ln and ln[0] == "Rubens")
+        self.assertEqual(sam[2], "Samira - Venda Call Center")
+        self.assertEqual([float(x) for x in (sam[3], sam[5], sam[6], sam[8], sam[10], sam[11])], [700, 18, 100, 3, 15, 20])
+        self.assertTrue(any(ln and ln[0] and "planilha Como promotor" in ln[0] for ln in folhas["Por produto"]))
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_dos_terceirizados(self):
+        p = self.montar_terc()
+        folhas = planilhas_excel(p.excel("comissao", "2026-09")[0])
+        terc = folhas["Terceirizados e PJ"]
+        m = linha_de(terc, "QUEIJO MUSSARELA 4KG")
+        self.assertEqual(m[1], "kg")
+        self.assertEqual([float(x) for x in m[2:7]], [40, 800, 20, 5, 85])
+        self.assertAlmostEqual(float(m[7]), 85 / 35)
+        self.assertEqual(float(linha_de(terc, "Total (1 produto)")[6]), 85)
+        self.assertTrue(any(ln and ln[0] == "Entram: Edir e Vendedor 501." for ln in terc))
+        self.assertTrue(any(ln and ln[0] and "Terceirizados e PJ (planilha à parte): R$ 85,00" in ln[0]
+                            for ln in folhas["Comissão"]))
+        # quem não vê todos os vendedores não recebe a planilha deles
+        self.assertNotIn("Terceirizados e PJ", planilhas_excel(p.excel("comissao", "2026-09", {BA})[0]))
 
 
 class TestConfigNoBanco(BaseBanco):
