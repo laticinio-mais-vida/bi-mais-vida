@@ -13,7 +13,7 @@ de cadastro fica fora, e o título cancelado some da conta, inclusive do histór
 
 Regras fixas e o que vem de fora: a página não tem tela de Configurar; os números das regras são constantes do código:
 tolerância de 7 dias (TOLERANCIA, de bi/credito.py, a mesma do Crédito), as faixas de atraso, 24 fins de mês na
-evolução e 12 na média, 12 meses mais o atual nos gráficos por mês, 365 dias nas vendas a prazo, na pontualidade e no
+evolução e 6 na média, 12 meses mais o atual nos gráficos por mês, 365 dias nas vendas a prazo, na pontualidade e no
 "de cada R$ 100", e 90, 30 e 180 dias e 3 meses nos alertas. De fora vêm: a carteira (o vendedor do cliente no
 cadastro do ERP), a equipe do vendedor (Metas › Configurar › Vendedores ou, para quem não está lá, o supervisor dele
 no ERP) e o acesso de quem está olhando (tela Usuários).
@@ -47,9 +47,9 @@ não, para os clientes que hoje estão nas carteiras do recorte. "% do que está
 em aberto. Nas tabelas da aba Vendedores, o % das vendas a prazo de cada linha usa os títulos emitidos para os
 clientes daquela linha.
 
-Comparações (fim do mês anterior e média de 12 meses): os cartões da Visão geral comparam hoje com o último dia do mês
-anterior e com a média dos 12 últimos fins de mês. A média do valor inadimplente e a dos clientes é a soma dos 12 fins
-de mês ÷ 12. A média de cada % é a média simples dos % dos fins de mês (soma dos % ÷ número de meses), e não o total ÷
+Comparações (fim do mês anterior e média de 6 meses): os cartões da Visão geral comparam hoje com o último dia do mês
+anterior e com a média dos 6 últimos fins de mês. A média do valor inadimplente e a dos clientes é a soma dos 6 fins
+de mês ÷ 6. A média de cada % é a média simples dos % dos fins de mês (soma dos % ÷ número de meses), e não o total ÷
 total. Atenção: na página Devoluções a média de 6 meses de um % é feita do outro jeito: total dos meses ÷ venda dos
 meses.
 
@@ -154,7 +154,7 @@ ABAS = ("geral", "cobranca", "vendedores", "pagamento")
 # Faixas de atraso da parcela inadimplente, em dias (a última não tem fim). As quatro primeiras são as do Serasa.
 FAIXAS = ((8, 15), (16, 30), (31, 60), (61, 90), (91, 180), (181, None))
 MESES_EVOLUCAO = 24   # fins de mês do gráfico de evolução
-MESES_MEDIA = 12      # fins de mês da média com que o cartão é comparado
+MESES_MEDIA = 6       # fins de mês da média com que o cartão é comparado
 MESES_FLUXO = 12      # meses antes do atual nos gráficos por mês (entrou × regularizado, vencimento, pagamento)
 JANELA = 365          # dias das vendas a prazo, da pontualidade e do "de cada R$ 100"
 PASSOS = (0, 7, 15, 30, 60, 90)  # "de cada R$ 100 que vencem, quanto passa de N dias" (0 = passa do vencimento)

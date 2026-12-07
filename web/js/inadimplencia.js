@@ -993,7 +993,7 @@ function metodo(d, i) {
     geral: () => `
     <li><b>% das vendas a prazo:</b> o valor inadimplente dividido pelo total dos títulos emitidos nos 365 dias até o dia.</li>
     <li><b>% do que está em aberto:</b> o valor inadimplente dividido por tudo o que há a receber, vencido ou não.</li>
-    <li><b>Comparações:</b> o fim do mês anterior e a média dos 12 fins de mês anteriores. Subir é vermelho, cair é verde.</li>
+    <li><b>Comparações:</b> o fim do mês anterior e a média dos 6 fins de mês anteriores. Subir é vermelho, cair é verde.</li>
     <li><b>Evolução:</b> o ERP só guarda o estado de hoje, então o fim de cada mês é refeito pelas datas: ${w.a} ${um} ${w.emitida} até o dia, ainda não ${w.paga} no dia e ${w.vencida} há mais de ${t} dias naquele dia. ${w.A}
       que segue em aberto entra pelo que falta hoje (o pagamento em parte não tem data), a carteira é a de hoje, o título
       cancelado depois some e ${w.a} ${um} com o vencimento alterado conta pelo novo.</li>

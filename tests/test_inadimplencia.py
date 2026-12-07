@@ -96,8 +96,8 @@ class TestVisaoGeral(Base):
         self.assertEqual(d["cartoes"]["anterior"]["dia"], "2026-09-30")
         self.assertEqual(d["cartoes"]["anterior"]["inadimplente"], 2500.0)
         self.assertEqual(evolucao["2025-10"]["inadimplente"], 0.0)  # o 106 foi pago 7 dias depois: nunca passou disso
-        self.assertEqual(d["cartoes"]["media"]["meses"], 12)
-        self.assertAlmostEqual(d["cartoes"]["media"]["inadimplente"], 2500 / 12, places=3)
+        self.assertEqual(d["cartoes"]["media"]["meses"], 6)
+        self.assertAlmostEqual(d["cartoes"]["media"]["inadimplente"], 2500 / 6, places=3)
 
     def test_entrou_e_foi_regularizado(self):
         d = self.pagina().calcular()
