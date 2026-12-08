@@ -484,7 +484,11 @@ FERRAMENTAS = [
                         "(projecao = realizado ÷ dias úteis passados × dias úteis; só no mês em andamento), quanto "
                         "falta (falta = meta − realizado, mínimo 0) e falta_por_dia (falta ÷ dias úteis restantes). "
                         "Só entram os vendedores com meta nos meses pedidos, e o total soma só eles. calendario traz "
-                        "o ritmo, até que dia ele conta (ritmo_ate) e os dias úteis. clientes = compradores "
+                        "o ritmo, até que dia ele conta (ritmo_ate) e os dias úteis. Nas abas da Bahia (ba, edir "
+                        "e produtos_ba), com o dia de faturamento das áreas configurado, o ritmo de cada vendedor "
+                        "conta pelos faturamentos das áreas dele que já aconteceram: cada vendedor traz "
+                        "ritmo_esperado e faturamentos (feitos, total, proximo), calendario.faturamentos traz a soma "
+                        "e o ritmo do total, e a projeção vira realizado ÷ ritmo_esperado. clientes = compradores "
                         "diferentes com nota do vendedor em cada mês, somados mês a mês. Com o mês de hoje entre os "
                         "pedidos, faturamento, mussarela e outras trazem meta_dia no lugar de falta_por_dia: a meta "
                         "de venda do dia meta_dia_data, calculada pela Gestão (o saldo do mês distribuído pelo "
@@ -1180,11 +1184,24 @@ class Ferramentas:
         enxuto = lambda ind: {k: _valor(ind.get(k)) for k in ("meta", "realizado", "pct", "status", "projecao",  # noqa: E731
                                                                "falta", "falta_por_dia", "meta_dia", "meta_dia_data")
                               if ind.get(k) is not None}
+        # Na Bahia, o ritmo pelos faturamentos das áreas de cada vendedor (só com o período em andamento)
+        por_fat = cal.get("faturamentos") if cal.get("situacao") == "aberto" else None
+        if por_fat:
+            resultado["calendario"]["faturamentos"] = {k: _valor(por_fat[k]) for k in (
+                "vendedores", "feitos", "total", "ritmo", "areas_sem_dia")}
+
+        def do_ritmo(ln: dict, ritmo) -> dict:
+            if not por_fat:
+                return {}
+            f = ln.get("faturamentos")
+            return {"ritmo_esperado": _valor(ritmo),
+                    "faturamentos": {k: f[k] for k in ("feitos", "total", "proximo")} if f else "pelos dias úteis"}
         if "linhas" in d:
             chaves = ("faturamento", "mussarela", "outras", "clientes")
             resultado["total"] = {k: enxuto(d["indicadores"][k]) for k in chaves}
             resultado["vendedores"] = [{
-                "id": ln["id"], "nome": ln["nome"], **{k: enxuto(ln[k]) for k in chaves},
+                "id": ln["id"], "nome": ln["nome"], **do_ritmo(ln, ln["faturamento"]["ritmo"]),
+                **{k: enxuto(ln[k]) for k in chaves},
                 "venda_media": {k: _valor(v) for k, v in ln["venda_media"].items()},
                 **({"categorias": {k: _valor(v) for k, v in ln["categorias"].items()}} if visao == "outras_es" else {}),
             } for ln in d["linhas"]]
@@ -1624,6 +1641,9 @@ gestao_observacoes — as observações do administrador sobre os vendedores do 
   texto, criada_em, criada_por
 areas_atendimento — os dias de atendimento de cada área (Gestão › Configurar): id_area, area, dias (ex.: 'segunda,
   quinta'; vazio = área não atendida), atualizada_em, atualizada_por
+areas_faturamento — o dia de faturamento de cada área (Gestão › Configurar), de onde sai o ritmo das Metas da Bahia:
+  id_area, area, dias (ex.: 'sexta'), quinzenal (fatura a cada 14 dias), quinzenal_desde (uma data em que faturou),
+  atualizada_em, atualizada_por. Área fora da tabela = sem dia de faturamento (conta pelos dias úteis)
 metas_aprovadas — só para o administrador: cada aprovação de meta (Sugestão de Metas › Configurar), com o histórico:
   mes, id_vendedor, vendedor, estado, em_vigor (a última do vendedor no mês), aprovada (false = aprovação retirada),
   meta_faturamento, meta_mussarela, meta_outras, meta_clientes, sugerida_faturamento, sugerida_mussarela (o que a

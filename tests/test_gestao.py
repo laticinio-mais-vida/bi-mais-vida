@@ -1538,6 +1538,43 @@ class TestIndicadoresNoBanco(ComCache, BaseBanco):
             with self.assertRaises(ValueError):
                 self.gestao.definir_areas(self.chefe, errado)
 
+    def test_dia_de_faturamento(self):
+        cfg = {a["id"]: a for a in self.gestao.config_areas()["areas"]}
+        # a área 2 é da Bahia (clientes ativos na carteira da THAIS); a 1 e a 3 são do Espírito Santo
+        self.assertEqual((cfg[2]["bahia"], cfg[1]["bahia"], cfg[3]["bahia"], cfg[2]["faturamento"]),
+                         (True, False, False, None))
+        # as notas das últimas 13 semanas da área 2: quintas (R$ 5.680) e segundas (R$ 4.090), a última em 3/9
+        sugestao = cfg[2]["faturamento_sugestao"]
+        self.assertEqual((sugestao["dias"], sugestao["ultima"], sugestao["partes"]),
+                         ([1, 4], "2026-09-03", {"1": 0.4186, "4": 0.5814}))
+        self.assertEqual(self.gestao.faturamento_das_areas(), {})
+        self.gestao.definir_faturamento_areas(self.chefe, {"2": {"dias": [5, 5, 2]},
+                                                           3: {"dias": [1], "quinzenal": "2026-09-07"}})
+        self.assertEqual(self.gestao.faturamento_das_areas(), {2: {"dias": [2, 5], "quinzenal": None},
+                                                               3: {"dias": [1], "quinzenal": D(2026, 9, 7)}})
+        cfg = {a["id"]: a for a in self.gestao.config_areas()["areas"]}
+        self.assertEqual((cfg[2]["faturamento"]["dias"], cfg[2]["faturamento"]["quinzenal"],
+                          cfg[2]["faturamento"]["atualizada_por_nome"]), ([2, 5], None, "Chefe"))
+        self.assertEqual((cfg[3]["faturamento"]["dias"], cfg[3]["faturamento"]["quinzenal"]), ([1], "2026-09-07"))
+        # não depende do atendimento: a área 3 segue pendente, e tirar o dia de faturamento não mexe nos dias dela
+        self.assertIsNone(cfg[3]["dias"])
+        self.gestao.definir_areas(self.chefe, {2: [4]})
+        self.gestao.definir_faturamento_areas(self.chefe, {3: None, 2: {"dias": [5], "quinzenal": None}})
+        self.assertEqual(self.gestao.faturamento_das_areas(), {2: {"dias": [5], "quinzenal": None}})
+        self.gestao.definir_areas(self.chefe, {2: None})
+        self.assertEqual(self.gestao.faturamento_das_areas()[2]["dias"], [5])
+        # confere tudo antes de gravar: domingo, nenhum dia, formato errado, data errada, referência num domingo
+        for errado in ({2: {"dias": [7]}}, {2: {"dias": []}}, {2: [5]}, {"x": {"dias": [1]}}, {2: {"dias": "sexta"}},
+                       {2: {"dias": [5], "quinzenal": "ontem"}}, {2: {"dias": [5], "quinzenal": "2026-09-06"}},
+                       {3: {"dias": [1]}, 2: {"dias": [9]}}):
+            with self.assertRaises(ValueError):
+                self.gestao.definir_faturamento_areas(self.chefe, errado)
+        self.assertEqual(self.gestao.faturamento_das_areas(), {2: {"dias": [5], "quinzenal": None}})
+        # é daqui que a página Metas tira o ritmo da Bahia: a área 2 fatura às sextas (4 em setembro, o mês fechado)
+        self.calc.faturamento_areas = self.gestao.faturamento_das_areas
+        thais, = self.calc.visao("ba", [(2026, 9)])["linhas"]
+        self.assertEqual((thais["faturamentos"]["feitos"], thais["faturamentos"]["total"]), (4, 4))
+
     def test_efetividade(self):
         self.gestao.definir_areas(self.chefe, {1: [3], 2: [4]})
         id_ = self.criar("efetividade", regiao="ES", vendedores=[ES])
@@ -1645,7 +1682,7 @@ class TestMigracao008(BaseBanco):
                                                "044_manejo", "045_crm", "046_credito_capas",
                                                "047_limites_assistente", "048_agenda_atividade_pessoas",
                                                "049_credito_capas_edicao",
-                                               "050_credito_avalistas"])
+                                               "050_credito_avalistas", "051_areas_faturamento"])
         with self.banco.conexao() as con:
             campanhas = {n: (m, p) for n, m, p in con.execute("SELECT nome, metrica, parametros FROM campanhas")}
             dias = {a: list(d) for a, d in con.execute("SELECT id_area, dias FROM areas_atendimento")}
@@ -1701,7 +1738,7 @@ class TestMigracao013(BaseBanco):
                                                "044_manejo", "045_crm", "046_credito_capas",
                                                "047_limites_assistente", "048_agenda_atividade_pessoas",
                                                "049_credito_capas_edicao",
-                                               "050_credito_avalistas"])
+                                               "050_credito_avalistas", "051_areas_faturamento"])
         with self.banco.conexao() as con:
             precos = {(c, v): p for c, v, p in con.execute("SELECT campanha, id_vendedor, base_precos FROM campanha_vendedores")}
             eventos = dict(con.execute("SELECT tipo, dados FROM gestao_eventos"))
@@ -1744,7 +1781,7 @@ class TestMigracao033(BaseBanco):
                                                "044_manejo", "045_crm", "046_credito_capas",
                                                "047_limites_assistente", "048_agenda_atividade_pessoas",
                                                "049_credito_capas_edicao",
-                                               "050_credito_avalistas"])
+                                               "050_credito_avalistas", "051_areas_faturamento"])
         with self.banco.conexao() as con:
             premios = dict(con.execute("SELECT nome, premiacoes FROM campanhas"))
         unico = lambda sobre, premio="", valor=None: {"sobre": sobre, "faixas": [{"pct": 100, "premio": premio, "valor": valor}]}
@@ -1794,7 +1831,7 @@ class TestMigracao009(BaseBanco):
                                                "044_manejo", "045_crm", "046_credito_capas",
                                                "047_limites_assistente", "048_agenda_atividade_pessoas",
                                                "049_credito_capas_edicao",
-                                               "050_credito_avalistas"])
+                                               "050_credito_avalistas", "051_areas_faturamento"])
         with self.banco.conexao() as con:
             linha = con.execute("SELECT tipo, regiao, arquivada, versao, alvo_tipo, rotulo FROM campanhas").fetchone()
             entrou, = con.execute("SELECT entrou_em IS NOT NULL FROM campanha_vendedores").fetchone()

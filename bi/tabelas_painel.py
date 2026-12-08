@@ -125,6 +125,9 @@ TABELAS = {
                            "_observacoes"),
     "areas_atendimento": ("gestao", "id_area INTEGER, area VARCHAR, dias VARCHAR, atualizada_em TIMESTAMP, "
                           "atualizada_por VARCHAR", "_areas"),
+    "areas_faturamento": ("gestao", "id_area INTEGER, area VARCHAR, dias VARCHAR, quinzenal BOOLEAN, "
+                          "quinzenal_desde DATE, atualizada_em TIMESTAMP, atualizada_por VARCHAR",
+                          "_areas_faturamento"),
     "metas_aprovadas": (ADMIN, "mes DATE, id_vendedor INTEGER, vendedor VARCHAR, estado VARCHAR, em_vigor BOOLEAN, "
                         "aprovada BOOLEAN, meta_faturamento DOUBLE, meta_mussarela DOUBLE, meta_outras DOUBLE, "
                         "meta_clientes INTEGER, sugerida_faturamento DOUBLE, sugerida_mussarela DOUBLE, "
@@ -364,6 +367,13 @@ class TabelasDoPainel:
         return [(area, nome, ", ".join(DIAS_ISO.get(d, str(d)) for d in sorted(dias or [])), _ts(em), por)
                 for area, nome, dias, em, por in con.execute(
                     "SELECT id_area, nome, dias, atualizada_em, atualizada_por_nome FROM areas_atendimento "
+                    "ORDER BY nome, id_area LIMIT %s", [MAX_LINHAS])]
+
+    def _areas_faturamento(self, con, usuario, ids) -> list[tuple]:
+        return [(area, nome, ", ".join(DIAS_ISO.get(d, str(d)) for d in sorted(dias or [])), ref is not None, _d(ref),
+                 _ts(em), por)
+                for area, nome, dias, ref, em, por in con.execute(
+                    "SELECT id_area, nome, dias, quinzenal, atualizada_em, atualizada_por_nome FROM areas_faturamento "
                     "ORDER BY nome, id_area LIMIT %s", [MAX_LINHAS])]
 
     # --- só o administrador ----------------------------------------------------------------------

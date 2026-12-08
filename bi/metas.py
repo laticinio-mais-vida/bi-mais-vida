@@ -35,6 +35,8 @@ Clientes atendidos e venda média:
 Ritmo esperado:
 - ritmo = dias úteis que já passaram ÷ dias úteis do mês, pelo calendário da região da aba (bi/calendario.py): o do
   Espírito Santo em Metas ES, Outras Linhas ES e Produtos ES; o da Bahia em Metas BA, Metas Edir e Produtos BA;
+- nas abas da Bahia, o vendedor com dia de faturamento marcado nas áreas dele tem o ritmo contado pelos faturamentos,
+  não pelos dias úteis (veja "Ritmo da Bahia pelos faturamentos"); o dia do ritmo e a situação do mês são os mesmos;
 - os dias contam até o "dia do ritmo": o último dia útil antes do dia da cópia do banco (a cópia da manhã ainda não
   tem as vendas do dia, ou só as primeiras notas), sem passar do último dia com venda (a data dos dados). Na segunda
   de manhã é a sexta, se o sábado não conta como dia útil;
@@ -43,6 +45,36 @@ Ritmo esperado:
   dia do mês ou depois, e "ainda não começou" quando o dia do ritmo é anterior ao dia 1º. Por isso, no primeiro dia
   útil do mês ele ainda aparece como não começado (ritmo 0%), e o mês que termina num fim de semana ou feriado segue
   "em andamento", com ritmo de 100%, até o dia do ritmo passar para o mês seguinte.
+
+Ritmo da Bahia pelos faturamentos:
+- vale em Metas BA, Metas Edir e Produtos BA, com o período em andamento, para o vendedor que tem alguma área com dia
+  de faturamento marcado em Gestão › Configurar. Na Bahia a meta é feita por faturamento e cada vendedor tem os dele:
+  o ritmo de cada um conta pelos faturamentos das áreas dele que já aconteceram, no lugar dos dias úteis;
+- datas de faturamento de uma área: todo dia da semana marcado, dentro do mês; na área quinzenal, de 14 em 14 dias a
+  partir da semana da data informada. O faturamento que cairia num feriado ou num domingo conta no dia anterior que
+  não seja feriado nem domingo (o sábado serve);
+- tamanho de cada área para o vendedor: a venda, nos 2 meses fechados antes, dos clientes que hoje estão na carteira
+  dele naquela área. Esse valor é repartido por igual entre os faturamentos da área no mês;
+- ritmo do vendedor = o que valem os faturamentos já feitos até o dia do ritmo ÷ a soma de todas as áreas dele;
+- exemplo: uma área de R$ 80.000 que fatura às sextas (4 no mês) e uma de R$ 20.000 às terças (5 no mês); com 1 sexta
+  e 2 terças passadas, ritmo = (80.000 × 1/4 + 20.000 × 2/5) ÷ 100.000 = 28%;
+- a página mostra "faturamentos feitos de total": a contagem das áreas dele com dia marcado, cada faturamento de cada
+  área valendo 1. O ritmo não é essa divisão (no exemplo, 3 de 9 = 33%), porque as áreas têm tamanhos diferentes.
+
+Ritmo da Bahia, áreas sem dia, projeção e total:
+- a área sem dia de faturamento (e o cliente sem área) segue pelos dias úteis, com o peso dela. O vendedor sem nenhuma
+  área com dia de faturamento, ou sem venda na carteira nos 2 meses da conta, segue inteiro pelos dias úteis;
+- situação, esperado e a marca do ritmo usam o ritmo do vendedor. Antes do primeiro faturamento dele no mês o ritmo é
+  0%: quem tem meta fica "No ritmo";
+- projeção do mês do vendedor = realizado ÷ ritmo dele; sem nenhum faturamento feito ainda, não há projeção. O
+  "necessário por dia útil" continua pelos dias úteis que restam;
+- total da aba: o esperado é a soma dos esperados dos vendedores, ou seja, ritmo do total = média do ritmo de cada
+  vendedor com o peso da meta dele (em cada indicador, a meta daquele indicador). A projeção do total = realizado do
+  total ÷ ritmo do total;
+- abas de produtos: cada célula usa o ritmo do vendedor; o total de um produto, a média com o peso da meta dele em
+  cada vendedor; o "ritmo esperado hoje" do card é a média simples dos vendedores com meta de volume;
+- com vários meses, cada mês pesa pelos dias úteis dele, como no ritmo pelos dias úteis;
+- no período encerrado nada muda (alvo de 100%), e as abas do Espírito Santo seguem pelos dias úteis.
 
 Situação (batida, no ritmo, atenção, abaixo):
 - vale para faturamento, mussarela, outras linhas, clientes atendidos e para cada meta de volume; % = realizado ÷
@@ -135,15 +167,19 @@ Corrida da meta (gráfico):
   de entrada);
 - a linha só vai até o dia do ritmo: as notas de depois dele (as do dia da cópia) já estão no card e ainda não no
   gráfico, então o último ponto pode ser menor que o realizado do card;
-- o ritmo esperado de cada dia = meta × dias úteis acumulados até o dia ÷ dias úteis do período.
+- o ritmo esperado de cada dia = meta × dias úteis acumulados até o dia ÷ dias úteis do período. Na Bahia, com
+  vendedores pelos faturamentos, é a meta de cada vendedor × o ritmo dele naquele dia (os faturamentos das áreas dele
+  até o dia), somados: a linha sobe em degraus, nos dias de faturamento.
 
 O que é configurável:
 - mudam em Configurações (os padrões estão em bi/configuracao.py): os motivos de devolução que descontam, se a
   devolução cancelada é ignorada, os produtos equivalentes, o grupo e a categoria de cada produto, a equipe de cada
-  vendedor, o peso do sábado e os feriados extras de cada região;
+  vendedor, o peso do sábado e os feriados extras de cada região; em Gestão › Configurar, o dia de faturamento de
+  cada área (o ritmo da Bahia);
 - são fixos no código: os 10% da "Atenção", o teto de 150% do atingimento médio, as abas com a equipe e o calendário
-  de cada uma, o limite de 60 meses e a equipe de quem não foi configurado (pelo supervisor do ERP; sem supervisor
-  conhecido, ES).
+  de cada uma, o limite de 60 meses, a equipe de quem não foi configurado (pelo supervisor do ERP; sem supervisor
+  conhecido, ES) e, no ritmo da Bahia, os 2 meses que dão o tamanho das áreas, os 14 dias da área quinzenal e o
+  feriado antecipando o faturamento.
 """
 from __future__ import annotations
 
@@ -152,6 +188,7 @@ import datetime as dt
 import re
 from collections import defaultdict
 
+from . import faturamentos
 from .cache import Cache
 from .calendario import Calendario, feriados_do_ano
 from .configuracao import VISOES, Configuracao, Regras
@@ -232,10 +269,13 @@ def status(realizado: float, meta: float, ritmo: float, situacao: str) -> str:
 
 
 def indicador(realizado: float, meta: float, cal: dict) -> dict:
-    """Bloco padrão de um indicador: meta, realizado, %, status, projeção e quanto falta por dia útil."""
+    """Bloco padrão de um indicador: meta, realizado, %, status, projeção e quanto falta por dia útil. Com o ritmo
+    pelos faturamentos (cal["por_faturamento"], só na Bahia), a projeção é o realizado ÷ ritmo."""
     situacao, ritmo = cal["situacao"], cal["ritmo"]
     projecao = None
-    if situacao == "aberto" and cal["dias_decorridos"] > 0:
+    if situacao == "aberto" and cal.get("por_faturamento"):
+        projecao = realizado / ritmo if ritmo > 0 else None
+    elif situacao == "aberto" and cal["dias_decorridos"] > 0:
         projecao = realizado / cal["dias_decorridos"] * cal["dias_uteis"]
     elif situacao == "fechado":
         projecao = realizado
@@ -251,7 +291,23 @@ def indicador(realizado: float, meta: float, cal: dict) -> dict:
         "falta": falta,
         "falta_por_dia": por_dia,
         "esperado": meta * (1.0 if situacao == "fechado" else ritmo) if meta else None,
+        "ritmo": ritmo,
     }
+
+
+def _cal_do_ritmo(cal: dict, ritmo: float) -> dict:
+    """O calendário com o ritmo pelos faturamentos no lugar do ritmo pelos dias úteis (só no período em andamento)."""
+    return {**cal, "ritmo": ritmo, "por_faturamento": True}
+
+
+def _cal_da_soma(cal: dict, pares: list[tuple[float, dict]]) -> dict:
+    """O calendário de um total: pares = (meta, calendário) de cada vendedor somado. Com algum vendedor pelos
+    faturamentos, o ritmo do total é a média do ritmo de cada um com o peso da meta dele (o esperado do total é a soma
+    dos esperados). Sem nenhum, ou sem meta, é o próprio calendário da aba."""
+    soma = sum(m for m, _ in pares if m)
+    if not soma or not any(c.get("por_faturamento") for m, c in pares if m):
+        return cal
+    return _cal_do_ritmo(cal, sum(m * c["ritmo"] for m, c in pares if m) / soma)
 
 
 class Calculadora:
@@ -265,6 +321,9 @@ class Calculadora:
         # meses) -> {vendedor: {"dia", "meta", "meta_mus", "meta_out", ...}} ou None (não se aplica). Ligada pelo
         # app.py; sem ela, as visões ficam com o "necessário por dia útil" de antes.
         self.expectativa = None
+        # O dia de faturamento de cada área (Gestao.faturamento_das_areas): () -> {área: {"dias", "quinzenal"}}. Quem
+        # monta o painel liga; sem ele, ou sem área configurada, as abas da Bahia seguem pelos dias úteis.
+        self.faturamento_areas = None
 
     # --- apoio ---------------------------------------------------------------------------
     def regras(self) -> Regras:
@@ -418,6 +477,63 @@ class Calculadora:
         sem passar do último dia com venda."""
         return min(self.cache.data_ref(), cal_obj.dia_util_antes(self.cache.dia_da_copia(), regiao))
 
+    def _pesos_das_areas(self, ids: list[int], meses: list[dt.date]) -> dict[int, dict[int, float]]:
+        """O tamanho de cada área para cada vendedor ({vendedor: {área: R$}}): a venda dos clientes que hoje estão na
+        carteira dele, por área, nos 2 meses fechados antes do último mês escolhido (ou do mês de hoje, se o escolhido
+        for depois). Cliente sem área fica na área 0."""
+        ref = min(meses[-1], self.cache.data_ref().replace(day=1))
+        inicio = faturamentos.mes_antes(ref, faturamentos.MESES_DA_BASE)
+        marcas = ",".join("?" * len(ids))
+        pesos: dict[int, dict[int, float]] = defaultdict(dict)
+        for vid, area, valor in self.cache.consulta(
+                "SELECT c.id_vendedor, COALESCE(d.id_area, 0), SUM(i.valor) FROM vendas_clientes_itens i "
+                "JOIN clientes c ON c.id = i.id_cliente LEFT JOIN clientes_detalhes d ON d.id = c.id "
+                f"WHERE i.tipocliente = 'CLIENTE' AND i.data >= ? AND i.data < ? AND c.id_vendedor IN ({marcas}) "
+                "GROUP BY 1, 2", [inicio, ref, *ids]):
+            if valor and valor > 0:
+                pesos[vid][area] = valor
+        return pesos
+
+    def _planos_faturamento(self, cal_obj: Calendario, info: dict, meses: list[dt.date], ids: list[int]) -> dict:
+        """Nas abas da Bahia, o plano de faturamentos de cada vendedor ({vendedor: faturamentos.Plano}): as datas em
+        que as áreas dele faturam nos meses e quanto do período vale cada uma. Fica fora quem não tem área com dia de
+        faturamento configurado (segue pelos dias úteis). Vazio = a aba inteira pelos dias úteis."""
+        if info["regiao"] != "BA" or self.faturamento_areas is None or not ids or self.cache.sem_detalhe:
+            return {}
+        regras_areas = self.faturamento_areas()
+        if not regras_areas:
+            return {}
+        pesos = self._pesos_das_areas(ids, meses)
+        memo: dict = {}
+        planos = {vid: faturamentos.plano(cal_obj, info["regiao"], meses, pesos.get(vid, {}), regras_areas, memo)
+                  for vid in ids}
+        return {vid: p for vid, p in planos.items() if p is not None}
+
+    @staticmethod
+    def _cals_dos_vendedores(cal: dict, planos: dict, ids: list[int]) -> dict[int, dict]:
+        """O calendário de cada vendedor: o da aba ou, para quem tem plano de faturamentos e com o período em
+        andamento, o mesmo com o ritmo dele (os faturamentos das áreas dele que já aconteceram)."""
+        if cal["situacao"] != "aberto":
+            return {vid: cal for vid in ids}
+        ate = dt.date.fromisoformat(cal["ritmo_ate"])
+        return {vid: _cal_do_ritmo(cal, planos[vid].fracao(ate, cal["ritmo"])) if vid in planos else cal
+                for vid in ids}
+
+    @staticmethod
+    def _resumo_faturamentos(cal: dict, planos: dict, ids: list[int], ritmo_total: float) -> dict | None:
+        """O que a página mostra do ritmo pelos faturamentos na aba: quantos vendedores estão nele, os faturamentos
+        feitos e os do período (somados), o ritmo do total e quantos faturamentos caem em cada dia."""
+        if not planos:
+            return None
+        ate = dt.date.fromisoformat(cal["ritmo_ate"])
+        dias: dict[str, int] = defaultdict(int)
+        for p in planos.values():
+            for d, n in p.contagem.items():
+                dias[d.isoformat()] += n
+        return {"vendedores": len(planos), "de": len(ids), "feitos": sum(p.feitos(ate) for p in planos.values()),
+                "total": sum(p.total for p in planos.values()), "ritmo": ritmo_total,
+                "areas_sem_dia": sum(p.areas_sem_dia for p in planos.values()), "dias": dict(sorted(dias.items()))}
+
     def _calendario_periodo(self, cal_obj: Calendario, meses: list[dt.date], regiao: str, data_ref: dt.date) -> dict:
         """Calendário dos meses escolhidos: dias úteis somados e ritmo = dias passados ÷ dias úteis de todos."""
         resumos = [cal_obj.resumo(m.year, m.month, regiao, data_ref) for m in meses]
@@ -463,8 +579,8 @@ class Calculadora:
         }
         filtro = set(vendedores) if vendedores else None
         if info["tipo"] == "produtos":
-            return {**base, **self._visao_produtos(regras, info, meses, cal, filtro, permitidos)}
-        return {**base, **self._visao_vendedores(regras, info, meses, cal, filtro, permitidos)}
+            return {**base, **self._visao_produtos(regras, info, meses, cal, filtro, permitidos, cal_obj)}
+        return {**base, **self._visao_vendedores(regras, info, meses, cal, filtro, permitidos, cal_obj)}
 
     def _meses_da_visao(self, visao: str, periodos: list[tuple[int, int]]) -> list[dt.date]:
         """Confere a visão e os (ano, mês) do filtro e devolve o 1º dia de cada mês, em ordem."""
@@ -501,10 +617,14 @@ class Calculadora:
         return {"meses": meses, "rotulo": rotulo_periodo(meses),
                 "vendedores": {vid: m["nome"] for vid, m in metas.items()}}
 
-    def _visao_vendedores(self, regras, info, meses, cal, filtro, permitidos):
+    def _visao_vendedores(self, regras, info, meses, cal, filtro, permitidos, cal_obj):
         do_acesso, metas = self._vendedores_com_meta(regras, info, meses, filtro, permitidos)
         lista = sorted(({"id": vid, "nome": m["nome"]} for vid, m in do_acesso.items()), key=lambda x: x["nome"])
         ids = sorted(metas)
+        # Na Bahia, o ritmo de cada vendedor conta pelos faturamentos das áreas dele (quem não tem, pelos dias úteis)
+        planos = self._planos_faturamento(cal_obj, info, meses, ids)
+        cals = self._cals_dos_vendedores(cal, planos, ids)
+        ate = dt.date.fromisoformat(cal["ritmo_ate"])
         mov, por_dia = self._movimento(regras, ids, meses)
         cli_vend, cli_total = self._clientes(ids, meses)
         categorias = regras.categorias
@@ -540,33 +660,47 @@ class Calculadora:
                 tot[k] += s[k]
             for c in categorias:
                 tot["cat"][c] += s["cat"][c]
+            cal_v = cals[vid]
             linhas.append({
                 "id": vid,
                 "nome": m["nome"],
-                "faturamento": indicador(s["fat"], m["fat"], cal),
-                "mussarela": indicador(s["mus"], m["mus"], cal),
-                "outras": indicador(s["out"], m["out"], cal),
-                "clientes": indicador(clientes, m["cli"], cal),
+                "faturamentos": planos[vid].resumo(ate, cal["ritmo"]) if vid in planos else None,
+                "faturamento": indicador(s["fat"], m["fat"], cal_v),
+                "mussarela": indicador(s["mus"], m["mus"], cal_v),
+                "outras": indicador(s["out"], m["out"], cal_v),
+                "clientes": indicador(clientes, m["cli"], cal_v),
                 "venda_media": {"meta": _div(m["fat"], m["cli"]), "realizado": _div(s["fat"], clientes),
                                 "pct": _div(_div(s["fat"], clientes) or 0, _div(m["fat"], m["cli"]) or 0)},
                 "categorias": s["cat"],
                 "demais": s["demais"],
             })
+        cal_tot = {k: _cal_da_soma(cal, [(metas[vid][k], cals[vid]) for vid in ids]) for k in tot_meta}
+        cal["faturamentos"] = self._resumo_faturamentos(cal, planos, ids, cal_tot["fat"]["ritmo"])
         indicadores = {
-            "faturamento": indicador(tot["fat"], tot_meta["fat"], cal),
-            "mussarela": indicador(tot["mus"], tot_meta["mus"], cal),
-            "outras": indicador(tot["out"], tot_meta["out"], cal),
-            "clientes": indicador(cli_total, tot_meta["cli"], cal),
+            "faturamento": indicador(tot["fat"], tot_meta["fat"], cal_tot["fat"]),
+            "mussarela": indicador(tot["mus"], tot_meta["mus"], cal_tot["mus"]),
+            "outras": indicador(tot["out"], tot_meta["out"], cal_tot["out"]),
+            "clientes": indicador(cli_total, tot_meta["cli"], cal_tot["cli"]),
             "venda_media": {"meta": _div(tot_meta["fat"], tot_meta["cli"]), "realizado": _div(tot["fat"], cli_total),
                             "pct": _div(_div(tot["fat"], cli_total) or 0, _div(tot_meta["fat"], tot_meta["cli"]) or 0)},
         }
         self._meta_do_dia(ids, meses, cal, linhas, indicadores)
         contagem = defaultdict(int)
         chave = "outras" if info["tipo"] == "outras" else "faturamento"
+        chave_meta = "out" if info["tipo"] == "outras" else "fat"
         for linha in linhas:
             contagem[linha[chave]["status"]] += 1
 
-        # Série diária acumulada para a "corrida da meta" (com vários meses, um seguido do outro)
+        # Série diária acumulada para a "corrida da meta" (com vários meses, um seguido do outro). Com vendedores pelos
+        # faturamentos, o ritmo de cada dia é a média do ritmo de cada vendedor nesse dia, com o peso da meta dele.
+        com_meta = [(vid, metas[vid][chave_meta]) for vid in ids if metas[vid][chave_meta]] if planos else []
+        soma_metas = sum(m for _, m in com_meta)
+
+        def ritmo_do_dia(d: dt.date, uteis: float) -> float:
+            if not soma_metas:
+                return uteis
+            return sum(m * (planos[vid].fracao(d, uteis) if vid in planos else uteis) for vid, m in com_meta) / soma_metas
+
         peso_total = sum(x["peso"] for x in cal["dias"]) or 1.0
         diario, acum, peso_acum = [], {"fat": 0.0, "mus": 0.0, "out": 0.0}, 0.0
         for x in cal["dias"]:
@@ -584,7 +718,7 @@ class Calculadora:
             passou = x["passou"]
             diario.append({
                 "data": x["data"],
-                "ritmo": peso_acum / peso_total,
+                "ritmo": ritmo_do_dia(d, peso_acum / peso_total),
                 "fat": round(dia["fat"], 2) if passou else None,
                 "fat_acum": round(acum["fat"], 2) if passou else None,
                 "mus_acum": round(acum["mus"], 2) if passou else None,
@@ -626,7 +760,7 @@ class Calculadora:
             indicadores[k]["meta_dia"] = sum(valores) if valores else None
             indicadores[k]["meta_dia_data"] = dias[0] if len(dias) == 1 else None
 
-    def _visao_produtos(self, regras, info, meses, cal, filtro, permitidos):
+    def _visao_produtos(self, regras, info, meses, cal, filtro, permitidos, cal_obj):
         nomes = self.nomes_vendedores()
         metas_prod = defaultdict(lambda: defaultdict(float))  # pid -> vid -> meta
         escolhidos = set(meses)
@@ -640,6 +774,11 @@ class Calculadora:
                        key=lambda x: x["nome"])
         ids = [v for v in todos_ids if filtro is None or v in filtro]
         mov, _ = self._movimento(regras, ids, meses, com_dias=False)
+        # Na Bahia, o ritmo de cada vendedor conta pelos faturamentos das áreas dele; o total do produto, pela média
+        # do ritmo de quem tem meta dele (com o peso da meta de cada um).
+        planos = self._planos_faturamento(cal_obj, info, meses, ids)
+        cals = self._cals_dos_vendedores(cal, planos, ids)
+        ate = dt.date.fromisoformat(cal["ritmo_ate"])
         produtos_info = {}
         pids = set(metas_prod)
         for vid in ids:
@@ -660,7 +799,7 @@ class Calculadora:
                 if meta is None and abs(real) < 1e-9:
                     continue
                 tem_meta = tem_meta or meta is not None
-                ind = indicador(real, meta or 0.0, cal)
+                ind = indicador(real, meta or 0.0, cals[vid])
                 por_vendedor[str(vid)] = ind
                 meta_t += meta or 0.0
                 real_t += real
@@ -670,7 +809,9 @@ class Calculadora:
             linhas.append({
                 "id": pid, "nome": nome, "unidade": unidade or "", "linha": linha or "",
                 "grupo": regras.grupo_produto(pid), "categoria": regras.categoria(pid),
-                "tem_meta": tem_meta, "total": indicador(real_t, meta_t, cal), "por_vendedor": por_vendedor,
+                "tem_meta": tem_meta, "por_vendedor": por_vendedor,
+                "total": indicador(real_t, meta_t, _cal_da_soma(cal, [(metas_prod.get(pid, {}).get(vid) or 0.0, cals[vid])
+                                                                       for vid in ids])),
             })
         linhas.sort(key=lambda r: (not r["tem_meta"], -(r["total"]["meta"] or 0), r["nome"]))
         com_meta = [r for r in linhas if r["tem_meta"] and r["total"]["meta"]]
@@ -685,12 +826,18 @@ class Calculadora:
             celulas = [c for c in celulas if c and c["meta"]]
             resumo_vend.append({
                 **v,
+                "faturamentos": planos[v["id"]].resumo(ate, cal["ritmo"]) if v["id"] in planos else None,
                 "produtos": len(celulas),
                 "batidas": sum(1 for c in celulas if c["status"] == "batida"),
                 "no_ritmo": sum(1 for c in celulas if c["status"] in ("batida", "no_ritmo")),
                 "atencao": sum(1 for c in celulas if c["status"] == "atencao"),
                 "atingimento": _div(sum(min(c["pct"] or 0, 1.5) for c in celulas), len(celulas)),
             })
+        # O ritmo do total da aba: a média do ritmo dos vendedores com meta de volume (cada um vale 1: as metas de
+        # produtos diferentes não somam)
+        com_plano = [cals[vid]["ritmo"] for vid in ids if any(vid in por_v for por_v in metas_prod.values())]
+        ritmo_total = sum(com_plano) / len(com_plano) if com_plano else cal["ritmo"]
+        cal["faturamentos"] = self._resumo_faturamentos(cal, planos, ids, ritmo_total)
         return {
             "vendedores": lista,
             "selecionados": sorted(filtro) if filtro else [],

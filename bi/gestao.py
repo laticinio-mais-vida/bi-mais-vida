@@ -183,14 +183,22 @@ Quem vê e quem mexe: só o administrador lança, muda, encerra, prorroga, arqui
 escreve observações. Quem tem a página acompanha: vê as campanhas em que há pelo menos um vendedor do acesso dela (só
 as linhas desses vendedores), os objetivos das regiões em que tem vendedor e o histórico dos vendedores do acesso. O
 acesso de cada pessoa (todos os vendedores, só as equipes ou só alguns) é escolhido na tela Usuários e vale para
-todas as páginas. Em Gestão › Configurar ficam só os dias de atendimento das áreas. O quadro de uma região tem um
-quadrado por vendedor do acesso: a equipe do mês das metas e quem está numa campanha Planejada ou Em vigor.
+todas as páginas. Em Gestão › Configurar ficam os dias de atendimento e o dia de faturamento das áreas. O quadro de
+uma região tem um quadrado por vendedor do acesso: a equipe do mês das metas e quem está numa campanha Planejada ou
+Em vigor.
 
 Dias de atendimento das áreas: servem para a efetividade (como entram na conta está no texto dos indicadores). Ficam
 na tabela areas_atendimento, que o administrador ajusta em Gestão › Configurar: os dias da semana de cada área
 comercial, a área marcada como não atendida ou a área ainda pendente. O nome da área só sugere os dias ("TEIXEIRA
 (SEXTA)" = sexta); quem decide é o administrador. Sem os pedidos de venda ou sem a frequência de compra dos clientes
 nos dados, a efetividade espera, com aviso.
+
+Dia de faturamento das áreas: fica ao lado dos dias de atendimento, em Gestão › Configurar (tabela
+areas_faturamento): os dias da semana em que a área fatura (de segunda a sábado) e, na área quinzenal, uma data em
+que ela faturou (dali em diante conta de 14 em 14 dias). Não entra nas contas da Gestão: é de onde a página Metas
+tira o ritmo dos vendedores da Bahia (está explicado no texto das Metas). A tela sugere o dia pelas notas das
+últimas 13 semanas da área: os dias da semana com 25% do valor faturado ou mais (sem nenhum, o de maior valor);
+quem decide é o administrador. Área sem dia de faturamento segue pelos dias úteis no ritmo.
 
 Arredondamentos: os valores saem do servidor com 2 casas quando são 100 ou mais e com 4 casas abaixo disso (os
 percentuais vão em fração: 0,8123 = 81,23%). A página mostra o % da meta sem casas decimais: 99,6% aparece como
@@ -202,7 +210,7 @@ arquivados. O andamento de uma campanha são as linhas do detalhe (base, meta, r
 prêmio de cada vendedor) e o total; não traz o % da campanha (a barra) nem as parciais. O rascunho (propor_acao)
 confere a campanha e mede a base de cada vendedor sem gravar: quem lança é o administrador, no botão.
 
-Notas técnicas: tudo fica no PostgreSQL (migrações 007, 008, 009, 012, 013, 015, 016 e 033; o histórico, na tabela
+Notas técnicas: tudo fica no PostgreSQL (migrações 007, 008, 009, 012, 013, 015, 016, 033 e 051; o histórico, na tabela
 gestao_eventos). As contas usam o recorte com todos os vendedores do Assistente, filtrando os vendedores no SQL, e
 ficam guardadas no próprio recorte (refeito quando os dados, as regras ou as metas mudam). Base pendente e resultado
 vencido são gravados na leitura seguinte (cálculo preguiçoso), com a coluna versao evitando gravar por cima de uma
@@ -218,6 +226,7 @@ import re
 from collections import defaultdict
 from types import SimpleNamespace
 
+from . import faturamentos
 from .banco import BancoForaDoAr, hora
 from .calendario import Calendario
 from .configuracao import Regras
@@ -1202,6 +1211,17 @@ class Gestao:
         """Dias de atendimento de cada área ({id_area: [dias ISO]}; [] = área não atendida)."""
         with self.banco.conexao() as con:
             return {a: list(d) for a, d in con.execute("SELECT id_area, dias FROM areas_atendimento")}
+
+    def faturamento_das_areas(self) -> dict[int, dict]:
+        """O dia de faturamento de cada área ({id_area: {"dias": [1 = segunda ... 6 = sábado], "quinzenal": data de
+        referência ou None}}), para o ritmo das Metas da Bahia (bi/faturamentos.py). Área fora daqui = sem dia de
+        faturamento. Sem o banco agora, devolve vazio: a página Metas segue pelos dias úteis."""
+        try:
+            with self.banco.conexao() as con:
+                return {a: {"dias": list(d), "quinzenal": q}
+                        for a, d, q in con.execute("SELECT id_area, dias, quinzenal FROM areas_faturamento")}
+        except BancoForaDoAr:
+            return {}
 
     # --- contas ------------------------------------------------------------------------------
     def _valores(self, k: _Contas, c: dict, ids, inicio: dt.date, ate: dt.date) -> dict[int, tuple]:
@@ -2424,14 +2444,18 @@ class Gestao:
 
     # --- dias de atendimento das áreas (Gestão › Configurar) ---------------------------------
     def _areas_do_cache(self) -> dict[int, dict]:
-        """Áreas comerciais dos clientes, com os ativos que contam nas visitas e os vendedores das carteiras."""
+        """Áreas comerciais dos clientes, com os ativos que contam nas visitas, os vendedores das carteiras e se a
+        área é da Bahia (algum cliente ativo dela na carteira de um vendedor da BA ou do Edir)."""
+        regras = self.calc.regras()
         cur = self._cursor()
         try:
-            return {a: {"nome": n, "clientes": int(t), "ativos": int(at), "vendedores": [x for x in (vs or []) if x][:4]}
-                    for a, n, t, at, vs in cur.execute(
+            return {a: {"nome": n, "clientes": int(t), "ativos": int(at), "vendedores": [x for x in (vs or []) if x][:4],
+                        "bahia": any(regiao_do_grupo(regras.grupo_vendedor(v)) == "BA" for v in (ids or []) if v)}
+                    for a, n, t, at, vs, ids in cur.execute(
                         "SELECT id_area, any_value(area), COUNT(*), COUNT(*) FILTER (WHERE NOT COALESCE(inativo, false) "
                         "AND NOT contains(upper(COALESCE(cliente, '')), 'PEDIDO BLOQUEADO')), "
-                        "list(DISTINCT vendedor_carteira ORDER BY vendedor_carteira) FILTER (WHERE NOT COALESCE(inativo, false)) "
+                        "list(DISTINCT vendedor_carteira ORDER BY vendedor_carteira) FILTER (WHERE NOT COALESCE(inativo, false)), "
+                        "list(DISTINCT id_vendedor_carteira) FILTER (WHERE NOT COALESCE(inativo, false)) "
                         "FROM clientes WHERE id_area IS NOT NULL GROUP BY 1").fetchall()}
         finally:
             cur.close()
@@ -2447,16 +2471,38 @@ class Gestao:
         with self.banco.conexao() as con:
             tabela = {a: (n, list(d), hora(t), q) for a, n, d, t, q in con.execute(
                 "SELECT id_area, nome, dias, atualizada_em, atualizada_por_nome FROM areas_atendimento")}
+            faturam = {a: (n, {"dias": list(d), "quinzenal": q.isoformat() if q else None,
+                               "atualizada_em": hora(t), "atualizada_por_nome": quem})
+                       for a, n, d, q, t, quem in con.execute(
+                "SELECT id_area, nome, dias, quinzenal, atualizada_em, atualizada_por_nome FROM areas_faturamento")}
+        observado = self._faturamento_observado()
         areas = []
-        for a in sorted(set(cache) | set(tabela)):
-            info = cache.get(a, {"nome": "", "clientes": 0, "ativos": 0, "vendedores": []})
+        for a in sorted(set(cache) | set(tabela) | set(faturam)):
+            info = cache.get(a, {"nome": "", "clientes": 0, "ativos": 0, "vendedores": [], "bahia": False})
             nome_t, dias, quando, quem = tabela.get(a, ("", None, None, None))
-            nome = info["nome"] or nome_t or f"Área {a}"
+            nome_f, fat = faturam.get(a, ("", None))
+            nome = info["nome"] or nome_t or nome_f or f"Área {a}"
             areas.append({"id": a, "nome": nome, "dias": dias, "sugestao": dias_do_nome(nome),
+                          "bahia": info["bahia"], "faturamento": fat, "faturamento_sugestao": observado.get(a),
                           "clientes": info["clientes"], "ativos": info["ativos"], "vendedores": info["vendedores"],
                           "atualizada_em": quando, "atualizada_por_nome": quem})
         areas.sort(key=lambda x: _chave(x["nome"]))
         return {"areas": areas, "aviso_areas": aviso}
+
+    def _faturamento_observado(self) -> dict[int, dict]:
+        """O dia de faturamento que as notas de cada área mostram nas últimas semanas (faturamentos.sugestao): a tela
+        de configuração oferece, o administrador confere. Sem o detalhe por cliente nos dados, não há sugestão."""
+        cache = self.calc.cache
+        if not cache.pronto() or cache.sem_detalhe or not cache.data_ref():
+            return {}
+        ate = cache.data_ref()
+        notas: dict[int, dict] = defaultdict(dict)
+        for a, dia, valor in cache.consulta(
+                "SELECT d.id_area, i.data, SUM(i.valor) FROM vendas_clientes_itens i JOIN clientes_detalhes d "
+                "ON d.id = i.id_cliente WHERE i.tipocliente = 'CLIENTE' AND d.id_area IS NOT NULL AND i.data > ? "
+                "AND i.data <= ? GROUP BY 1, 2", [ate - dt.timedelta(weeks=faturamentos.SEMANAS_OBSERVADAS), ate]):
+            notas[a][dia] = valor or 0.0
+        return {a: s for a, s in ((a, faturamentos.sugestao(n)) for a, n in notas.items()) if s}
 
     def definir_areas(self, usuario: dict, mudancas: dict, con=None) -> None:
         """{id_area: [dias ISO] | None}: None volta a área para pendente; [] marca como não atendida. Confere tudo
@@ -2496,6 +2542,58 @@ class Gestao:
                         "nome = CASE WHEN EXCLUDED.nome <> '' THEN EXCLUDED.nome ELSE areas_atendimento.nome END, "
                         "atualizada_em = now(), atualizada_por_nome = EXCLUDED.atualizada_por_nome",
                         [id_area, nomes.get(id_area) or "", dias, usuario["nome"]])
+
+    def definir_faturamento_areas(self, usuario: dict, mudancas: dict, con=None) -> None:
+        """{id_area: {"dias": [1 = segunda ... 6 = sábado], "quinzenal": "AAAA-MM-DD" ou None} | None}: None tira o dia
+        de faturamento da área (no ritmo das Metas da Bahia ela volta a contar pelos dias úteis). Confere tudo antes
+        de gravar."""
+        if not isinstance(mudancas, dict):
+            raise ValueError("faturamento deve ser um objeto {código da área: {dias, quinzenal}}")
+        novos = {}
+        for k, regra in mudancas.items():
+            try:
+                id_area = int(k)
+            except (TypeError, ValueError):
+                raise ValueError(f"código de área inválido: {k!r}") from None
+            if regra is None:
+                novos[id_area] = None
+                continue
+            if not isinstance(regra, dict):
+                raise ValueError(f"faturamento da área {id_area}: informe os dias da semana")
+            erro = f"faturamento da área {id_area}: use números de 1 (segunda) a 6 (sábado)"
+            try:
+                dias = sorted({int(d) for d in _lista(regra.get("dias"), "dias")})
+            except (TypeError, ValueError):
+                raise ValueError(erro) from None
+            if any(d not in faturamentos.DIAS_ISO for d in dias):
+                raise ValueError(erro)
+            if not dias:
+                raise ValueError(f"faturamento da área {id_area}: marque ao menos um dia da semana")
+            quinzenal = regra.get("quinzenal") or None
+            if quinzenal is not None:
+                quinzenal = _data(quinzenal, f"referência da área {id_area}")
+                if quinzenal.isoweekday() not in faturamentos.DIAS_ISO:
+                    raise ValueError(f"data de referência da área {id_area}: escolha um dia em que a área faturou "
+                                     "(não um domingo)")
+            novos[id_area] = (dias, quinzenal)
+        if not novos:
+            return
+        try:
+            nomes = {a: x["nome"] for a, x in self._areas_do_cache().items()}
+        except SemDados:
+            nomes = {}
+        with (contextlib.nullcontext(con) if con is not None else self.banco.conexao()) as c:
+            for id_area, regra in novos.items():
+                if regra is None:
+                    c.execute("DELETE FROM areas_faturamento WHERE id_area = %s", [id_area])
+                else:
+                    c.execute(
+                        "INSERT INTO areas_faturamento (id_area, nome, dias, quinzenal, atualizada_por_nome) VALUES "
+                        "(%s, %s, %s::smallint[], %s, %s) ON CONFLICT (id_area) DO UPDATE SET dias = EXCLUDED.dias, "
+                        "quinzenal = EXCLUDED.quinzenal, "
+                        "nome = CASE WHEN EXCLUDED.nome <> '' THEN EXCLUDED.nome ELSE areas_faturamento.nome END, "
+                        "atualizada_em = now(), atualizada_por_nome = EXCLUDED.atualizada_por_nome",
+                        [id_area, nomes.get(id_area) or "", regra[0], regra[1], usuario["nome"]])
 
     # --- Assistente --------------------------------------------------------------------------
     def contexto(self, usuario: dict, escopo) -> "ContextoGestao":

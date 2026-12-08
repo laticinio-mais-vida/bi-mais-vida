@@ -27,7 +27,7 @@ MIGRACOES = ["001_conversas", "002_usuarios", "003_regras", "004_assistente_perg
              "042_efetividade_area_varios_dias", "043_agenda_dia_util_do_mes", "044_manejo", "045_crm",
              "046_credito_capas", "047_limites_assistente", "048_agenda_atividade_pessoas",
              "049_credito_capas_edicao",
-             "050_credito_avalistas"]
+             "050_credito_avalistas", "051_areas_faturamento"]
 
 
 def resposta(texto: str, consultas: str = "") -> dict:

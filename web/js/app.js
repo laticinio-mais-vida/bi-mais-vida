@@ -143,7 +143,7 @@ const PAGINAS = {
   },
   "config-gestao": {
     titulo: "Configurações da gestão",
-    fixo: "Os dias de atendimento das áreas",
+    fixo: "Os dias de atendimento e de faturamento das áreas",
     pai: "gestao",
     admin: true,
     sempreMonta: true,

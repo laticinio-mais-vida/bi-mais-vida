@@ -165,24 +165,31 @@ export function corrida(el, { diario, dias, meta, chave = "fat_acum", cor = "var
 }
 
 // ---------- ranking de vendedores ----------
-export function ranking(el, itens, { ritmo, situacao, selecionado, aoClicar }) {
+// porVendedor: cada vendedor tem o próprio ritmo (it.ritmo; na Bahia, pelos faturamentos das áreas dele), então a
+// escala não mostra um ritmo só e a marca de cada linha fica no ritmo dela.
+export function ranking(el, itens, { ritmo, situacao, selecionado, aoClicar, porVendedor = false }) {
   if (!itens.length) { el.innerHTML = `<div class="vazio">${icone("usuario")}<p>Nenhum vendedor com meta neste mês.</p></div>`; return; }
   const ord = [...itens].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
   const maxPct = Math.max(1.1, ...ord.map((i) => i.pct || 0));
   const escala = Math.min(maxPct, 2) * 1.04;
   const pos = (v) => `${(Math.min(v, escala) / escala) * 100}%`;
   const alvo = situacao === "fechado" ? null : ritmo;
+  const alvoDe = (it) => (situacao === "fechado" ? null : porVendedor ? (it.ritmo ?? ritmo) : ritmo);
   let h = `<div class="rank-escala"><span></span><span></span><div class="faixa-e">`;
-  if (alvo) h += `<span style="left:${pos(alvo)}">ritmo ${fmt.pct(alvo, 0)}</span>`;
+  if (alvo && !porVendedor) h += `<span style="left:${pos(alvo)}">ritmo ${fmt.pct(alvo, 0)}</span>`;
   h += `<span style="left:${pos(1)}">meta 100%</span></div><span></span></div><div class="ranking">`;
   ord.forEach((it, i) => {
     const st = STATUS[it.status] || STATUS.sem_meta;
+    const alvoIt = alvoDe(it);
+    const f = it.faturamentos;
+    const ttRitmo = porVendedor && alvoIt != null
+      ? linhaTT("Ritmo esperado", fmt.pct(alvoIt)) + linhaTT(f ? "Faturamentos das áreas" : "Conta por", f ? `${f.feitos} de ${f.total}` : "dias úteis") : "";
     h += `<div class="rank-linha ${selecionado === it.id ? "selecionada" : ""}" tabindex="0" role="button" data-id="${it.id}"
-           data-tt="${esc(`<div class='tt-t'>${esc(it.nome)}</div>` + linhaTT("Realizado", fmt.moeda(it.realizado)) + linhaTT("Meta", fmt.moeda(it.meta)) + linhaTT("Atingido", fmt.pct(it.pct)) + linhaTT("Situação", st.rotulo))}">
+           data-tt="${esc(`<div class='tt-t'>${esc(it.nome)}</div>` + linhaTT("Realizado", fmt.moeda(it.realizado)) + linhaTT("Meta", fmt.moeda(it.meta)) + linhaTT("Atingido", fmt.pct(it.pct)) + ttRitmo + linhaTT("Situação", st.rotulo))}">
         <span class="rank-pos ${i < 3 ? "top" : ""}">${i + 1}º</span>
         <span class="rank-nome" title="${esc(it.nome)}">${esc(it.nome)}</span>
         <span class="rank-trilho">
-          ${alvo ? `<span class="rank-marca" style="left:${pos(alvo)}"></span>` : ""}
+          ${alvoIt ? `<span class="rank-marca" style="left:${pos(alvoIt)}"></span>` : ""}
           <span class="rank-marca cem" style="left:${pos(1)}"></span>
           <span class="rank-barra ${it.status === "batida" ? "batida" : ""}" style="--cor-barra:${corStatus(it.status)}" data-largura="${pos(it.pct || 0)}"></span>
         </span>

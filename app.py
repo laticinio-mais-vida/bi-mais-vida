@@ -196,6 +196,9 @@ class Aplicacao:
         self.gestao = Gestao(self.banco, self.calc, self.assistente)
         # Na página Metas, a meta de venda do dia (a expectativa diária da Gestão) no lugar do "necessário por dia útil"
         self.calc.expectativa = self.gestao.expectativa_do_dia
+        # Nas Metas da Bahia, o ritmo de cada vendedor conta pelos faturamentos das áreas dele: o dia de faturamento de
+        # cada área é o de Gestão › Configurar (sem nenhum configurado, a página segue pelos dias úteis).
+        self.calc.faturamento_areas = self.gestao.faturamento_das_areas
         self.config_sugestao = ConfigSugestao(self.banco)
         # Os faturamentos das áreas do BA saem dos dias de atendimento que a Gestão guarda; os ajustes de volume da
         # página ficam no banco (e mudam junto a meta aprovada).
@@ -529,13 +532,15 @@ class Manipulador(BaseHTTPRequestHandler):
         return self._json({"ok": True, **self._config_assistente()})
 
     def _config_gestao(self) -> dict:
-        """Configuração da página Gestão: os dias de atendimento das áreas comerciais (efetividade)."""
+        """Configuração da página Gestão: os dias de atendimento das áreas comerciais (efetividade) e o dia de
+        faturamento de cada uma (ritmo das Metas da Bahia)."""
         return {"data_ref": self.app.cache.info.get("data_ref"), **self.app.gestao.config_areas()}
 
     def _salvar_config_gestao(self, usuario: dict, corpo: dict):
-        """Os dias de atendimento das áreas, numa transação só: ou grava tudo, ou nada."""
+        """Os dias de atendimento e o dia de faturamento das áreas, numa transação só: ou grava tudo, ou nada."""
         with self.app.banco.conexao() as con:
             self.app.gestao.definir_areas(usuario, corpo.get("areas") or {}, con)
+            self.app.gestao.definir_faturamento_areas(usuario, corpo.get("faturamento") or {}, con)
         log.info("%s salvou a configuração da Gestão", usuario["login"])
         return self._json({"ok": True, **self._config_gestao()})
 

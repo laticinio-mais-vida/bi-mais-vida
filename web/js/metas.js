@@ -227,8 +227,9 @@ function posRender(raiz, d) {
     const el = raiz.querySelector("#g-ranking");
     if (el) {
       const chave = d.visao.tipo === "outras" ? "outras" : "faturamento";
-      ranking(el, d.linhas.map((l) => ({ id: l.id, nome: l.nome, ...l[chave] })), {
+      ranking(el, d.linhas.map((l) => ({ id: l.id, nome: l.nome, faturamentos: l.faturamentos, ...l[chave] })), {
         ritmo: d.calendario.ritmo, situacao: d.calendario.situacao, aoClicar: escolherVendedor,
+        porVendedor: !!porFaturamento(d),
       });
       animarEntradas(el);
       ligarTooltips(el);
@@ -257,6 +258,12 @@ function posRender(raiz, d) {
 }
 
 const variosMeses = (d) => d.calendario.meses.length > 1;
+// Nas abas da Bahia, com o dia de faturamento das áreas configurado (Gestão › Configurar), o ritmo de cada vendedor
+// conta pelos faturamentos das áreas dele que já aconteceram, no lugar dos dias úteis. O servidor manda o resumo em
+// calendario.faturamentos (null = a aba inteira pelos dias úteis); só muda alguma coisa com o período em andamento.
+const porFaturamento = (d) => (d.calendario.situacao === "aberto" && d.calendario.faturamentos) || null;
+const ritmoDaAba = (d) => porFaturamento(d)?.ritmo ?? d.calendario.ritmo;
+const plural = (n, um, varios) => `${fmt.num(n)} ${n === 1 ? um : varios}`;
 
 // ======================================================================================
 // Ritmo do mês (substitui o quadro "Dias úteis" do Power BI; calcula feriados sozinho)
@@ -278,9 +285,19 @@ function renderRitmo(d, i = 0) {
   const c = d.calendario;
   const varios = variosMeses(d);
   const feriados = c.dias.filter((x) => x.tipo === "feriado" || x.tipo === "meio");
+  const fat = porFaturamento(d);
+  // Quem a aba mostra (os vendedores das abas de metas, os cards das abas de produtos), para dizer de quem é o ritmo
+  const mostrados = d.linhas || d.resumo_vendedores || [];
+  const unico = fat && mostrados.length === 1 ? mostrados[0] : null;
+  const pelosDias = fat ? fat.de - fat.vendedores : 0;
+  const ate = `${fmt.semana(c.ritmo_ate)}, ${fmt.dataCurta(c.ritmo_ate)}`;
+  const textoFat = !fat ? "" : unico
+    ? `As metas de ${esc(unico.nome)} precisam estar em pelo menos <b>${fmt.pct(fat.ritmo)}</b> para estar no ritmo: é quanto valem os faturamentos das áreas da carteira que já aconteceram (até ${ate}).`
+    : `O ritmo de cada vendedor conta pelos faturamentos das áreas dele que já aconteceram (até ${ate}). No total, as metas precisam estar em pelo menos <b>${fmt.pct(fat.ritmo)}</b>.` +
+      (pelosDias ? ` ${plural(pelosDias, "vendedor segue", "vendedores seguem")} pelos dias úteis (${fmt.pct(c.ritmo)}), sem área com dia de faturamento.` : "");
   // O ritmo conta até o último dia útil antes da cópia do banco: a da manhã ainda não tem as vendas do dia.
   const textos = {
-    aberto: `Hoje cada meta${varios ? " do período" : ""} precisa estar em pelo menos <b>${fmt.pct(c.ritmo)}</b> para estar no ritmo (dias úteis até ${fmt.semana(c.ritmo_ate)}, ${fmt.dataCurta(c.ritmo_ate)}).`,
+    aberto: fat ? textoFat : `Hoje cada meta${varios ? " do período" : ""} precisa estar em pelo menos <b>${fmt.pct(c.ritmo)}</b> para estar no ritmo (dias úteis até ${ate}).`,
     fechado: `${varios ? "Período encerrado" : "Mês encerrado"}: o ritmo esperado agora é 100% da meta.`,
     futuro: varios ? "Nenhum dia útil do período fechou ainda." : "Nenhum dia útil do mês fechou ainda.",
   };
@@ -292,32 +309,40 @@ function renderRitmo(d, i = 0) {
     <div>
       <div class="cartao-cab"><div>
         <h2>${icone("calendario")}Ritmo do ${varios ? "período" : "mês"}</h2>
-        <p class="sub">${esc(d.periodo.rotulo)} · calendário ${c.regiao === "ES" ? "do Espírito Santo" : "da Bahia"}</p>
+        <p class="sub">${esc(d.periodo.rotulo)} · calendário ${c.regiao === "ES" ? "do Espírito Santo" : "da Bahia"}${fat ? " · pelos faturamentos das áreas" : ""}</p>
       </div></div>
-      <div class="ritmo-numero"><span class="grande" data-contar="${c.dias_decorridos}" data-fmt="dias">0</span><span class="de">de ${fmt.dias(c.dias_uteis)} dias úteis</span></div>
+      ${fat
+        ? `<div class="ritmo-numero"><span class="grande" data-contar="${fat.feitos}" data-fmt="num">0</span><span class="de">de ${plural(fat.total, "faturamento", "faturamentos")}</span></div>`
+        : `<div class="ritmo-numero"><span class="grande" data-contar="${c.dias_decorridos}" data-fmt="dias">0</span><span class="de">de ${fmt.dias(c.dias_uteis)} dias úteis</span></div>`}
       <div class="ritmo-legenda">${textos[c.situacao]}</div>
-      <div class="ritmo-barra"><span data-largura="${c.ritmo * 100}%"></span></div>
+      <div class="ritmo-barra"><span data-largura="${(fat ? fat.ritmo : c.ritmo) * 100}%"></span></div>
     </div>
     ${varios ? faixaMeses(c) : `<div class="faixa-dias" aria-label="Dias do mês">
       ${c.dias.map((x, n) => {
         const dia = Number(x.data.slice(8));
         const dow = new Date(x.data + "T12:00").getDay();
         const sem = SEMANA[dow];
-        const classes = [x.tipo, x.passou ? "passou" : "", x.data === c.ritmo_ate ? "hoje" : ""].join(" ");
+        const nFat = fat?.dias?.[x.data] || 0;  // faturamentos das áreas neste dia (dos vendedores mostrados)
+        const classes = [x.tipo, x.passou ? "passou" : "", x.data === c.ritmo_ate ? "hoje" : "", nFat ? "com-fat" : ""].join(" ");
         const col = n === 0 ? `;--col:${((dow + 6) % 7) + 1}` : "";
         const tt = `<div class='tt-t'>${fmt.dataCurta(x.data)} · ${fmt.semana(x.data)}</div>` +
           linhaTT("Situação", x.motivo ? esc(x.motivo) : "Dia útil") +
-          linhaTT("Conta como", x.peso === 1 ? "1 dia útil" : x.peso ? `${fmt.dias(x.peso)} dia útil` : "não conta");
+          (fat ? linhaTT("Faturamentos das áreas", nFat ? fmt.num(nFat) : "nenhum")
+            : linhaTT("Conta como", x.peso === 1 ? "1 dia útil" : x.peso ? `${fmt.dias(x.peso)} dia útil` : "não conta"));
         return `<div class="dia ${classes}" style="--i:${n}${col}" data-tt="${esc(tt)}">${dia}<span class="sem">${sem}</span></div>`;
       }).join("")}
     </div>`}
     <div>
       <div class="ritmo-stats">
-        <div class="mini-stat"><div class="r">Ritmo esperado</div><div class="v">${fmt.pct(c.ritmo)}</div></div>
-        <div class="mini-stat"><div class="r">Dias úteis restantes</div><div class="v">${fmt.dias(c.dias_restantes)}</div></div>
+        <div class="mini-stat"><div class="r">Ritmo esperado</div><div class="v">${fmt.pct(fat ? fat.ritmo : c.ritmo)}</div></div>
+        ${fat
+          ? `<div class="mini-stat"><div class="r">Faturamentos restantes</div><div class="v">${fmt.num(fat.total - fat.feitos)}</div></div>`
+          : `<div class="mini-stat"><div class="r">Dias úteis restantes</div><div class="v">${fmt.dias(c.dias_restantes)}</div></div>`}
       </div>
       <div class="feriados-lista">
         ${feriados.length ? chipsFeriados : `<span class="chip">Sem feriados neste ${varios ? "período" : "mês"}</span>`}
+        ${fat ? `<span class="chip">${fmt.dias(c.dias_decorridos)} de ${fmt.dias(c.dias_uteis)} dias úteis</span>` : ""}
+        ${fat?.areas_sem_dia ? `<span class="chip laranja" data-tt="${esc("O dia de faturamento de cada área é marcado em Gestão › Configurar. A área sem dia segue pelos dias úteis, com o peso dela.")}">${plural(fat.areas_sem_dia, "área sem dia de faturamento", "áreas sem dia de faturamento")}</span>` : ""}
         <span class="chip">Dados até ${fmt.dataCurta(d.data_ref)}</span>
       </div>
     </div>
@@ -357,7 +382,7 @@ function kpi({ i, titulo, ic, cor, ind, tipo = "moeda", cal, extra = "", acao = 
       ${ind.meta ? chipStatus(ind.status) : chipStatus("sem_meta")}
     </div>
     <div class="kpi-corpo">
-      ${anel({ pct: ind.pct, ritmo: cal.situacao === "aberto" ? cal.ritmo : null, cor })}
+      ${anel({ pct: ind.pct, ritmo: cal.situacao === "aberto" ? (ind.ritmo ?? cal.ritmo) : null, cor })}
       <div>
         <div class="kpi-valor" data-contar="${ind.realizado}" data-fmt="${f}">0</div>
         <div class="kpi-meta">meta <b>${ind.meta ? v(ind.meta) : "não definida"}</b></div>
@@ -472,7 +497,7 @@ function renderVendedores(d) {
   h += `<section class="duas-colunas secao">
     <article class="cartao entra" style="--i:6">
       <div class="cartao-cab">
-        <div><h3>${icone("grafico")}Corrida da meta</h3><p class="sub">Acumulado no ${variosMeses(d) ? "período (os meses um depois do outro)" : "mês"} comparado ao ritmo esperado de cada dia útil</p></div>
+        <div><h3>${icone("grafico")}Corrida da meta</h3><p class="sub">Acumulado no ${variosMeses(d) ? "período (os meses um depois do outro)" : "mês"} comparado ao ritmo esperado ${porFaturamento(d) ? "pelos faturamentos das áreas até cada dia" : "de cada dia útil"}</p></div>
         ${metricas.length > 1 ? `<div class="seg-mini">${metricas.map(([k, n]) => `<button data-m="${k}" class="${k === estado.metricaCorrida ? "ativo" : ""}">${n}</button>`).join("")}</div>` : ""}
       </div>
       <div class="legenda" id="leg-corrida"></div>
@@ -567,9 +592,9 @@ function renderProdutos(d) {
   h += `<section class="kpis secao n4">
     <article class="cartao kpi entra" style="--i:1;--cor:var(--s-out)">
       <div class="kpi-cab"><span class="kpi-rotulo"><span class="kpi-icone">${icone("caixa")}</span>Atingimento médio</span></div>
-      <div class="kpi-corpo">${anel({ pct: ind.atingimento, ritmo: cal.situacao === "aberto" ? cal.ritmo : null, cor: "var(--s-out)", rotulo: "média" })}
+      <div class="kpi-corpo">${anel({ pct: ind.atingimento, ritmo: cal.situacao === "aberto" ? ritmoDaAba(d) : null, cor: "var(--s-out)", rotulo: "média" })}
         <div><div class="kpi-valor"><span data-contar="${ind.produtos}" data-fmt="num">0</span></div><div class="kpi-meta">produtos com meta de volume</div></div></div>
-      <div class="kpi-rodape"><div class="linha-r"><span>Ritmo esperado hoje</span><b>${fmt.pct(cal.situacao === "fechado" ? 1 : cal.ritmo)}</b></div></div>
+      <div class="kpi-rodape"><div class="linha-r"><span>Ritmo esperado hoje${porFaturamento(d) ? " (média dos vendedores)" : ""}</span><b>${fmt.pct(cal.situacao === "fechado" ? 1 : ritmoDaAba(d))}</b></div></div>
     </article>
     ${simples(2, "No ritmo ou batidas", "certo", "var(--ok-forte)", ind.no_ritmo, `de ${ind.produtos} produtos · ${ind.batidas} já bateram`, "no_ritmo")}
     ${simples(3, "Atenção", "alerta", "var(--atencao-forte)", ind.atencao, "até 10% abaixo do ritmo", "atencao")}
@@ -601,8 +626,9 @@ function renderProdutos(d) {
 function renderBullets(d, i) {
   const vid = String(d.colunas[0].id);
   const cal = d.calendario;
-  const alvo = cal.situacao === "fechado" ? 1 : cal.ritmo;
   const linhas = d.produtos.map((p) => ({ p, c: p.por_vendedor[vid] })).filter((x) => x.c);
+  // o ritmo do vendedor (na Bahia, o dos faturamentos das áreas dele): vem em cada produto dele
+  const alvo = cal.situacao === "fechado" ? 1 : (linhas[0]?.c.ritmo ?? cal.ritmo);
   return `<section class="cartao secao entra" style="--i:${i}">
     <div class="cartao-cab"><div><h3>${icone("caixa")}Produtos de ${esc(d.colunas[0].nome)}</h3>
     <p class="sub">Barra = volume vendido líquido · traço = meta do ${variosMeses(d) ? "período" : "mês"} · ritmo esperado ${fmt.pct(alvo)}</p></div></div>

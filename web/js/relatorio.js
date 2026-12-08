@@ -9,14 +9,19 @@ const FORMATOS = {
   moeda: (v) => "R$ " + NF2.format(v),
   pct: (v) => NF2.format(v * 100) + "%",
   int: (v) => NF0.format(Math.round(v)),
+  texto: (v) => esc(v),
 };
+// Nas abas da Bahia com o ritmo pelos faturamentos das áreas (calendario.faturamentos, só com o período em andamento)
+const porFaturamento = (d) => (d.calendario.situacao === "aberto" && d.calendario.faturamentos) || null;
 const vazio = (v) => v == null || isNaN(v) || Math.abs(v) < 0.005;
 
 function cabecalho(d, titulo) {
   const c = d.calendario;
   // O ritmo conta até o último dia útil antes da cópia do banco; quando os dados já têm notas de depois, diz até onde.
   const ate = c.ritmo_ate && c.ritmo_ate !== d.data_ref ? ` (até ${fmt.semana(c.ritmo_ate)}, ${fmt.dataCurta(c.ritmo_ate)})` : "";
+  const fat = porFaturamento(d);
   const ritmo = c.situacao === "fechado" ? (c.meses.length > 1 ? "período fechado" : "mês fechado")
+    : fat ? `${fmt.num(fat.feitos)} de ${fmt.num(fat.total)} faturamentos das áreas${ate} · ritmo esperado ${fmt.pct(fat.ritmo)}`
     : `${fmt.dias(c.dias_decorridos)} de ${fmt.dias(c.dias_uteis)} dias úteis${ate} · ritmo esperado ${fmt.pct(c.ritmo)}`;
   return `
     <div class="relatorio-cab">
@@ -72,7 +77,13 @@ function linhasDoRelatorio(d) {
   if (tipo === "outras") {
     return [...out, R("Meta Restante Outras Linhas", "real", (c) => c.outras.meta - c.outras.realizado, "moeda"), ...cats];
   }
-  return [...fat, ...vm, ...cli];
+  // Com o ritmo pelos faturamentos, cada vendedor vê os faturamentos das áreas dele e o ritmo que isso dá (quem não
+  // tem área com dia de faturamento fica com a contagem em branco e o ritmo pelos dias úteis)
+  const ritmo = porFaturamento(d) ? [
+    R("Faturamentos das áreas (feitos de total)", "meta", (c) => (c.faturamentos ? `${c.faturamentos.feitos} de ${c.faturamentos.total}` : null), "texto"),
+    R("Ritmo esperado", "meta", (c) => c.faturamento.ritmo, "pct"),
+  ] : [];
+  return [...ritmo, ...fat, ...vm, ...cli];
 }
 
 export function relatorioVendedores(d, i) {
@@ -80,6 +91,7 @@ export function relatorioVendedores(d, i) {
   const total = {
     faturamento: d.indicadores.faturamento, mussarela: d.indicadores.mussarela, outras: d.indicadores.outras,
     clientes: d.indicadores.clientes, venda_media: d.indicadores.venda_media, categorias: d.categorias.total,
+    faturamentos: porFaturamento(d),
   };
   const celula = (r, c) => {
     const v = r.valor(c);

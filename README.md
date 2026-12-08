@@ -210,7 +210,8 @@ Em cada aba:
 
 - **Ritmo do mês:** dias úteis do mês, quantos já passaram e o ritmo esperado (% mínimo da meta para hoje).
   Feriados aparecem marcados. É o antigo quadro "Dias úteis", agora calculado sozinho. Com vários meses vira
-  **Ritmo do período**, com um bloco por mês.
+  **Ritmo do período**, com um bloco por mês. Nas abas da Bahia o ritmo conta pelos faturamentos das áreas de cada
+  vendedor (veja [Ritmo da Bahia pelos faturamentos](#ritmo-da-bahia-pelos-faturamentos)).
 - **Indicadores:** realizado contra a meta, situação (meta batida, no ritmo, atenção ou abaixo), projeção
   do mês e quanto falta. No mês de hoje, faturamento, mussarela e outras linhas mostram a **meta de venda de hoje**
   (a expectativa diária do [painel de desempenho](#painel-de-desempenho), no primeiro dia útil a partir de hoje; no
@@ -269,6 +270,34 @@ A situação compara o realizado com o ritmo esperado do dia:
 | Abaixo | mais de 10% abaixo do ritmo |
 
 Em mês fechado, o ritmo esperado é 100%.
+
+### Ritmo da Bahia pelos faturamentos
+
+Na Bahia a meta é feita por faturamento, e cada vendedor tem os dele. Por isso, em **Metas BA**, **Metas Edir** e
+**Produtos BA**, o ritmo de cada vendedor não conta pelos dias úteis: conta pelos **faturamentos das áreas dele que já
+aconteceram** (bi/faturamentos.py). As abas do Espírito Santo seguem pelos dias úteis.
+
+- **De onde vem o dia:** de **Gestão › Configurar**, na linha **Fatura** de cada área (ao lado dos dias de
+  atendimento): o dia da semana em que a área fatura, de segunda a sábado. Na área que fatura a cada 15 dias, marca-se
+  **Quinzenal** e uma data em que ela faturou (dali em diante conta de 14 em 14 dias).
+- **Feriado:** o faturamento que cairia num feriado ou num domingo conta no dia anterior que não seja feriado nem
+  domingo (o sábado serve).
+- **Tamanho de cada área:** a venda, nos 2 meses fechados antes, dos clientes que hoje estão na carteira do vendedor
+  naquela área. Esse valor é repartido por igual entre os faturamentos da área no mês.
+- **Ritmo do vendedor:** o que valem os faturamentos já feitos ÷ a soma das áreas dele. Exemplo: uma área de
+  R$ 80.000 que fatura às sextas (4 no mês) e uma de R$ 20.000 às terças (5 no mês); com 1 sexta e 2 terças passadas,
+  ritmo = (80.000 × 1/4 + 20.000 × 2/5) ÷ 100.000 = 28%. A tela mostra também a contagem ("3 de 9 faturamentos"), mas o
+  ritmo não é essa divisão, porque as áreas têm tamanhos diferentes.
+- **Área sem dia de faturamento:** segue pelos dias úteis, com o peso dela. O vendedor sem nenhuma área com dia marcado
+  (ou sem venda na carteira nesses 2 meses) segue inteiro pelos dias úteis. Enquanto nenhuma área tiver dia marcado, as
+  abas da Bahia ficam como antes.
+- **O que muda na tela:** o cartão do ritmo mostra os faturamentos feitos e os do mês (os dias com faturamento ganham
+  um traço laranja), a situação e o "esperado até" de cada vendedor usam o ritmo dele, o ranking marca o ritmo de cada
+  um, a projeção do mês vira realizado ÷ ritmo do vendedor e a linha do ritmo na corrida sobe em degraus, nos dias de
+  faturamento. A imagem do detalhamento ganha as linhas "Faturamentos das áreas (feitos de total)" e "Ritmo esperado".
+- **Total da aba:** o esperado é a soma dos esperados dos vendedores (o ritmo do total é a média do ritmo de cada um,
+  com o peso da meta).
+- No mês encerrado nada muda: o alvo é 100% da meta.
 
 ## Página Projeções
 
@@ -1258,7 +1287,10 @@ python app.py --simular "ricardo eu" --meta 100000 --planilha simulacao.xlsx
 - Os vendedores de cada pessoa são os do acesso dela, escolhidos em **Usuários** (os mesmos de todas as páginas e da
   API pública).
 - Em **Configurar**, o administrador marca os **dias de atendimento** de cada área comercial (vale para a
-  efetividade).
+  efetividade) e, nas áreas da Bahia, o **dia de faturamento** (linha **Fatura**), de onde a página Metas tira o
+  [ritmo dos vendedores da Bahia](#ritmo-da-bahia-pelos-faturamentos). A tela mostra em que dias da semana saíram as
+  notas da área nas últimas 13 semanas e oferece esse dia (botão **Usar o dia das notas nas sem faturamento**); a área
+  quinzenal ganha uma data em que faturou. O filtro **Sem faturamento** lista as áreas da Bahia que ainda faltam.
   - São os dias em que o vendedor pode atender a área, um ou mais (veja a efetividade, acima).
   - O ponto de partida foi a planilha "Dia de Atendimento Areas Comerciais.xlsx" do Power BI, lida pela coluna
     numérica (a de texto tinha "Terça" com acento, que o Power BI não reconhecia).
@@ -2157,6 +2189,7 @@ O painel usa dois bancos, cada um para uma coisa:
 | `gestao_eventos` | o histórico interno de cada vendedor: observações e o que aconteceu nas ações dele (lançada, editada, prorrogada, encerrada, resultado) |
 | `campanha_produtos` | o preço-alvo de cada produto nas ações e objetivos de preço médio |
 | `areas_atendimento` | os dias de atendimento de cada área comercial (efetividade) |
+| `areas_faturamento` | o dia de faturamento de cada área comercial (migração 051): os dias da semana e, na quinzenal, a data de referência; é de onde sai o ritmo das Metas da Bahia |
 | `metas_aprovadas` | as metas aprovadas na Sugestão de Metas (migração 025): uma linha por gravação (vale a última de cada vendedor × mês; `aprovada` falso = retirada), com o total, a mussarela e as outras linhas, os clientes, o retrato da sugestão (`sugerida_fat`, `sugerida_mus`, os clientes da carteira) e a meta de volume de cada produto (`produtos`) |
 | `sugestao_ajustes` | os ajustes de volume da página Sugestão de Metas (migração 037): uma linha por ajuste em vigor (mês da meta × vendedor × área × produto; área 0 no ES), com o volume e quem salvou; apagar volta para a fórmula |
 | `agenda_atividades` e `agenda_registros` | a agenda de cada pessoa: as atividades com a repetição e o horário, e cada dia concluído com o feedback (migrações 018 e 019); o fim do horário, o horário ocupado e a única de vários dias (migração 026) |
@@ -2375,6 +2408,7 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `bi/banco.py` | conexão com o PostgreSQL e as migrações |
 | `bi/migracoes/` | tabelas do PostgreSQL, em ordem (`001_conversas.sql`, …), aplicadas sozinhas quando o painel sobe |
 | `bi/calendario.py` | dias úteis e feriados de ES e BA |
+| `bi/faturamentos.py` | as datas de faturamento de cada área e o ritmo dos vendedores da Bahia por elas (Metas BA, Metas Edir e Produtos BA) |
 | `bi/configuracao.py` | regras editáveis, padrões do Power BI e as versões das regras no banco |
 | `bi/acesso.py` | usuários (no PostgreSQL), senhas (PBKDF2), sessões assinadas e permissões |
 | `bi/planilhas.py` | leitura das planilhas de metas |
