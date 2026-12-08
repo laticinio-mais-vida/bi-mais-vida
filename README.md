@@ -294,7 +294,8 @@ aconteceram** (bi/faturamentos.py). As abas do Espírito Santo seguem pelos dias
 - **O que muda na tela:** o cartão do ritmo mostra os faturamentos feitos e os do mês (os dias com faturamento ganham
   um traço laranja), a situação e o "esperado até" de cada vendedor usam o ritmo dele, o ranking marca o ritmo de cada
   um, a projeção do mês vira realizado ÷ ritmo do vendedor e a linha do ritmo na corrida sobe em degraus, nos dias de
-  faturamento. A imagem do detalhamento ganha as linhas "Faturamentos das áreas (feitos de total)" e "Ritmo esperado".
+  faturamento. A imagem do detalhamento ganha, no fim da tabela (depois dos clientes), as linhas "Faturamentos das
+  áreas (feitos de total)" e "Ritmo esperado".
 - **Total da aba:** o esperado é a soma dos esperados dos vendedores (o ritmo do total é a média do ritmo de cada um,
   com o peso da meta).
 - No mês encerrado nada muda: o alvo é 100% da meta.

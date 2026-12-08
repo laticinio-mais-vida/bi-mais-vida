@@ -78,12 +78,13 @@ function linhasDoRelatorio(d) {
     return [...out, R("Meta Restante Outras Linhas", "real", (c) => c.outras.meta - c.outras.realizado, "moeda"), ...cats];
   }
   // Com o ritmo pelos faturamentos, cada vendedor vê os faturamentos das áreas dele e o ritmo que isso dá (quem não
-  // tem área com dia de faturamento fica com a contagem em branco e o ritmo pelos dias úteis)
+  // tem área com dia de faturamento fica com a contagem em branco e o ritmo pelos dias úteis). Ficam no fim da tabela,
+  // depois dos clientes: em cima vão os números da matriz do Power BI, na ordem de sempre.
   const ritmo = porFaturamento(d) ? [
     R("Faturamentos das áreas (feitos de total)", "meta", (c) => (c.faturamentos ? `${c.faturamentos.feitos} de ${c.faturamentos.total}` : null), "texto"),
-    R("Ritmo esperado", "meta", (c) => c.faturamento.ritmo, "pct"),
+    R("Ritmo esperado", "real", (c) => c.faturamento.ritmo, "pct"),
   ] : [];
-  return [...ritmo, ...fat, ...vm, ...cli];
+  return [...fat, ...vm, ...cli, ...ritmo];
 }
 
 export function relatorioVendedores(d, i) {
