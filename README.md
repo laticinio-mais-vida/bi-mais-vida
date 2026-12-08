@@ -485,8 +485,9 @@ maior parte dos outros é da Thais e do Ricardo - EU, que tiveram clientes repas
 A premiação do mês, numa página só, com uma aba para cada parte, como as abas de Metas: **Vendedores** (a página
 "Premiacao Vendedores" do Power BI, oculta lá), **Supervisores** (os regulamentos de nov/2026, que substituíram a página
 "Premiacao Supervisores" do Power BI) e **Comissão**. Os filtros são o mês e o ano (o padrão é o mês dos dados; entram os
-meses com META CLIENTE na planilha ou aprovada). Enquanto o mês está em andamento, o prêmio aparece como **previsto**;
-depois, como **final**.
+meses com META CLIENTE na planilha ou aprovada) e, na Comissão, também o vendedor e a rota (veja
+[A aba Comissão](#a-aba-comissão)). Enquanto o mês está em andamento, o prêmio aparece como **previsto**; depois, como
+**final**.
 
 - **Vendedores:** um por linha, os que têm META CLIENTE maior que zero no mês (planilha METAS.xlsx ou meta aprovada no
   painel, com ✓), de todos os estados. Mostra a meta de clientes, os atendidos, o % da meta, a faixa atingida, o prêmio e
@@ -652,6 +653,24 @@ e Elielton) e os PJ Rubens ES e Franquelin R13, que saem da tabela dos vendedore
 - **Comissão por produto:** do vendedor escolhido (ou clicado na tabela), com o % médio gravado e o % de hoje da tabela;
   abaixo, "Como promotor" (um resumo por promotor ligado a ele) e a soma até o a pagar.
 - **Terceirizados e PJ:** o resumo por produto, com o total; também vira imagem (Copiar imagem).
+
+**Filtros de vendedor e de rota (dez/2026):** só na aba Comissão, ao lado do mês e do ano. A conta é feita no servidor
+(`GET /api/premiacoes?aba=comissao&vendedor=98&rota=209`; `rota=sem` = cliente sem área no cadastro), e o PDF, o Excel e a
+imagem saem com os filtros (no título e no nome do arquivo). O endereço da página guarda os dois (`v=` e `r=`).
+- **Vendedor:** a lista tem quem tem linha no mês, por equipe (BA, ES) e, para quem os vê, os terceirizados e PJ que
+  venderam. Escolhido um vendedor das equipes, a aba mostra só a linha dele (os mesmos números da tabela inteira) e some o
+  bloco dos terceirizados; escolhido um terceirizado ou PJ, só o resumo por produto dele.
+- **Rota:** a área do cliente no cadastro de **hoje** (quem mudou de rota conta na de agora, também nos meses passados).
+  Com um vendedor escolhido, a lista mostra só as rotas em que ele teve venda, devolução ou brinde; trocar para um
+  vendedor que não tem a rota escolhida volta para todas. Entram só as vendas, as devoluções e os brindes dos clientes da
+  rota, também no resumo dos terceirizados.
+- **A comissão das vendas na rota:** o cache traz a comissão gravada por dia, vendedor e produto, sem o cliente. Ela é
+  repartida pelos clientes daquele dia na proporção do valor de cada um, o que dá o valor exato sempre que o % do vendedor
+  para o produto não mudou no meio do dia. Conferido no ERP em 08/12/2026: de jan/24 a nov/26 o % mudou no meio do dia em
+  39 combinações de dia, vendedor e produto (nenhuma depois de jun/26); nelas a divisão entre as rotas daquele dia fica
+  aproximada. A soma das rotas sempre fecha com o total do vendedor (conferido em out, nov e dez/26 com o cache do PC).
+- **Com uma rota escolhida, a comissão como promotor fica fora**, porque o cache não tem o cliente das vendas com promotor;
+  a aba avisa quanto ficou fora. Os avisos sobre a lista dos terceirizados só aparecem sem filtro.
 
 A comissão vem de duas tabelas do cache (`comissoes_vendas` e `comissoes_percentuais`). Enquanto o computador da
 empresa não manda os dados com elas (código anterior), a aba avisa que a comissão ainda não chegou. A de promotor vem de

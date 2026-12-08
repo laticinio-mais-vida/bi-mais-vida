@@ -1348,16 +1348,19 @@ class Manipulador(BaseHTTPRequestHandler):
                     return self._erro("seu acesso não inclui a página Premiações", HTTPStatus.FORBIDDEN)
                 # aba=vendedores|supervisores|comissao (vazio = a primeira do acesso)&mes=2026-10 (vazio = o mês dos
                 # dados). As abas e os supervisores da pessoa vêm da configuração da página; os vendedores, de Usuários.
+                # Na Comissão, os filtros vendedor=124 e rota=166 (a área do cliente; "sem" = sem área), também no PDF e
+                # no Excel.
                 acesso = (q.get("aba"), q.get("mes"), *escopo_vendedores(usuario), *premiacoes_permitidas(usuario))
+                filtros = {"vendedor": q.get("vendedor"), "rota": q.get("rota")}
                 if url.path == "/api/premiacoes/pdf":  # a tabela da aba em PDF, montada agora com o acesso de quem baixa
-                    conteudo, nome = self.app.premiacoes.pdf(*acesso)
+                    conteudo, nome = self.app.premiacoes.pdf(*acesso, **filtros)
                     log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                     return self._baixavel(conteudo, TIPO_PDF, nome)
                 if url.path == "/api/premiacoes/excel":  # a aba Comissão em Excel, também com o acesso de quem baixa
-                    conteudo, nome = self.app.premiacoes.excel(*acesso)
+                    conteudo, nome = self.app.premiacoes.excel(*acesso, **filtros)
                     log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                     return self._baixavel(conteudo, TIPOS_ARQUIVO[EXCEL][1], nome)
-                return self._json(self.app.premiacoes.calcular(*acesso))
+                return self._json(self.app.premiacoes.calcular(*acesso, **filtros))
             if url.path == "/api/premiacoes/config":
                 return self._json({**self.app.premiacoes.config_dados(q.get("mes")), **self._acesso_premiacoes()})
             if url.path in ("/api/devolucoes", "/api/devolucoes/parecer"):

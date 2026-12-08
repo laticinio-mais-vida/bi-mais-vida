@@ -3360,6 +3360,9 @@ table.dados.pr-pesos tfoot td { font-weight: 800; }
 .pr-config-check input { accent-color: var(--laranja); }
 table.dados.pr-metas tr.pr-metas-sup td { background: var(--surface-2); font-weight: 800; text-align: left; }
 /* Comissão: os descontos em tom de devolução, o a pagar negativo em vermelho, a linha do vendedor leva ao detalhe. */
+/* Filtros de vendedor e de rota da Comissão: um nome longo de rota não alarga a barra; o filtro em uso fica marcado */
+#p-vendedor, #p-rota { max-width: 220px; text-overflow: ellipsis; }
+.campo select.pr-filtro-ativo { border-color: var(--acento); background: var(--acento-suave); }
 .relatorio-tabela.pr-com td, .relatorio-tabela.pr-com th { white-space: nowrap; }
 .relatorio-tabela.pr-com tbody tr[data-vendedor] { cursor: pointer; }
 .relatorio-tabela.pr-com tbody tr[data-vendedor]:hover td { background: var(--acento-suave); }

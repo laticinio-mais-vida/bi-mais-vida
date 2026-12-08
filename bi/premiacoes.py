@@ -182,6 +182,24 @@ Franquelin R13. Entram mesmo se marcados "Oculto" nas Metas; quem está na lista
 - Quem vê: só quem vê todos os vendedores, porque o resumo soma todos eles. Quem é do supervisor TERCEIROS no ERP,
   vende no mês e não está na lista nem nas equipes BA e ES gera um aviso.
 
+Comissão — filtros de vendedor e de rota (dez/2026): a aba pode ser recortada por um vendedor e por uma rota; o PDF e o
+Excel saem com os mesmos filtros (no título e no nome do arquivo).
+- Vendedor: só a linha dele, igual à da tabela completa. Um terceirizado ou PJ escolhido mostra só o resumo por produto
+  dele (e só para quem vê os terceirizados). A lista tem quem tem linha no mês e os terceirizados e PJ que venderam.
+- Rota = a área do cliente no cadastro de HOJE (clientes_detalhes); cliente sem área = "Sem rota no cadastro". Quem
+  mudou de rota conta na de agora, também nos meses que passaram. Entram só as vendas, devoluções e brindes dos clientes
+  da rota, pelas mesmas regras de cima.
+- Comissão das vendas na rota: a comissão gravada vem por dia, vendedor e produto, sem o cliente. Ela é repartida entre
+  os clientes daquele dia, vendedor e produto na proporção do valor de cada um. É exata quando o % do vendedor para o
+  produto não mudou no meio do dia (nota de decisão: conferido no ERP em 2026-12-08, de jan/24 a nov/26 isso aconteceu
+  em 39 combinações de dia, vendedor e produto, nenhuma depois de jun/26; nelas a divisão entre as rotas do dia fica
+  aproximada). A soma das rotas sempre fecha com a comissão das vendas do vendedor.
+- Com uma rota escolhida, a comissão como promotor (e os descontos dela) fica fora: o cache não tem o cliente das vendas
+  com promotor. A página avisa quanto ficou fora.
+- Terceirizados e PJ na rota: a quantidade, o vendido e a comissão (repartida como acima) das vendas aos clientes da
+  rota, e a devolvida dos clientes da rota (só dos produtos vendidos na rota).
+- Os avisos sobre a lista dos terceirizados e os promotores ligados a eles só aparecem sem filtro.
+
 Comissão — nota histórica (não é regra): a aba não vem do Power BI. O Edir e os terceiros ficavam fora porque, no ERP,
 ganham comissão sobre o recebimento, e não sobre a venda. A conta do promotor (valor do item × % gravado) é a do
 relatório de comissão do ERP, que o RH paga: em out/26 bateu no centavo para Samira, Ricardo EU, Jamille e Michele. O
@@ -265,6 +283,9 @@ TERCEIRIZADOS_PADRAO = (
 )
 SUPERVISOR_TERCEIROS = "TERCEIROS"  # o supervisor dos terceirizados no ERP: quem é dele e falta na lista gera um aviso
 MAX_TERCEIRIZADOS = 300
+# Filtro de rota da aba Comissão: a rota é a área do cliente no cadastro de hoje; "sem" = cliente sem área no cadastro.
+SEM_ROTA = "sem"
+NOME_SEM_ROTA = "Sem rota no cadastro"
 JANELA_DE, JANELA_ATE = 7, 2  # inadimplência: meses de emissão, contados para trás a partir do mês escolhido
 _EPS = 1e-9
 
@@ -707,6 +728,31 @@ def nome_cliente(nome) -> str:
     return _limpar(_CODIGO_CLIENTE.sub(" ", str(nome or ""))) or "Cliente sem nome"
 
 
+def _reais(v: float) -> str:
+    """1234.5 -> "1.234,50" (sem o "R$")."""
+    return f"{v:,.2f}".replace(",", "§").replace(".", ",").replace("§", ".")
+
+
+def ler_filtros(vendedor, rota) -> tuple[int | None, int | str | None]:
+    """Os filtros da aba Comissão como vêm da página: o código do vendedor e o da rota (a área do cliente; "sem" = sem
+    área no cadastro). Vazio = todos. Valor que não é código -> ValueError."""
+    v = r = None
+    if vendedor not in (None, ""):
+        try:
+            v = int(vendedor)
+        except (TypeError, ValueError):
+            raise ValueError("vendedor inválido no filtro") from None
+    if rota not in (None, ""):
+        if str(rota) == SEM_ROTA:
+            r = SEM_ROTA
+        else:
+            try:
+                r = int(rota)
+            except (TypeError, ValueError):
+                raise ValueError("rota inválida no filtro") from None
+    return v, r
+
+
 # --- a página -----------------------------------------------------------------------------
 class Premiacoes:
     def __init__(self, calc: Calculadora, config: ConfigPremiacoes, nomes_vendedores):
@@ -794,11 +840,11 @@ class Premiacoes:
 
     def calcular(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
                  equipes: set[str] | None = None, abas: list[str] | None = None,
-                 supervisores: list[str] | None = None) -> dict:
+                 supervisores: list[str] | None = None, vendedor=None, rota=None) -> dict:
         """aba: vendedores, supervisores ou comissao (vazio = a primeira que o usuário vê); mes: AAAA-MM (vazio = o mês
         dos dados). permitidos/equipes: os vendedores do acesso (tela Usuários; None = sem limite). abas/supervisores: o
         que a configuração da página libera para o usuário (bi/acesso.py premiacoes_permitidas; None = tudo). Aba fora do
-        acesso -> PermissionError."""
+        acesso -> PermissionError. vendedor/rota: os filtros da aba Comissão (ler_filtros; as outras abas não os usam)."""
         if aba and aba not in ABAS:
             raise ValueError(f"aba desconhecida: {aba}")
         vistas = self.abas_do_acesso(permitidos, equipes, abas, supervisores)
@@ -815,25 +861,25 @@ class Premiacoes:
         if aba == "supervisores":
             return self.supervisores(mes, permitidos, equipes, supervisores, vistas)
         if aba == "comissao":
-            return self.comissao(mes, permitidos, equipes, vistas)
+            return self.comissao(mes, permitidos, equipes, vistas, vendedor, rota)
         return self.vendedores(mes, permitidos, equipes, vistas)
 
     def pdf(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
             equipes: set[str] | None = None, abas: list[str] | None = None,
-            supervisores: list[str] | None = None) -> tuple[bytes, str]:
-        """A tabela de uma aba em PDF (bi/premiacoes_pdf.py), com o mesmo acesso de calcular: (conteúdo, nome do
-        arquivo). Aba sem nada para mostrar no mês -> ValueError."""
-        d = self.calcular(aba, mes, permitidos, equipes, abas, supervisores)
+            supervisores: list[str] | None = None, vendedor=None, rota=None) -> tuple[bytes, str]:
+        """A tabela de uma aba em PDF (bi/premiacoes_pdf.py), com o mesmo acesso e os mesmos filtros de calcular:
+        (conteúdo, nome do arquivo). Aba sem nada para mostrar no mês -> ValueError."""
+        d = self.calcular(aba, mes, permitidos, equipes, abas, supervisores, vendedor, rota)
         return premiacoes_pdf.documento(d), premiacoes_pdf.nome_arquivo(d)
 
     def excel(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
               equipes: set[str] | None = None, abas: list[str] | None = None,
-              supervisores: list[str] | None = None) -> tuple[bytes, str]:
-        """A aba Comissão em Excel (bi/premiacoes_excel.py), com o mesmo acesso de calcular: (conteúdo, nome do
-        arquivo). Só a Comissão tem Excel: outra aba -> ValueError."""
+              supervisores: list[str] | None = None, vendedor=None, rota=None) -> tuple[bytes, str]:
+        """A aba Comissão em Excel (bi/premiacoes_excel.py), com o mesmo acesso e os mesmos filtros de calcular:
+        (conteúdo, nome do arquivo). Só a Comissão tem Excel: outra aba -> ValueError."""
         if (aba or "comissao") != "comissao":
             raise ValueError("só a aba Comissão sai em Excel")
-        d = self.calcular("comissao", mes, permitidos, equipes, abas, supervisores)
+        d = self.calcular("comissao", mes, permitidos, equipes, abas, supervisores, vendedor, rota)
         return premiacoes_excel.documento(d), premiacoes_excel.nome_arquivo(d)
 
     # --- vendedores --------------------------------------------------------------------------
@@ -1196,8 +1242,41 @@ class Premiacoes:
         }
 
     # --- comissão ----------------------------------------------------------------------------
-    def _movimento_comissao(self, de: dt.date, ate: dt.date, motivos: list[int]) -> dict[int, dict[int, dict]]:
-        """{vendedor: {produto: vendido, comissão gravada, devolvido, brindes}} do mês, só de tipo CLIENTE."""
+    @staticmethod
+    def _rota_sql(rota) -> tuple[str, str, list]:
+        """Para as consultas das tabelas por cliente (com o apelido i): o LEFT JOIN do cadastro do cliente, a condição da
+        rota e os parâmetros dela. Sem rota, nada a juntar. "sem" = cliente sem área no cadastro (ou sem cadastro)."""
+        if rota is None:
+            return "", "TRUE", []
+        junta = " LEFT JOIN clientes_detalhes d ON d.id = i.id_cliente"
+        return (junta, "d.id_area IS NULL", []) if rota == SEM_ROTA else (junta, "d.id_area = ?", [rota])
+
+    def _vendas_rota(self, de: dt.date, ate: dt.date, rota, ids: list[int] | None = None) -> list[tuple]:
+        """[(vendedor, produto, vendido, comissão, quantidade)] das vendas não canceladas a cliente da rota no mês (ids:
+        só esses vendedores). A comissão gravada vem por dia, vendedor e produto (comissoes_vendas não tem o cliente): ela é
+        repartida pelos clientes desse dia na proporção do valor de cada um, o que dá a comissão exata do cliente sempre
+        que o % do vendedor para o produto não mudou no meio do dia (os itens do mesmo dia têm o mesmo %)."""
+        if ids is not None and not ids:
+            return []
+        junta, cond, params = self._rota_sql(rota)
+        so = f" AND id_vendedor IN ({','.join('?' * len(ids))})" if ids is not None else ""
+        extra = list(ids) if ids is not None else []
+        return self.calc.cache.consulta(
+            "WITH k AS (SELECT data, id_vendedor, id_produto, id_cliente, SUM(valor) AS v, SUM(quantidade) AS q "
+            f"FROM vendas_clientes_itens WHERE tipocliente = 'CLIENTE' AND data BETWEEN ? AND ?{so} GROUP BY ALL), "
+            "t AS (SELECT data, id_vendedor, id_produto, SUM(v) AS v FROM k GROUP BY ALL), "
+            "g AS (SELECT data, id_vendedor, id_produto, SUM(comissao) AS c FROM comissoes_vendas "
+            f"WHERE tipocliente = 'CLIENTE' AND data BETWEEN ? AND ?{so} GROUP BY ALL) "
+            "SELECT i.id_vendedor, i.id_produto, SUM(i.v), "
+            "SUM(CASE WHEN t.v <> 0 THEN COALESCE(g.c, 0) * i.v / t.v ELSE 0 END), SUM(i.q) "
+            "FROM k i JOIN t USING (data, id_vendedor, id_produto) LEFT JOIN g USING (data, id_vendedor, id_produto)"
+            f"{junta} WHERE {cond} GROUP BY 1, 2",
+            [de, ate, *extra, de, ate, *extra, *params])
+
+    def _movimento_comissao(self, de: dt.date, ate: dt.date, motivos: list[int],
+                            rota=None) -> dict[int, dict[int, dict]]:
+        """{vendedor: {produto: vendido, comissão gravada, devolvido, brindes}} do mês, só de tipo CLIENTE. rota: só os
+        clientes dessa rota (a comissão das vendas repartida pelos clientes, _vendas_rota)."""
         cache = self.calc.cache
         mov: dict[int, dict[int, dict]] = {}
 
@@ -1205,20 +1284,24 @@ class Premiacoes:
             return mov.setdefault(vid, {}).setdefault(
                 pid, {"vendido": 0.0, "comissao": 0.0, "devolvido": 0.0, "brindes": 0.0})
 
-        for vid, pid, valor, com in cache.consulta(
-                "SELECT id_vendedor, id_produto, SUM(valor), SUM(comissao) FROM comissoes_vendas "
-                "WHERE tipocliente = 'CLIENTE' AND data BETWEEN ? AND ? GROUP BY 1, 2", [de, ate]):
+        vendas = (cache.consulta(
+            "SELECT id_vendedor, id_produto, SUM(valor), SUM(comissao) FROM comissoes_vendas "
+            "WHERE tipocliente = 'CLIENTE' AND data BETWEEN ? AND ? GROUP BY 1, 2", [de, ate]) if rota is None
+            else [(vid, pid, valor, com) for vid, pid, valor, com, _ in self._vendas_rota(de, ate, rota)])
+        for vid, pid, valor, com in vendas:
             x(vid, pid)["vendido"] += valor
             x(vid, pid)["comissao"] += com
+        junta, cond, params = self._rota_sql(rota)
         for vid, pid, valor in cache.consulta(
-                "SELECT id_vendedor, id_produto, SUM(valor) FROM devolucoes_clientes_itens WHERE tipocliente = 'CLIENTE' "
-                "AND NOT cancelada AND data BETWEEN ? AND ? GROUP BY 1, 2", [de, ate]):
+                f"SELECT i.id_vendedor, i.id_produto, SUM(i.valor) FROM devolucoes_clientes_itens i{junta} WHERE "
+                f"i.tipocliente = 'CLIENTE' AND NOT i.cancelada AND i.data BETWEEN ? AND ? AND {cond} GROUP BY 1, 2",
+                [de, ate, *params]):
             x(vid, pid)["devolvido"] += valor
         if motivos and not cache.sem_brindes:
             for vid, pid, valor in cache.consulta(
-                    "SELECT id_vendedor, id_produto, SUM(valor) FROM brindes_clientes_itens WHERE tipocliente = "
-                    f"'CLIENTE' AND data BETWEEN ? AND ? AND id_motivo IN ({','.join('?' * len(motivos))}) GROUP BY 1, 2",
-                    [de, ate, *motivos]):
+                    f"SELECT i.id_vendedor, i.id_produto, SUM(i.valor) FROM brindes_clientes_itens i{junta} WHERE "
+                    f"i.tipocliente = 'CLIENTE' AND i.data BETWEEN ? AND ? AND i.id_motivo IN "
+                    f"({','.join('?' * len(motivos))}) AND {cond} GROUP BY 1, 2", [de, ate, *motivos, *params]):
                 x(vid, pid)["brindes"] += valor
         return mov
 
@@ -1278,11 +1361,12 @@ class Premiacoes:
         de equipes na tela Usuários) o vê, como os quadros dos supervisores."""
         return permitidos is None and equipes is None
 
-    def _terceirizados(self, de: dt.date, ate: dt.date, ids: list[int]) -> dict:
+    def _terceirizados(self, de: dt.date, ate: dt.date, ids: list[int], rota=None) -> dict:
         """O resumo por produto da comissão dos terceirizados e PJ no mês (a aba RESUMO COMISSÃO da planilha do RH): a
         quantidade, o vendido e a comissão que o ERP gravou nas vendas a cliente deles, a quantidade devolvida (devoluções
         não canceladas de cliente, pela data da nota) e a comissão por unidade = comissão ÷ (quantidade − devolvida). O
-        total é a soma da comissão, sem desconto. Só os produtos vendidos no mês."""
+        total é a soma da comissão, sem desconto. Só os produtos vendidos no mês. rota: só os clientes dessa rota (a
+        comissão repartida pelos clientes, _vendas_rota)."""
         cache = self.calc.cache
         prod: dict[int, dict] = {}
         venderam: set[int] = set()
@@ -1293,17 +1377,24 @@ class Premiacoes:
 
         if ids:
             lista = ",".join("?" * len(ids))
-            for vid, pid, q, v in cache.consulta(
-                    "SELECT id_vendedor, id_produto, SUM(quantidade), SUM(valor) FROM vendas_clientes_itens WHERE "
-                    f"tipocliente = 'CLIENTE' AND data BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1, 2",
-                    [de, ate, *ids]):
-                x(pid)["quantidade"] += q or 0
-                x(pid)["vendido"] += v or 0
-                venderam.add(vid)
-            for pid, c in cache.consulta(
-                    "SELECT id_produto, SUM(comissao) FROM comissoes_vendas WHERE tipocliente = 'CLIENTE' "
-                    f"AND data BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1", [de, ate, *ids]):
-                x(pid)["comissao"] += c or 0
+            if rota is None:
+                for vid, pid, q, v in cache.consulta(
+                        "SELECT id_vendedor, id_produto, SUM(quantidade), SUM(valor) FROM vendas_clientes_itens WHERE "
+                        f"tipocliente = 'CLIENTE' AND data BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1, 2",
+                        [de, ate, *ids]):
+                    x(pid)["quantidade"] += q or 0
+                    x(pid)["vendido"] += v or 0
+                    venderam.add(vid)
+                for pid, c in cache.consulta(
+                        "SELECT id_produto, SUM(comissao) FROM comissoes_vendas WHERE tipocliente = 'CLIENTE' "
+                        f"AND data BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1", [de, ate, *ids]):
+                    x(pid)["comissao"] += c or 0
+            else:
+                for vid, pid, v, c, q in self._vendas_rota(de, ate, rota, list(ids)):
+                    x(pid)["quantidade"] += q or 0
+                    x(pid)["vendido"] += v or 0
+                    x(pid)["comissao"] += c or 0
+                    venderam.add(vid)
             # A data da nota, como o relatório de devoluções do ERP da planilha; sem as notas, a de entrada.
             if cache.sem_devolucoes_notas:
                 tabela, data = "devolucoes_clientes_itens", "data"
@@ -1312,9 +1403,11 @@ class Premiacoes:
                               "próxima atualização.")
             else:
                 tabela, data = "devolucoes_notas", "emissao"
+            junta, cond, params = self._rota_sql(rota)
             for pid, q in cache.consulta(
-                    f"SELECT id_produto, SUM(quantidade) FROM {tabela} WHERE tipocliente = 'CLIENTE' AND NOT cancelada "
-                    f"AND {data} BETWEEN ? AND ? AND id_vendedor IN ({lista}) GROUP BY 1", [de, ate, *ids]):
+                    f"SELECT i.id_produto, SUM(i.quantidade) FROM {tabela} i{junta} WHERE i.tipocliente = 'CLIENTE' "
+                    f"AND NOT i.cancelada AND i.{data} BETWEEN ? AND ? AND i.id_vendedor IN ({lista}) AND {cond} "
+                    "GROUP BY 1", [de, ate, *ids, *params]):
                 if pid in prod:
                     prod[pid]["devolvida"] += q or 0
         vendidos = sorted(p for p, r in prod.items() if r["quantidade"] or r["vendido"] or r["comissao"])
@@ -1380,47 +1473,19 @@ class Premiacoes:
                           "dos terceirizados, marque em Premiações › Configurar › Comissão.")
         return avisos
 
-    def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
-                 equipes: set[str] | None = None, abas: list[str] | None = None) -> dict:
-        """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (o
-        valor de cada item × o % do promotor gravado nele, nas vendas dos promotores ligados a ele), menos as devoluções
-        e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. Os terceirizados e PJ
-        (lista em Configurar) saem dessa lista e vão num resumo por produto à parte, só para quem vê todos os vendedores.
-        abas: as que o usuário vê (None = abas_do_acesso só pelos vendedores)."""
-        self._conferir(detalhe=True)
-        cache = self.calc.cache
-        if cache.sem_comissao:
-            raise RuntimeError("a comissão das vendas ainda não chegou do computador da empresa; a aba aparece depois "
-                               "da próxima atualização")
-        i, meses = self._escolher_mes(mes, self.meses_dados(), "com dados")
-        regras = self.calc.regras()
-        cfg = self.config.atual()["comissao"]
-        motivos = cfg["motivos_brindes"]
-        terceiros = set(cfg["terceirizados"])
-        ver_terceiros = self.ve_terceirizados(permitidos, equipes)
-        # O promotor ligado a um terceirizado ou PJ não entra: o total deles soma só a comissão das vendas.
-        ligacao = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] not in terceiros}
-        fora = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] in terceiros}
-        pcts = {(v, p): pct for v, p, pct in cache.consulta(
-            "SELECT id_vendedor, id_produto, MAX(pct) FROM comissoes_percentuais GROUP BY 1, 2")}
-        pcts_prom = {} if cache.sem_comissao_promotores else {(pr, p): pct for pr, p, pct in cache.consulta(
-            "SELECT id_promotor, id_produto, MAX(pct) FROM comissoes_percentuais_promotores GROUP BY 1, 2")}
-        mov = self._movimento_comissao(_inicio(i), _fim(i), motivos)
-        mov_prom = self._movimento_promotores(_inicio(i), _fim(i), motivos, ligacao)
-
-        estados = {}
-        for vid in sorted(set(mov) | set(mov_prom)):
-            estado = regras.grupo_conhecido(vid)
-            if estado in ESTADOS and vid not in terceiros and (equipes is None or estado in equipes) \
-                    and (permitidos is None or vid in permitidos):
-                estados[vid] = estado
+    def _linhas_comissao(self, estados: dict[int, str], mov: dict, mov_prom: dict, pcts: dict,
+                         pcts_prom: dict) -> list[dict]:
+        """As linhas da tabela dos vendedores (estados: {vendedor: estado}), em ordem de nome; quem não tem venda,
+        devolução, brinde nem comissão como promotor fica fora. Cada linha leva em "_sem_pct" quantos produtos (dele ou
+        dos promotores ligados a ele) ficaram sem desconto por falta de % na tabela, para o aviso; comissao() tira a
+        chave antes de devolver."""
         nomes_produtos = {p["id"]: p["nome"] for p in self._nomes_produtos(
             sorted({pid for vid in estados for pid in mov.get(vid, {})}))}
         nomes_prom = self._nomes_promotores({pr for vid in estados for pr in mov_prom.get(vid, {})})
         nomes = self.nomes()
         linhas = []
-        n_sem_pct = 0
         for vid, estado in estados.items():
+            n_sem_pct = 0
             produtos = [{"id": pid, "nome": nomes_produtos.get(pid) or f"Produto {pid}",
                          **self._conta_produto(r, pcts.get((vid, pid)))} for pid, r in mov.get(vid, {}).items()]
             soma = lambda k: sum(p[k] for p in produtos)  # noqa: E731
@@ -1460,10 +1525,127 @@ class Premiacoes:
                                     + bruto["sem_pct"]),
                 "produtos": produtos,
                 "promotores": promotores,
+                "_sem_pct": n_sem_pct,
             })
         linhas.sort(key=lambda v: v["nome"].upper())
+        return linhas
 
-        chaves = ("vendido", "comissao_vendas", "comissao_promotor", "devolvido", "desc_devolucoes", "brindes",
+    def _filtros_comissao(self, de: dt.date, ate: dt.date, todas: list[dict], do_acesso: dict[int, str],
+                          terc_ver: list[int], motivos: list[int], vendedor: int | None, rota,
+                          vendedor_valido) -> dict:
+        """As opções dos filtros da aba Comissão no mês, sem os filtros: os vendedores com linha na tabela (todas) e os
+        terceirizados e PJ que venderam a cliente (terc_ver: os que o usuário vê); as rotas (a área do cliente no cadastro
+        de hoje) com venda, devolução ou brinde dos motivos desses vendedores (dos terceirizados, só venda), cada uma com
+        quem tem movimento nela, para a página recortar uma lista pela outra. O vendedor ou a rota escolhidos sem
+        movimento no mês entram também, para a página mostrar o que foi escolhido; vendedor fora do acesso
+        (vendedor_valido) ou rota que não existe -> ValueError. rotulo: o que foi escolhido, para os títulos."""
+        cache = self.calc.cache
+        nomes = self.nomes()
+        por_rota: dict = {}
+
+        def juntar(sql: str, ids: list[int], extra: list = ()) -> None:
+            if not ids:
+                return
+            for v, a in cache.consulta(
+                    f"SELECT DISTINCT i.id_vendedor, d.id_area FROM {sql} i LEFT JOIN clientes_detalhes d "
+                    "ON d.id = i.id_cliente WHERE i.tipocliente = 'CLIENTE' AND i.data BETWEEN ? AND ? AND "
+                    f"i.id_vendedor IN ({','.join('?' * len(ids))}){extra[0] if extra else ''}",
+                    [de, ate, *ids, *(extra[1] if extra else [])]):
+                por_rota.setdefault(SEM_ROTA if a is None else a, set()).add(v)
+
+        normais = sorted(do_acesso)
+        juntar("vendas_clientes_itens", sorted(set(normais) | set(terc_ver)))
+        juntar("devolucoes_clientes_itens", normais, (" AND NOT i.cancelada", []))
+        if motivos and not cache.sem_brindes:
+            juntar("brindes_clientes_itens", normais,
+                   (f" AND i.id_motivo IN ({','.join('?' * len(motivos))})", list(motivos)))
+
+        terc = set(terc_ver)
+        venderam = {v for vs in por_rota.values() for v in vs if v in terc}
+        vendedores = [{"id": x["id"], "nome": x["nome"], "estado": x["estado"], "terceirizado": False} for x in todas]
+        vendedores += sorted(({"id": v, "nome": nomes.get(v) or f"Vendedor {v}", "estado": None, "terceirizado": True}
+                              for v in terc_ver if v in venderam), key=lambda x: x["nome"].upper())
+        if vendedor is not None and all(x["id"] != vendedor for x in vendedores):
+            estado = vendedor_valido(vendedor)
+            if not estado:
+                raise ValueError("o vendedor escolhido não está na aba Comissão do seu acesso")
+            vendedores.append({"id": vendedor, "nome": nomes.get(vendedor) or f"Vendedor {vendedor}",
+                               "estado": None if vendedor in terc else estado, "terceirizado": vendedor in terc})
+        nomes_area = {a: _limpar(n) for a, n in cache.consulta(
+            "SELECT id_area, MAX(area) FROM clientes_detalhes WHERE id_area IS NOT NULL GROUP BY 1")}
+        if rota is not None and rota not in por_rota:
+            if rota != SEM_ROTA and rota not in nomes_area:
+                raise ValueError("a rota escolhida não existe no cadastro dos clientes")
+            por_rota[rota] = set()
+        rotas = sorted(({"id": a, "nome": NOME_SEM_ROTA if a == SEM_ROTA else nomes_area.get(a) or "Rota sem nome",
+                         "vendedores": sorted(vs)} for a, vs in por_rota.items()),
+                       key=lambda r: (r["id"] == SEM_ROTA, r["nome"].upper()))
+        partes = []
+        if vendedor is not None:
+            partes.append(next(x["nome"] for x in vendedores if x["id"] == vendedor))
+        if rota is not None:
+            nome = next(r["nome"] for r in rotas if r["id"] == rota)
+            partes.append(nome if rota == SEM_ROTA else f"Rota {nome}")
+        return {"vendedor": vendedor, "rota": rota, "terceirizado": vendedor in terc, "rotulo": " · ".join(partes),
+                "vendedores": vendedores, "rotas": rotas}
+
+    def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
+                 equipes: set[str] | None = None, abas: list[str] | None = None, vendedor=None, rota=None) -> dict:
+        """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (o
+        valor de cada item × o % do promotor gravado nele, nas vendas dos promotores ligados a ele), menos as devoluções
+        e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. Os terceirizados e PJ
+        (lista em Configurar) saem dessa lista e vão num resumo por produto à parte, só para quem vê todos os vendedores.
+        abas: as que o usuário vê (None = abas_do_acesso só pelos vendedores). vendedor/rota: os filtros da página
+        (ler_filtros): só a linha de um vendedor (de um terceirizado ou PJ, só o resumo dele) e só os clientes de uma rota
+        (a área do cadastro de hoje). Com rota, a comissão como promotor fica fora (o cache não tem o cliente dessas
+        vendas) e a página avisa quanto. As opções dos dois filtros vêm em "filtros" (_filtros_comissao)."""
+        vendedor, rota = ler_filtros(vendedor, rota)
+        self._conferir(detalhe=True)
+        cache = self.calc.cache
+        if cache.sem_comissao:
+            raise RuntimeError("a comissão das vendas ainda não chegou do computador da empresa; a aba aparece depois "
+                               "da próxima atualização")
+        i, meses = self._escolher_mes(mes, self.meses_dados(), "com dados")
+        de, ate = _inicio(i), _fim(i)
+        regras = self.calc.regras()
+        cfg = self.config.atual()["comissao"]
+        motivos = cfg["motivos_brindes"]
+        terceiros = set(cfg["terceirizados"])
+        ver_terceiros = self.ve_terceirizados(permitidos, equipes)
+        # O promotor ligado a um terceirizado ou PJ não entra: o total deles soma só a comissão das vendas.
+        ligacao = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] not in terceiros}
+        fora = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] in terceiros}
+        pcts = {(v, p): pct for v, p, pct in cache.consulta(
+            "SELECT id_vendedor, id_produto, MAX(pct) FROM comissoes_percentuais GROUP BY 1, 2")}
+        pcts_prom = {} if cache.sem_comissao_promotores else {(pr, p): pct for pr, p, pct in cache.consulta(
+            "SELECT id_promotor, id_produto, MAX(pct) FROM comissoes_percentuais_promotores GROUP BY 1, 2")}
+        mov = self._movimento_comissao(de, ate, motivos)
+        mov_prom = self._movimento_promotores(de, ate, motivos, ligacao)
+
+        def do_estado(vid: int) -> str | None:
+            """O estado do vendedor, se ele é das equipes BA e ES do acesso (e não está nos terceirizados e PJ)."""
+            estado = regras.grupo_conhecido(vid)
+            if estado in ESTADOS and vid not in terceiros and (equipes is None or estado in equipes) \
+                    and (permitidos is None or vid in permitidos):
+                return estado
+            return None
+
+        do_acesso = {vid: e for vid in sorted(set(mov) | set(mov_prom)) if (e := do_estado(vid))}
+        todas = self._linhas_comissao(do_acesso, mov, mov_prom, pcts, pcts_prom)
+        terc_ver = sorted(terceiros) if ver_terceiros else []
+        filtros = self._filtros_comissao(de, ate, todas, do_acesso, terc_ver, motivos, vendedor, rota,
+                                         lambda v: "TERC" if v in terc_ver else do_estado(v))
+        estados = {v: e for v, e in do_acesso.items() if vendedor is None or v == vendedor}
+        if rota is None:
+            linhas = [x for x in todas if vendedor is None or x["id"] == vendedor]
+        else:  # só os clientes da rota; sem a comissão como promotor (o cache não tem o cliente dessas vendas)
+            linhas = self._linhas_comissao(estados, self._movimento_comissao(de, ate, motivos, rota), {}, pcts,
+                                           pcts_prom)
+        n_sem_pct = sum(x.pop("_sem_pct") for x in linhas)
+        for x in todas:
+            x.pop("_sem_pct", None)
+
+        chaves =("vendido", "comissao_vendas", "comissao_promotor", "devolvido", "desc_devolucoes", "brindes",
                   "desc_brindes", "a_pagar", "sem_pct")
         total = {k: centavos(sum(v[k] for v in linhas)) for k in chaves}
         total.update(pct=_div(total["comissao_vendas"], total["vendido"]), vendedores=len(linhas))
@@ -1478,15 +1660,23 @@ class Premiacoes:
             avisos.append("Os brindes ainda não chegaram do computador da empresa: a comissão das vendas está sem o "
                           "desconto deles até a próxima atualização.")
         if n_sem_pct:
-            valor = f"{total['sem_pct']:,.2f}".replace(",", "§").replace(".", ",").replace("§", ".")
+            valor = _reais(total["sem_pct"])
             avisos.append(f"R$ {valor} em devoluções e brindes ({n_sem_pct} produto{'s' if n_sem_pct != 1 else ''} "
                           "de algum vendedor) não descontam: o vendedor (ou o promotor) não tem % de comissão para o "
                           "produto na tabela do ERP. Veja em Comissão por produto.")
+        if rota is not None:
+            sem_rota = centavos(sum(x["comissao_promotor"] for x in todas if x["id"] in estados))
+            if sem_rota >= 0.005:
+                de_quem = "" if vendedor is None else " de " + next(
+                    x["nome"] for x in filtros["vendedores"] if x["id"] == vendedor)
+                avisos.append(f"Com uma rota escolhida, a comissão como promotor fica fora (R$ {_reais(sem_rota)} em "
+                              f"{rotulo_mes(i)}{de_quem}): o painel não recebe o cliente das vendas com promotor, então "
+                              "não dá para saber a rota delas. Sem a rota, ela aparece na coluna Como promotor.")
         terceirizados = None
-        if ver_terceiros and terceiros:
-            terceirizados = self._terceirizados(_inicio(i), _fim(i), sorted(terceiros))
+        if terc_ver and (vendedor is None or vendedor in terceiros):
+            terceirizados = self._terceirizados(de, ate, terc_ver if vendedor is None else [vendedor], rota)
             avisos += terceirizados.pop("avisos")
-        if ver_terceiros:
+        if ver_terceiros and vendedor is None and rota is None:  # avisos da lista inteira: só sem filtro
             avisos += self._avisos_terceirizados(i, regras, terceiros, fora, mov)
         return {
             **self._base("comissao", i, meses, abas if abas is not None else self.abas_do_acesso(permitidos, equipes)),
@@ -1494,6 +1684,7 @@ class Premiacoes:
             "total": total,
             "por_estado": por_estado,
             "terceirizados": terceirizados,
+            "filtros": filtros,
             "motivos_brindes": self._nomes_motivos(motivos),
             "sem_brindes": bool(cache.sem_brindes),
             "sem_comissao_promotores": bool(cache.sem_comissao_promotores),

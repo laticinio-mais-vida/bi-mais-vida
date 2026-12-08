@@ -5,7 +5,8 @@
 - Terceirizados e PJ: o resumo por produto deles, um total só e sem desconto (só para quem vê todos os vendedores).
 Os valores vão como números (R$, % e quantidades com formato), com filtro no cabeçalho, e sem códigos internos do ERP: só
 nomes. Os descontos saem positivos, na coluna "Desconto"; o A pagar e o Líquido já os tiram. Os dados vêm prontos de
-bi/premiacoes.py (Premiacoes.calcular), já com o acesso de quem baixa.
+bi/premiacoes.py (Premiacoes.calcular), já com o acesso de quem baixa e com os filtros de vendedor e de rota da página
+(o filtro vai no título de cada planilha e no nome do arquivo; com um terceirizado ou PJ escolhido, só a planilha deles).
 """
 from __future__ import annotations
 
@@ -13,7 +14,9 @@ import io
 import math
 
 from .arquivos import EXCEL, _importar
-from .premiacoes_pdf import TITULOS, _em_lista, _plural, _situacao, mes_titulo, moeda, rotulo_brindes
+from . import premiacoes_pdf
+from .premiacoes_pdf import (TITULOS, _em_lista, _plural, _situacao, com_filtro, filtro, mes_titulo, moeda,
+                             rotulo_brindes)
 
 FORMATOS = {"reais": '"R$" #,##0.00;-"R$" #,##0.00', "pct": "0.00%", "casas": "#,##0.00", "inteiro": "#,##0"}
 # Colunas: (título, largura, formato). Formato "texto", "centro", um de FORMATOS ou "qtd" (kg ou un pela unidade da linha).
@@ -35,7 +38,7 @@ COL_TERCEIRIZADOS = [("Produto", 44, "texto"), ("Unidade", 9, "centro"), ("Quant
 
 
 def nome_arquivo(d: dict) -> str:
-    return f"{TITULOS[d['aba']]} - {mes_titulo(d)}.xlsx"
+    return premiacoes_pdf.nome_arquivo(d, "xlsx")
 
 
 def _kg(unidade: str) -> bool:
@@ -49,10 +52,11 @@ def documento(d: dict) -> bytes:
     xlsxwriter = _importar(EXCEL)
     saida = io.BytesIO()
     wb = xlsxwriter.Workbook(saida, {"in_memory": True})
-    titulo = f"{TITULOS['comissao']} · {mes_titulo(d)}"
+    titulo = com_filtro(f"{TITULOS['comissao']} · {mes_titulo(d)}", d)
     wb.set_properties({"title": titulo, "author": "Painel Mais Vida"})
     e = _Estilos(wb)
-    _comissao(wb, e, d)
+    if not (d.get("filtros") or {}).get("terceirizado"):  # com um terceirizado ou PJ escolhido, só a deles
+        _comissao(wb, e, d)
     if d["vendedores"]:
         _produtos(wb, e, d)
         if any(v.get("promotores") for v in d["vendedores"]):
@@ -164,6 +168,8 @@ def _comissao(wb, e: _Estilos, d: dict) -> None:
             f"A comissão das vendas a clientes e a de promotor (o % gravado no ERP), menos as devoluções e os brindes "
             f"{brindes} (× o % de hoje da tabela do ERP). Só as equipes BA e ES"
             + ("; os terceirizados e PJ vão num total à parte." if terc else "."),
+            *(["Só os clientes da rota (a área do cadastro de hoje); a comissão como promotor fica fora."]
+              if (d.get("filtros") or {}).get("rota") is not None else []),
             *([" · ".join(estados)] if estados else [])]
     linhas = [[v["nome"], v["estado"], v["vendido"], v["comissao_vendas"], v["pct"],
                None if sem_promotor else v.get("comissao_promotor"), v["devolvido"], v["desc_devolucoes"],
@@ -172,9 +178,10 @@ def _comissao(wb, e: _Estilos, d: dict) -> None:
     total = [f"Total ({_plural(t['vendedores'], 'vendedor', 'vendedores')})", "", t["vendido"], t["comissao_vendas"],
              t["pct"], None if sem_promotor else t.get("comissao_promotor"), t["devolvido"], t["desc_devolucoes"],
              None if sem_brindes else t["brindes"], t["desc_brindes"], t["a_pagar"]]
-    _planilha(wb, e, "Comissão", f"Comissão dos vendedores · {mes_titulo(d)}", info, COL_COMISSAO, linhas, total,
-              d.get("avisos") or [],
-              vazio=f"Nenhum vendedor das equipes BA e ES do seu acesso vendeu em {d['mes']['rotulo']}.")
+    _planilha(wb, e, "Comissão", com_filtro(f"Comissão dos vendedores · {mes_titulo(d)}", d), info, COL_COMISSAO,
+              linhas, total, d.get("avisos") or [],
+              vazio=f"Nada de comissão com o filtro escolhido ({filtro(d)}) em {d['mes']['rotulo']}." if filtro(d)
+              else f"Nenhum vendedor das equipes BA e ES do seu acesso vendeu em {d['mes']['rotulo']}.")
 
 
 def _produtos(wb, e: _Estilos, d: dict) -> None:
@@ -193,7 +200,7 @@ def _produtos(wb, e: _Estilos, d: dict) -> None:
     total = ["Total", "", "", vendido, comissao / vendido if vendido else None, comissao, soma("devolvido"),
              soma("brindes"), None, soma("desc_devolucoes"), soma("desc_brindes"), soma("liquido")]
     promotor = any(v.get("promotores") for v in d["vendedores"])
-    _planilha(wb, e, "Por produto", f"Comissão por produto · {mes_titulo(d)}",
+    _planilha(wb, e, "Por produto", com_filtro(f"Comissão por produto · {mes_titulo(d)}", d),
               [_situacao(d),
                "As vendas, devoluções e brindes de cada vendedor, produto a produto. % médio = a comissão que o ERP "
                "gravou ÷ o vendido; % da tabela = o de hoje, usado nos descontos (sem % na tabela, a devolução e o "
@@ -211,7 +218,7 @@ def _promotores(wb, e: _Estilos, d: dict) -> None:
     vendido, comissao = soma("vendido"), soma("comissao")
     total = ["Total", "", "", vendido, comissao / vendido if vendido else None, comissao, soma("devolvido"),
              soma("brindes"), soma("desc_devolucoes"), soma("desc_brindes"), soma("liquido"), soma("sem_pct") or None]
-    _planilha(wb, e, "Como promotor", f"Comissão como promotor · {mes_titulo(d)}",
+    _planilha(wb, e, "Como promotor", com_filtro(f"Comissão como promotor · {mes_titulo(d)}", d),
               [_situacao(d),
                "O valor de cada item × o % do promotor ligado ao vendedor (clientes passados à central, promotoras), "
                "nas vendas de outro vendedor; os descontos, × o % de hoje do promotor. Sem % na tabela = devoluções e "
@@ -225,7 +232,7 @@ def _terceirizados(wb, e: _Estilos, d: dict, terc: dict) -> None:
                p["preco_medio"], (p["devolvida"] or None, p["unidade"]), p["comissao"], p["por_unidade"]]
               for p in terc["produtos"]]
     t = terc["total"]
-    _planilha(wb, e, "Terceirizados e PJ", f"Comissão dos terceirizados e PJ · {mes_titulo(d)}",
+    _planilha(wb, e, "Terceirizados e PJ", com_filtro(f"Comissão dos terceirizados e PJ · {mes_titulo(d)}", d),
               [_situacao(d),
                "Um total só, por produto: a comissão que o ERP gravou nas vendas a cliente deles, sem desconto de "
                "devoluções ou brindes; a devolvida (pela data da nota) só entra na comissão por unidade = comissão ÷ "
@@ -234,4 +241,5 @@ def _terceirizados(wb, e: _Estilos, d: dict, terc: dict) -> None:
               COL_TERCEIRIZADOS, linhas,
               [f"Total ({_plural(t['produtos'], 'produto', 'produtos')})", "", None, t["vendido"], None, None,
                t["comissao"], None],
-              vazio=f"Nenhum dos terceirizados e PJ vendeu em {d['mes']['rotulo']}.")
+              vazio=f"Nenhuma venda dos terceirizados e PJ com o filtro escolhido ({filtro(d)}) em "
+                    f"{d['mes']['rotulo']}." if filtro(d) else f"Nenhum dos terceirizados e PJ vendeu em {d['mes']['rotulo']}.")

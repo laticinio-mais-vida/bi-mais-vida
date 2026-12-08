@@ -1226,6 +1226,155 @@ class TestComissao(unittest.TestCase):
         # quem não vê todos os vendedores não recebe a planilha deles
         self.assertNotIn("Terceirizados e PJ", planilhas_excel(p.excel("comissao", "2026-09", {BA})[0]))
 
+    # --- filtros de vendedor e de rota ------------------------------------------------------------------------------
+    # Rotas do cache sintético: ROTA 1 (clientes 1 e 3, do Rubens), ROTA 2 (cliente 2, da Thais); os clientes 4 (Edir) e
+    # 8 (terceiro 501) não têm cadastro: "sem rota".
+    def acrescentar(self, *partes):
+        """Acrescenta linhas ao cache já montado: (sql, [linhas]) para cada parte."""
+        cache = self.calc.cache
+        cache._con.close()
+        con = duckdb.connect(str(cache.arquivo))
+        for sql, linhas in partes:
+            con.executemany(sql, linhas)
+        con.close()
+        cache._abrir()
+
+    def montar_rotas(self, **kw):
+        """O Rubens vende mais 500 de mussarela no dia 02/09 ao cliente 10, da ROTA 3: a comissão do dia para a mussarela
+        (15 sobre 1.500) se reparte em 10 para o cliente 1 (ROTA 1) e 5 para o 10."""
+        p = self.montar(vendas_extras=[(D(2026, 9, 2), ES, 10, "CLIENTE", 32, 500.0, 25.0)], **kw)
+        self.acrescentar(
+            ("INSERT INTO comissoes_vendas VALUES (?, ?, ?, ?, ?, ?)", [(D(2026, 9, 2), ES, "CLIENTE", 32, 500.0, 5.0)]),
+            ("INSERT INTO clientes_detalhes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             [(10, "SOL HOTELARIA", "VITORIA", "ES", 3, "ROTA 3 / ORLA", 4, "HOTEL", 0, D(2023, 1, 1))]))
+        return p
+
+    def test_filtro_de_vendedor(self):
+        p = self.montar()
+        r = p.comissao("2026-09")
+        self.assertEqual([(v["id"], v["nome"], v["estado"], v["terceirizado"]) for v in r["filtros"]["vendedores"]],
+                         [(ES, "Rubens", "ES", False), (BA, "Thais", "BA", False)])
+        self.assertEqual((r["filtros"]["vendedor"], r["filtros"]["rota"], r["filtros"]["rotulo"]), (None, None, ""))
+        # só a linha dele, igual à da tabela inteira; o código vem da página como texto
+        f = p.comissao("2026-09", vendedor=str(BA))
+        self.assertEqual([v["id"] for v in f["vendedores"]], [BA])
+        self.assertEqual((f["total"]["a_pagar"], f["por_estado"]), (71.25, [{"estado": "BA", "vendedores": 1, "a_pagar": 71.25}]))
+        self.assertEqual(f["vendedores"][0]["a_pagar"], next(v for v in r["vendedores"] if v["id"] == BA)["a_pagar"])
+        self.assertEqual((f["filtros"]["vendedor"], f["filtros"]["rotulo"]), (BA, "Thais"))
+        self.assertEqual(len(f["filtros"]["vendedores"]), 2)  # a lista continua com todos
+        # pelo calcular (a rota da API), também
+        self.assertEqual([v["id"] for v in p.calcular("comissao", "2026-09", vendedor=ES)["vendedores"]], [ES])
+        with self.assertRaises(ValueError):
+            p.comissao("2026-09", vendedor="abc")
+        with self.assertRaises(ValueError):  # fora do acesso
+            p.comissao("2026-09", {BA}, vendedor=ES)
+        with self.assertRaises(ValueError):  # o Edir não é das equipes BA e ES nem dos terceirizados aqui
+            p.comissao("2026-09", vendedor=EDIR)
+
+    def test_filtro_de_vendedor_sem_movimento(self):
+        # a Samira (ES) não vendeu em setembro: a escolha vale, a lista a mostra e a tabela fica vazia
+        p = self.montar(vendedores_extras=[(SAMIRA, "SAMIRA - ES", 3, "VALDIRENE", 0)])
+        r = p.comissao("2026-09", vendedor=SAMIRA)
+        self.assertEqual((r["vendedores"], r["total"]["a_pagar"]), ([], 0))
+        self.assertIn(SAMIRA, [v["id"] for v in r["filtros"]["vendedores"]])
+
+    def test_filtro_de_rota(self):
+        p = self.montar_rotas()
+        r = p.comissao("2026-09")
+        es = next(v for v in r["vendedores"] if v["id"] == ES)
+        self.assertEqual((es["vendido"], es["comissao_vendas"]), (2000, 19))  # 1.500 + 500; 15 + 0 + 4
+        self.assertEqual([(x["id"], x["nome"], x["vendedores"]) for x in r["filtros"]["rotas"]],
+                         [(1, "ROTA 1", [ES]), (2, "ROTA 2", [BA]), (3, "ROTA 3 / ORLA", [ES])])
+        um = p.comissao("2026-09", rota="1")
+        self.assertEqual([v["id"] for v in um["vendedores"]], [ES])
+        es1 = um["vendedores"][0]
+        # a mussarela do dia 02/09: 15 × 1.000 ÷ 1.500 = 10; a devolução e o brinde vencido são do cliente 1
+        self.assertEqual((es1["vendido"], es1["comissao_vendas"], es1["devolvido"], es1["desc_devolucoes"],
+                          es1["brindes"], es1["desc_brindes"], es1["a_pagar"]), (1500, 14, 150, 3.5, 30, 0.9, 9.6))
+        self.assertEqual(next(x for x in es1["produtos"] if x["id"] == 32)["comissao"], 10)
+        tres = p.comissao("2026-09", rota=3)
+        self.assertEqual([(v["id"], v["vendido"], v["comissao_vendas"], v["a_pagar"]) for v in tres["vendedores"]],
+                         [(ES, 500, 5, 5)])
+        self.assertEqual(tres["filtros"]["rotulo"], "Rota ROTA 3 / ORLA")
+        # a soma das rotas fecha com a tabela inteira
+        self.assertEqual(es1["comissao_vendas"] + tres["vendedores"][0]["comissao_vendas"], es["comissao_vendas"])
+        dois = p.comissao("2026-09", rota=2)
+        self.assertEqual([(v["id"], v["a_pagar"]) for v in dois["vendedores"]], [(BA, 71.25)])
+        # vendedor e rota juntos; sem rota no cadastro; rota que não existe
+        junto = p.comissao("2026-09", vendedor=BA, rota=1)
+        self.assertEqual((junto["vendedores"], junto["filtros"]["rotulo"]), ([], "Thais · Rota ROTA 1"))
+        sem = p.comissao("2026-09", rota="sem")
+        self.assertEqual((sem["vendedores"], sem["filtros"]["rotulo"]), ([], "Sem rota no cadastro"))
+        self.assertIn("sem", [x["id"] for x in sem["filtros"]["rotas"]])  # a escolhida aparece na lista
+        for rota in (99, "x"):
+            with self.assertRaises(ValueError):
+                p.comissao("2026-09", rota=rota)
+
+    def test_rota_sem_a_comissao_de_promotor(self):
+        p = self.montar(self.ligar((89, ES)), promotores=True)
+        es = next(v for v in p.comissao("2026-09")["vendedores"] if v["id"] == ES)
+        self.assertEqual((es["comissao_promotor"], es["a_pagar"]), (18, 24.6))
+        r = p.comissao("2026-09", rota=1)
+        es = r["vendedores"][0]
+        self.assertEqual((es["comissao_promotor"], es["promotores"], es["devolvido"], es["a_pagar"]), (0, [], 150, 9.6))
+        self.assertTrue(any(a.startswith("Com uma rota escolhida, a comissão como promotor fica fora (R$ 18,00 em "
+                                         "setembro de 2026)") for a in r["avisos"]))
+        self.assertTrue(any("de Rubens)" in a for a in p.comissao("2026-09", vendedor=ES, rota=1)["avisos"]))
+        # a Thais não tem promotor ligado: nada a avisar
+        self.assertFalse(any("como promotor fica fora" in a for a in p.comissao("2026-09", vendedor=BA, rota=2)["avisos"]))
+
+    def test_filtros_dos_terceirizados(self):
+        p = self.montar_terc()
+        r = p.comissao("2026-09")
+        terc = [(v["id"], v["terceirizado"]) for v in r["filtros"]["vendedores"] if v["terceirizado"]]
+        self.assertEqual(terc, [(EDIR, True), (501, True)])
+        self.assertEqual([(x["id"], x["vendedores"]) for x in r["filtros"]["rotas"]],
+                         [(1, [ES]), (2, [BA]), ("sem", [EDIR, 501])])
+        # um terceirizado escolhido: só o resumo dele
+        e = p.comissao("2026-09", vendedor=EDIR)
+        self.assertEqual((e["vendedores"], e["filtros"]["terceirizado"]), ([], True))
+        m = e["terceirizados"]["produtos"][0]
+        self.assertEqual((m["quantidade"], m["vendido"], m["devolvida"], m["comissao"]), (35, 700, 5, 70))
+        self.assertEqual(e["terceirizados"]["vendedores"], [{"id": EDIR, "nome": "Edir", "vendeu": True}])
+        # um vendedor das equipes: sem o resumo; os avisos da lista dos terceirizados só sem filtro
+        self.assertIsNone(p.comissao("2026-09", vendedor=ES)["terceirizados"])
+        # pela rota: os clientes deles não têm cadastro, então tudo cai em "sem rota"; na ROTA 1, nada
+        self.assertEqual(p.comissao("2026-09", rota="sem")["terceirizados"]["total"], r["terceirizados"]["total"])
+        self.assertEqual(p.comissao("2026-09", rota=1)["terceirizados"]["produtos"], [])
+        with self.assertRaises(ValueError):  # quem não vê os terceirizados não pode escolher um deles
+            p.comissao("2026-09", {BA}, vendedor=EDIR)
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF, "precisa do fpdf2 e do pypdf")
+    def test_pdf_com_filtro(self):
+        p = self.montar_rotas()
+        conteudo, nome = p.pdf("comissao", "2026-09", vendedor=ES, rota=3)
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026 - Rubens - Rota ROTA 3 - ORLA.pdf")
+        texto = texto_pdf(conteudo)
+        for trecho in ("Comissão dos vendedores · Setembro de 2026 · Rubens · Rota ROTA 3 / ORLA", "R$ 5,00",
+                       "Só os clientes da rota"):
+            self.assertIn(trecho, texto)
+        self.assertNotIn("Thais", texto)
+        self.assertIn("Nada de comissão com o filtro escolhido (Thais · Rota ROTA 3 / ORLA)",
+                      texto_pdf(p.pdf("comissao", "2026-09", vendedor=BA, rota=3)[0]))
+        # as outras abas não levam o filtro
+        self.assertEqual(premiacoes_pdf.nome_arquivo({"aba": "vendedores", "mes": {"rotulo": "setembro de 2026"},
+                                                      "filtros": {"rotulo": "Rubens"}}),
+                         "Premiação dos vendedores - Setembro de 2026.pdf")
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_com_filtro(self):
+        p = self.montar_terc()
+        conteudo, nome = p.excel("comissao", "2026-09", vendedor=BA)
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026 - Thais.xlsx")
+        folhas = planilhas_excel(conteudo)
+        self.assertEqual(list(folhas), ["Comissão", "Por produto"])  # sem o resumo dos terceirizados
+        self.assertEqual(folhas["Comissão"][0][0], "Comissão dos vendedores · Setembro de 2026 · Thais")
+        self.assertEqual([ln[0] for ln in folhas["Comissão"] if ln and ln[0] in ("Rubens", "Thais")], ["Thais"])
+        # um terceirizado escolhido: só a planilha dos terceirizados
+        folhas = planilhas_excel(p.excel("comissao", "2026-09", vendedor=EDIR)[0])
+        self.assertEqual(list(folhas), ["Terceirizados e PJ"])
+        self.assertEqual(folhas["Terceirizados e PJ"][0][0], "Comissão dos terceirizados e PJ · Setembro de 2026 · Edir")
+
 
 class TestConfigNoBanco(BaseBanco):
     def test_grava_versoes(self):
