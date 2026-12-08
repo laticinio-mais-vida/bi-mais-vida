@@ -18,8 +18,10 @@ Quem vê (o corte da página de onde vem, como nas tabelas do painel; ids = os v
 - clientes_cnpj: quem tem a página Reavaliação de Crédito, dos clientes dos vendedores do acesso (da carteira de um
   deles ou com algum título de um deles, como as capas e o Serasa);
 - comissoes_vendas, comissoes_percentuais, comissoes_promotores, comissoes_percentuais_promotores e promotores: quem tem
-  a aba Comissão das Premiações; as do vendedor, só dos vendedores do acesso; as de promotor, só dos promotores ligados
-  (Premiações › Configurar) a um deles. O administrador vê tudo, inclusive os promotores sem ligação.
+  a aba Comissão das Premiações com os três quadros dela (Premiações › Configurar › Acesso por usuário: linha a linha,
+  por vendedor e produto, elas mostrariam o que um quadro tirado esconde); as do vendedor, só dos vendedores do acesso;
+  as de promotor, só dos promotores ligados (Premiações › Configurar) a um deles. O administrador vê tudo, inclusive os
+  promotores sem ligação.
 
 As outras tabelas do cache já estão no recorte com outro nome ou somadas: vendas e devoluções por cliente e produto
 (faturamento e devolucoes; vendas_itens, devolucoes_itens e vendas_clientes_mes são somas delas), as notas de venda
@@ -40,9 +42,10 @@ from .devolucoes import MOTIVOS_TROCA
 from .inadimplencia import DIAS_ALTERACAO
 
 # Requisitos: as páginas que liberam a tabela (qualquer uma delas); TODOS = quem tem o Assistente; COMISSAO = a aba
-# Comissão da página Premiações.
+# Comissão da página Premiações, com os três quadros dela (QUADROS_COMISSAO de bi/premiacoes.py).
 TODOS = ()
 COMISSAO = ("comissao",)
+QUADROS_COMISSAO = ("vendedores", "produtos", "terceirizados")  # os de bi/premiacoes.py (que traz o cache junto)
 CREDITO = ("credito",)
 PARCELAS = ("credito", "inadimplencia")
 
@@ -218,30 +221,33 @@ class TabelasDoCache:
         self.ligacao_promotores = ligacao_promotores
 
     @staticmethod
-    def pode(requisito: tuple, paginas, abas_premiacoes) -> bool:
-        """A pessoa com estas páginas (e abas das Premiações: None = todas) tem a tabela?"""
+    def pode(requisito: tuple, paginas, abas_premiacoes, quadros_comissao=None) -> bool:
+        """A pessoa com estas páginas (abas das Premiações e quadros da aba Comissão: None = todos) tem a tabela?"""
         if requisito == TODOS:
             return True
         if requisito == COMISSAO:
-            return "premiacoes" in paginas and (abas_premiacoes is None or "comissao" in abas_premiacoes)
+            return ("premiacoes" in paginas and (abas_premiacoes is None or "comissao" in abas_premiacoes)
+                    and (quadros_comissao is None or set(QUADROS_COMISSAO) <= set(quadros_comissao)))
         return any(p in paginas for p in requisito)
 
     @staticmethod
     def motivo(nome: str, requisito: tuple) -> str:
         if requisito == COMISSAO:
-            return f"a tabela {nome} só existe para quem tem a aba Comissão da página Premiações"
+            return (f"a tabela {nome} só existe para quem tem a aba Comissão da página Premiações com os três quadros "
+                    "dela (Comissão dos vendedores, Comissão por produto e Terceirizados e PJ)")
         return f"a tabela {nome} só existe para quem tem a página " + " ou a página ".join(PAGINAS[p] for p in requisito)
 
-    def extras(self, usuario: dict, paginas, abas_premiacoes, ids) -> tuple[dict, dict]:
+    def extras(self, usuario: dict, paginas, abas_premiacoes, ids, quadros_comissao=None) -> tuple[dict, dict]:
         """(tabelas, negadas) para TabelasExtras: as tabelas que esta pessoa tem e, das outras, o motivo. paginas: as do
-        acesso dela; abas_premiacoes: as abas das Premiações dela (None = todas). ids: função que devolve os vendedores
-        do acesso (None = todos), chamada só quando uma tabela é montada."""
+        acesso dela; abas_premiacoes e quadros_comissao: as abas das Premiações e os quadros da aba Comissão dela (None =
+        todos). ids: função que devolve os vendedores do acesso (None = todos), chamada só quando uma tabela é
+        montada."""
         paginas = set(paginas or ())
         if eh_admin(usuario):
-            abas_premiacoes = None
+            abas_premiacoes = quadros_comissao = None
         tabelas, negadas = {}, {}
         for nome, (requisito, colunas, metodo, visao) in TABELAS.items():
-            if self.pode(requisito, paginas, abas_premiacoes):
+            if self.pode(requisito, paginas, abas_premiacoes, quadros_comissao):
                 tabelas[nome] = (colunas, lambda n=nome, m=metodo: self._carregar(n, m, paginas, ids()), visao)
             else:
                 negadas[nome] = self.motivo(nome, requisito)

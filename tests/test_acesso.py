@@ -12,7 +12,8 @@ import time
 import unittest
 from unittest import mock
 
-from bi.acesso import ApiOcupada, LimiteApi, Usuarios, escopo_vendedores, pode_justificar, premiacoes_permitidas
+from bi.acesso import (ApiOcupada, LimiteApi, Usuarios, escopo_vendedores, pode_justificar, premiacoes_permitidas,
+                       quadros_comissao_permitidos)
 from bi.banco import Banco
 from tests.apoio import BaseBanco
 
@@ -117,9 +118,12 @@ class TestVendedoresDoAcesso(Base):
         self.assertEqual((self.ana()["paginas"], self.ana()["visoes"]), (["metas", "assistente"], ["edir"]))
 
 
+TRES = ["vendedores", "produtos", "terceirizados"]  # os quadros da aba Comissão
+
+
 class TestPremiacoesDaPessoa(Base):
-    """As abas e os quadros de supervisor das Premiações (coluna premiacoes, Premiações › Configurar › Acesso por
-    usuário). Os vendedores dentro deles continuam os do escopo."""
+    """As abas, os quadros de supervisor e os quadros da Comissão das Premiações (coluna premiacoes, Premiações ›
+    Configurar › Acesso por usuário). Os vendedores dentro deles continuam os do escopo."""
 
     def test_sem_escolha_nao_ve_nenhuma_aba(self):
         self.assertIsNone(self.ana()["premiacoes"])
@@ -131,20 +135,22 @@ class TestPremiacoesDaPessoa(Base):
         self.u.definir_premiacoes({"ana": {"ve": True, "abas": ["comissao", "supervisores", "comissao"],
                                            "supervisores": ["valdirene", "ronaldo"]}})
         ana = self.ana()
-        self.assertEqual(ana["premiacoes"], {"abas": ["supervisores", "comissao"], "supervisores": ["ronaldo", "valdirene"]})
+        self.assertEqual(ana["premiacoes"], {"abas": ["supervisores", "comissao"], "supervisores": ["ronaldo", "valdirene"],
+                                             "comissao": TRES})  # sem escolher os quadros da Comissão: os três
         self.assertEqual(ana["paginas"], ["metas", "premiacoes", "assistente"])
         self.assertEqual(premiacoes_permitidas(ana), (["supervisores", "comissao"], ["ronaldo", "valdirene"]))
         # sem a aba Supervisores, a lista dos quadros fica vazia; sem "ve", a página fica como está
         self.u.definir_premiacoes({"ana": {"abas": ["vendedores"], "supervisores": ["marcos"]}})
         self.assertEqual((self.ana()["premiacoes"], self.ana()["paginas"]),
-                         ({"abas": ["vendedores"], "supervisores": []}, ["metas", "premiacoes", "assistente"]))
+                         ({"abas": ["vendedores"], "supervisores": [], "comissao": []},
+                          ["metas", "premiacoes", "assistente"]))
         # desligar a página guarda o que estava marcado (vale de novo se ligar)
         self.u.definir_premiacoes({"ana": {"ve": False, "abas": [], "supervisores": []}})
         self.assertEqual((self.ana()["paginas"], self.ana()["premiacoes"]),
-                         (["metas", "assistente"], {"abas": [], "supervisores": []}))
+                         (["metas", "assistente"], {"abas": [], "supervisores": [], "comissao": []}))
         # o cadastro em Usuários não mexe no que é da página
         self.u.salvar({"login": "ana", "nome": "Ana", "papel": "visualizador", "paginas": ["premiacoes"]}, "ana")
-        self.assertEqual(self.ana()["premiacoes"], {"abas": [], "supervisores": []})
+        self.assertEqual(self.ana()["premiacoes"], {"abas": [], "supervisores": [], "comissao": []})
 
     def test_validacao_e_tudo_ou_nada(self):
         self.u.definir_premiacoes({"ana": {"ve": True, "abas": ["vendedores"]}})
@@ -155,7 +161,7 @@ class TestPremiacoesDaPessoa(Base):
                 self.u.definir_premiacoes({"ana": errado})
         with self.assertRaises(ValueError):  # o segundo está errado: o primeiro também não grava
             self.u.definir_premiacoes({"ana": {"abas": ["comissao"]}, "ninguem": {"abas": ["comissao"]}})
-        self.assertEqual(self.ana()["premiacoes"], {"abas": ["vendedores"], "supervisores": []})
+        self.assertEqual(self.ana()["premiacoes"], {"abas": ["vendedores"], "supervisores": [], "comissao": []})
         # é a única página: não dá para tirar
         self.u.salvar({"login": "ana", "nome": "Ana", "papel": "visualizador", "paginas": ["premiacoes"]}, "ana")
         with self.assertRaises(ValueError):
@@ -163,6 +169,39 @@ class TestPremiacoesDaPessoa(Base):
         # o administrador não guarda nada (vê tudo)
         self.u.definir_premiacoes({"chefe": {"abas": ["comissao"]}})
         self.assertIsNone(self.u.obter("chefe")["premiacoes"])
+
+    def test_quadros_da_comissao(self):
+        self.assertIsNone(quadros_comissao_permitidos(self.u.obter("chefe")))  # o administrador vê todos
+        # na ordem da página, sem repetir; a Comissão por produto só junto da Comissão dos vendedores
+        self.u.definir_premiacoes({"ana": {"ve": True, "abas": ["comissao"],
+                                           "comissao": ["terceirizados", "vendedores", "terceirizados"]}})
+        self.assertEqual(self.ana()["premiacoes"]["comissao"], ["vendedores", "terceirizados"])
+        self.assertEqual(quadros_comissao_permitidos(self.ana()), ["vendedores", "terceirizados"])
+        self.u.definir_premiacoes({"ana": {"abas": ["comissao"], "comissao": ["produtos", "terceirizados"]}})
+        self.assertEqual(quadros_comissao_permitidos(self.ana()), ["terceirizados"])
+        # sem "comissao" no pedido, ficam os que estavam
+        self.u.definir_premiacoes({"ana": {"abas": ["vendedores", "comissao"]}})
+        self.assertEqual(quadros_comissao_permitidos(self.ana()), ["terceirizados"])
+        # com a aba Comissão, ao menos um quadro (o por produto sozinho não conta); quadro desconhecido não grava
+        for errado in ({"abas": ["comissao"], "comissao": []}, {"abas": ["comissao"], "comissao": ["produtos"]},
+                       {"abas": ["comissao"], "comissao": ["gerentes"]}, {"abas": ["comissao"], "comissao": "vendedores"}):
+            with self.subTest(errado=errado), self.assertRaises(ValueError):
+                self.u.definir_premiacoes({"ana": errado})
+        self.assertEqual(quadros_comissao_permitidos(self.ana()), ["terceirizados"])
+        # sem a aba, a lista fica vazia (e voltar a aba sem escolher os quadros traz os três)
+        self.u.definir_premiacoes({"ana": {"abas": ["vendedores"], "comissao": TRES}})
+        self.assertEqual(self.ana()["premiacoes"]["comissao"], [])
+        self.u.definir_premiacoes({"ana": {"abas": ["comissao"]}})
+        self.assertEqual(self.ana()["premiacoes"]["comissao"], TRES)
+
+    def test_acesso_de_antes_dos_quadros_ve_os_tres(self):
+        """Quem tem o acesso salvo antes dos quadros existirem (sem a chave "comissao") vê os três."""
+        with self.banco.conexao() as con:
+            con.execute("UPDATE usuarios SET premiacoes = %s::jsonb WHERE login = 'ana'",
+                        ['{"abas": ["comissao"], "supervisores": []}'])
+        self.assertIsNone(quadros_comissao_permitidos(self.ana()))
+        self.u.definir_premiacoes({"ana": {"abas": ["comissao", "vendedores"]}})  # sem escolher: grava os três
+        self.assertEqual(self.ana()["premiacoes"]["comissao"], TRES)
 
 
 class TestMigracao041(BaseBanco):

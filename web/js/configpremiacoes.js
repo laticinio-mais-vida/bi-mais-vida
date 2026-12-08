@@ -3,7 +3,7 @@
 // supervisores (as faixas, a trava, o bônus, o desconto pelo vencido, os dias sem comprar da reativação, os produtos
 // fora do mix e os dias de atraso da inadimplência); as metas de um supervisor num mês; os motivos dos brindes que
 // descontam da comissão, quem recebe a comissão de cada promotor e quem vai no total dos terceirizados e PJ; e, em
-// "Acesso por usuário", as abas e os quadros de supervisor que cada visualizador vê (os
+// "Acesso por usuário", as abas, os quadros de supervisor e os quadros da Comissão que cada visualizador vê (os
 // vendedores dele, em todas as páginas, ficam em Usuários; aqui só aparecem, para avisar do quadro que ficaria de fora).
 // Tudo vale depois de Salvar; as regras, para todos os meses.
 import { api, esc, fmt, icone, toast } from "./util.js";
@@ -22,13 +22,19 @@ const ABAS = [
   ["supervisores", "pessoas", "Supervisores", "os quadros dos supervisores, que somam a carteira inteira do estado"],
   ["comissao", "moeda", "Comissão", "a comissão de cada vendedor das equipes BA e ES e o total dos terceirizados e PJ"],
 ];
+// Os quadros da aba Comissão, na ordem dela (bi/premiacoes.py QUADROS_COMISSAO).
+const QUADROS_COMISSAO = [
+  ["vendedores", "moeda", "Comissão dos vendedores", "os cartões do topo e a tabela de cada vendedor das equipes BA e ES"],
+  ["produtos", "caixa", "Comissão por produto", "o detalhe de um vendedor, produto a produto, com o Como promotor"],
+  ["terceirizados", "pessoas", "Terceirizados e PJ", "o total à parte deles, por produto"],
+];
 const NOME_EQUIPE = { ES: "ES", BA: "BA", EDIR: "Edir" };
 
 let ctx = null, raiz = null;
 let dados = null;          // resposta de /api/premiacoes/config
 let orig = null, rasc = null;
 let usuarios = [], nomesAcesso = {};     // os visualizadores e o nome dos vendedores das listas de "só alguns"
-let origAcessos = null, acessos = null;  // login -> { ve, abas, supervisores }
+let origAcessos = null, acessos = null;  // login -> { ve, abas, supervisores, comissao }
 let usuarioSel = null, buscaUsuario = "";
 let secao = "vendedores";
 
@@ -64,6 +70,8 @@ function carregarDados(r) {
     ve: (u.paginas || []).includes("premiacoes"),
     abas: [...(u.premiacoes?.abas || [])],
     supervisores: [...(u.premiacoes?.supervisores || [])],
+    // Os quadros da Comissão: quem tem o acesso salvo antes deles existirem (sem a chave) vê os três.
+    comissao: u.premiacoes ? [...(u.premiacoes.comissao ?? QUADROS_COMISSAO.map(([id]) => id))] : [],
   }]));
   acessos = clone(origAcessos);
   if (!usuarios.some((u) => u.login === usuarioSel)) usuarioSel = usuarios[0]?.login ?? null;
@@ -114,9 +122,10 @@ function render() {
     <aside class="cartao config-menu entra" style="--i:0">
       ${SECOES.map(([id, ic, nome]) => `<button data-secao="${id}" class="${secao === id ? "ativa" : ""}">${icone(ic)}${nome}</button>`).join("")}
       <div class="dica">${icone("info")} As regras valem para todos os meses assim que você salvar: mudar uma faixa ou um
-        peso recalcula também os meses que já passaram. As abas e os quadros de supervisor de cada pessoa ficam em Acesso
-        por usuário; os vendedores dentro deles, em <a href="#/usuarios">Usuários</a> (o quadro de um supervisor, só para
-        quem vê todos os vendedores do estado dele).</div>
+        peso recalcula também os meses que já passaram. As abas e os quadros (dos supervisores e da Comissão) de cada pessoa
+        ficam em Acesso por usuário; os vendedores dentro deles, em <a href="#/usuarios">Usuários</a> (o quadro de um
+        supervisor, só para quem vê todos os vendedores do estado dele; o dos terceirizados e PJ, só para quem vê todos os
+        vendedores).</div>
     </aside>
     <div id="cp-secao"></div>
   </div>
@@ -578,7 +587,8 @@ function limparVazios(mes) {
 }
 
 // ======================================================================================
-// Acesso por usuário: as abas e os quadros de supervisor de cada visualizador (os vendedores dele ficam em Usuários)
+// Acesso por usuário: as abas, os quadros de supervisor e os da Comissão de cada visualizador (os vendedores dele ficam
+// em Usuários)
 // ======================================================================================
 const tituloAba = (id) => ABAS.find(([a]) => a === id)?.[2] || id;
 const nomeVendedor = (id) => nomesAcesso[id] || `Vendedor ${id}`;
@@ -595,8 +605,17 @@ function estadosDoAcesso(u) {
 
 const quadroFora = (u, s) => { const est = estadosDoAcesso(u); return est !== null && !est.has(s.estado); };
 const quadrosVistos = (u) => rasc.supervisores.lista.filter((s) => acessos[u.login].supervisores.includes(s.id) && !quadroFora(u, s));
-// As abas marcadas que aparecem para a pessoa: a dos supervisores, só com algum quadro que ela possa ver.
-const abasVistas = (u) => acessos[u.login].abas.filter((id) => id !== "supervisores" || quadrosVistos(u).length);
+// Os quadros da Comissão: o dos terceirizados e PJ soma todos eles, então só para quem vê todos os vendedores; o por
+// produto é o detalhe de uma linha da tabela dos vendedores, então só junto dela (como o servidor confere).
+const comissaoFora = (u, id) => id === "terceirizados" && estadosDoAcesso(u) !== null;
+function comissaoVistos(u) {
+  const marcados = acessos[u.login].comissao;
+  return QUADROS_COMISSAO.filter(([id]) => marcados.includes(id) && !comissaoFora(u, id)
+    && (id !== "produtos" || marcados.includes("vendedores")));
+}
+// As abas marcadas que aparecem para a pessoa: a dos supervisores e a da Comissão, só com algum quadro que ela possa ver.
+const abasVistas = (u) => acessos[u.login].abas.filter((id) => (id !== "supervisores" || quadrosVistos(u).length)
+  && (id !== "comissao" || comissaoVistos(u).length));
 
 // Os vendedores do acesso, como estão na tela Usuários (aqui só para ler).
 function textoVendedores(u) {
@@ -621,6 +640,7 @@ function erroAcesso(u) {
   if (!a.ve) return (u.paginas || []).some((p) => p !== "premiacoes") ? null : "é a única página desta pessoa; libere outra em Usuários antes de tirar esta";
   if (!a.abas.length) return "marque ao menos uma aba, ou desligue a página";
   if (a.abas.includes("supervisores") && !a.supervisores.length) return "marque ao menos um supervisor, ou tire a aba Supervisores";
+  if (a.abas.includes("comissao") && !a.comissao.length) return "marque ao menos um quadro da Comissão, ou tire a aba Comissão";
   return null;
 }
 
@@ -646,7 +666,7 @@ function secaoUsuarios(alvo) {
   <div class="usuarios cp-usuarios">
     <aside class="cartao usu-lista entra" style="--i:1">
       <div class="cartao-cab"><div><h2>${icone("escudo")}Visualizadores</h2>
-        <p class="sub">Quem vê a página, quais abas e quais quadros de supervisor</p></div></div>
+        <p class="sub">Quem vê a página, quais abas e quais quadros (dos supervisores e da Comissão)</p></div></div>
       <label class="campo sem-seta cp-busca-u"><span class="ic-campo">${icone("busca")}</span><input id="cp-busca-u" type="search" placeholder="Buscar pessoa" value="${esc(buscaUsuario)}"></label>
       <div class="usu-itens" id="cp-u-itens"></div>
       <div class="dica">${icone("info")}<span>Nome, senha, páginas e os vendedores que cada pessoa vê (em todas as páginas)
@@ -734,6 +754,13 @@ function desenharPermissoesUsuario(u) {
       ${lista.map((s) => opcao("sup", s.id, a.supervisores.includes(s.id), "pessoas", s.nome, `supervisor do ${s.estado}`,
         quadroFora(u, s) && !nenhumEstado ? `fora do acesso desta pessoa (precisa ver todos os vendedores do ${s.estado}): o quadro não aparece` : "")).join("")}
     </div>` : ""}
+    ${a.abas.includes("comissao") ? `
+    <h3 class="usu-titulo">Quadros da Comissão que pode ver</h3>
+    <div class="visoes-escolha">
+      ${QUADROS_COMISSAO.map(([id, ic, titulo, sub]) => opcao("com", id, a.comissao.includes(id), ic, titulo, sub,
+        comissaoFora(u, id) ? "fora do acesso desta pessoa (soma todos os terceirizados e PJ: precisa ver todos os vendedores): o quadro não aparece"
+          : id === "produtos" ? "só aparece junto da Comissão dos vendedores (é o detalhe de uma linha dela)" : "")).join("")}
+    </div>` : ""}
     <p class="usu-nota ${u.escopo ? "" : "aviso-nota"}">${icone(u.escopo ? "pessoas" : "alerta")}<span>Dentro das abas, ${esc(u.nome)} vê
       <b>${esc(textoVendedores(u))}</b>, como está em <a href="#/usuarios">Usuários</a> (vale para todas as páginas).</span></p>`;
   const alternar = (lista_, id, ordem) => {
@@ -743,9 +770,12 @@ function desenharPermissoesUsuario(u) {
   };
   alvo.querySelectorAll("[data-aba]").forEach((b) => b.addEventListener("click", () => {
     a.abas = alternar(a.abas, b.dataset.aba, ABAS.map(([id]) => id));
-    // Ao ligar a aba dos supervisores pela primeira vez, já vêm marcados os quadros que a pessoa pode ver.
+    // Ao ligar a aba dos supervisores ou a da Comissão pela primeira vez, já vêm marcados os quadros que a pessoa pode ver.
     if (b.dataset.aba === "supervisores" && a.abas.includes("supervisores") && !a.supervisores.length) {
       a.supervisores = lista.filter((s) => !quadroFora(u, s)).map((s) => s.id);
+    }
+    if (b.dataset.aba === "comissao" && a.abas.includes("comissao") && !a.comissao.length) {
+      a.comissao = QUADROS_COMISSAO.map(([id]) => id).filter((id) => !comissaoFora(u, id));
     }
     desenharPermissoesUsuario(u);
     atualizarResumoUsuario(u);
@@ -755,6 +785,22 @@ function desenharPermissoesUsuario(u) {
     a.supervisores = alternar(a.supervisores, b.dataset.sup, lista.map((s) => s.id));
     b.classList.toggle("ativo", a.supervisores.includes(b.dataset.sup));
     b.setAttribute("aria-pressed", a.supervisores.includes(b.dataset.sup));
+    atualizarResumoUsuario(u);
+    aoMudarAcesso();
+  }));
+  // A Comissão por produto é o detalhe de uma linha da tabela dos vendedores: marcar um marca a outra; tirar a tabela
+  // tira o detalhe.
+  alvo.querySelectorAll("[data-com]").forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.com;
+    a.comissao = alternar(a.comissao, id, QUADROS_COMISSAO.map(([q]) => q));
+    if (id === "produtos" && a.comissao.includes("produtos") && !a.comissao.includes("vendedores")) {
+      a.comissao = alternar(a.comissao, "vendedores", QUADROS_COMISSAO.map(([q]) => q));
+    }
+    if (id === "vendedores" && !a.comissao.includes("vendedores")) a.comissao = a.comissao.filter((q) => q !== "produtos");
+    alvo.querySelectorAll("[data-com]").forEach((x) => {
+      x.classList.toggle("ativo", a.comissao.includes(x.dataset.com));
+      x.setAttribute("aria-pressed", a.comissao.includes(x.dataset.com));
+    });
     atualizarResumoUsuario(u);
     aoMudarAcesso();
   }));
@@ -769,12 +815,15 @@ function atualizarResumoUsuario(u) {
   if (!a.ve) txt = `${quem} não vê a página Premiações.`;
   else if (!a.abas.length) txt = "Marque ao menos uma aba para esta pessoa: sem abas, a página fica vazia para ela.";
   else if (a.abas.includes("supervisores") && !a.supervisores.length) txt = "Marque ao menos um supervisor, ou tire a aba Supervisores.";
+  else if (a.abas.includes("comissao") && !a.comissao.length) txt = "Marque ao menos um quadro da Comissão, ou tire a aba Comissão.";
   else {
-    const vistas = abasVistas(u), quadros = quadrosVistos(u);
+    const vistas = abasVistas(u), quadros = quadrosVistos(u), daComissao = comissaoVistos(u);
     const abas = emLista(vistas.map((id) => `<b>${esc(tituloAba(id))}</b>`));
     const sups = vistas.includes("supervisores") ? `, com ${quadros.length === 1 ? "o quadro" : "os quadros"} de ${emLista(quadros.map((s) => `<b>${esc(s.nome)}</b>`))}` : "";
+    const com = vistas.includes("comissao") && daComissao.length < QUADROS_COMISSAO.length
+      ? `; na Comissão, só ${emLista(daComissao.map(([, , t]) => `<b>${esc(t)}</b>`))}` : "";
     txt = vistas.length
-      ? `${quem} vê ${vistas.length === 1 ? "a aba" : "as abas"} ${abas}${sups}; dentro delas, ${esc(textoVendedores(u))}.`
+      ? `${quem} vê ${vistas.length === 1 ? "a aba" : "as abas"} ${abas}${sups}${com}; dentro delas, ${esc(textoVendedores(u))}.`
       : `${quem} não veria nenhuma aba: os quadros marcados ficam fora dos vendedores do acesso dela.`;
   }
   el.innerHTML = `${icone("olho")}<span>${txt}</span>`;

@@ -98,8 +98,9 @@ class Base(unittest.TestCase):
         """O resultado do consultar_sql da IA para a pessoa (ids: os vendedores do acesso; None = todos)."""
         ids = None if ids is None else frozenset(ids)
         abas = None if quem["papel"] == "admin" else quem["premiacoes"]["abas"]
+        quadros = None if quem["papel"] == "admin" else quem["premiacoes"].get("comissao")
         paginas = list(PAGINAS) if quem["papel"] == "admin" else quem["paginas"]
-        tabelas, negadas = self.tabelas.extras(quem, paginas, abas, lambda: ids)
+        tabelas, negadas = self.tabelas.extras(quem, paginas, abas, lambda: ids, quadros)
         f = Ferramentas(self.assistente.recorte(ids, credito="credito" in paginas), self.calc, self.assistente.cfg,
                         None, extras=TabelasExtras(tabelas, negadas))
         try:
@@ -202,6 +203,13 @@ class TestTabelas(Base):
         ana = self.pessoa(["assistente", "premiacoes"], ["comissao"])
         self.assertEqual(self.consultar(ana, sql, ids={ES}), [{"id_vendedor": ES, "comissao": 25.0}])
         self.assertEqual(len(self.consultar(ADMIN, sql)), 2)
+        # só com os três quadros da aba (linha a linha, mostrariam o que um quadro tirado esconde)
+        for quadros in (["vendedores"], ["vendedores", "produtos"], ["terceirizados"]):
+            ana["premiacoes"]["comissao"] = quadros
+            with self.subTest(quadros=quadros):
+                self.assertIn("três quadros", self.erro(ana, sql))
+        ana["premiacoes"]["comissao"] = ["vendedores", "produtos", "terceirizados"]
+        self.assertEqual(self.consultar(ana, sql, ids={ES}), [{"id_vendedor": ES, "comissao": 25.0}])
 
     def test_promotores_so_os_ligados_aos_vendedores_do_acesso(self):
         ana = self.pessoa(["assistente", "premiacoes"], ["comissao"])

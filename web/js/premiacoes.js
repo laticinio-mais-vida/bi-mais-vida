@@ -4,7 +4,8 @@
 // da página de Metas. A conta fica no servidor
 // (bi/premiacoes.py); aqui é a apresentação: os cartões, as tabelas dos vendedores e da comissão (que viram imagem para
 // o WhatsApp), os quadros dos supervisores, a comissão por produto e o passo a passo. As abas e os quadros que cada
-// pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário); o PDF da tabela da aba e o Excel da Comissão
+// pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário; na Comissão, também quais dos três quadros
+// dela: Comissão dos vendedores, Comissão por produto e Terceirizados e PJ); o PDF da tabela da aba e o Excel da Comissão
 // são montados lá também. Na Comissão, os filtros de vendedor e de rota (a área do cliente) recortam a aba no servidor,
 // e o PDF e o Excel saem com eles.
 import { api, esc, fmt, icone, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, irParaLogin, MESES } from "./util.js";
@@ -16,6 +17,9 @@ const ABAS = {
   comissao: { titulo: "Comissão", icone: "moeda" },
 };
 const nomeMes = (m) => MESES[m - 1][0].toUpperCase() + MESES[m - 1].slice(1);
+// Os quadros da aba Comissão (bi/premiacoes.py QUADROS_COMISSAO); a resposta traz os que a pessoa vê.
+const QUADROS_COMISSAO = ["vendedores", "produtos", "terceirizados"];
+const veQuadro = (d, q) => (d.quadros || QUADROS_COMISSAO).includes(q);
 
 let ctx = null;
 // vendedor: o da Comissão por produto; filtroVendedor e filtroRota: os filtros da aba Comissão ("" = todos).
@@ -747,8 +751,8 @@ function renderComissao(d) {
   const terc = d.terceirizados; // null: o acesso não vê todos os vendedores (o resumo soma todos os terceirizados)
   const f = d.filtros || {};
   const comRota = f.rota != null;
-  if (f.terceirizado) { // um terceirizado ou PJ escolhido no filtro: só o resumo dele
-    return `${terc ? tabelaTerceirizados(d, 1) : ""}${comoComissao(d, 2)}`;
+  if (f.terceirizado || !veQuadro(d, "vendedores")) { // um terceirizado ou PJ no filtro, ou só esse quadro: só o resumo
+    return `${terc ? tabelaTerceirizados(d, 1) : `<section class="cartao secao vazio entra" style="--i:1">${icone("moeda")}<p>Nada para mostrar na aba Comissão em ${esc(d.mes.rotulo)}.</p></section>`}${comoComissao(d, 2)}`;
   }
   if (!d.vendedores.length) {
     const msg = f.rotulo ? `Nada de comissão com o filtro escolhido (${esc(f.rotulo)}) em ${esc(d.mes.rotulo)}.`
@@ -789,7 +793,7 @@ function renderComissao(d) {
   });
   return `<section class="kpis secao ${terc ? "n5" : "n4"} pr-kpis">${aPagar}${vendas}${devolucoes}${descBrindes}${terceirizados}</section>
     ${tabelaComissao(d, 6, brindes)}
-    ${detalheComissao(d, 7)}
+    ${veQuadro(d, "produtos") ? detalheComissao(d, 7) : ""}
     ${terc ? tabelaTerceirizados(d, 8) : ""}
     ${comoComissao(d, 9)}`;
 }
@@ -851,7 +855,8 @@ function tabelaComissao(d, i, brindes) {
   const t = d.total;
   const comRota = d.filtros?.rota != null;
   const promotor = (v) => (d.sem_comissao_promotores ? "…" : valorOuTraco(v.comissao_promotor));
-  const linhas = d.vendedores.map((v, k) => `<tr style="--i:${k}" data-vendedor="${v.id}" title="Ver a comissão por produto">
+  const porProduto = veQuadro(d, "produtos"); // o clique na linha abre a Comissão por produto
+  const linhas = d.vendedores.map((v, k) => `<tr style="--i:${k}"${porProduto ? ` data-vendedor="${v.id}" title="Ver a comissão por produto"` : ""}>
       <td class="rotulo">${esc(v.nome)}</td>
       <td class="centro">${esc(v.estado)}</td>
       <td>${fmt.moeda2(v.vendido)}</td>
@@ -886,7 +891,7 @@ function tabelaComissao(d, i, brindes) {
   <section class="cartao secao entra" style="--i:${i}">
     <div class="cartao-cab">
       <div><h3>${icone("moeda")}Comissão dos vendedores</h3>
-        <p class="sub">${comRota ? "Só os clientes da rota: comissão das vendas a eles" : "Comissão das vendas a clientes + como promotor"} − devoluções − brindes ${esc(brindes)} · clique num vendedor para ver por produto</p></div>
+        <p class="sub">${comRota ? "Só os clientes da rota: comissão das vendas a eles" : "Comissão das vendas a clientes + como promotor"} − devoluções − brindes ${esc(brindes)}${porProduto ? " · clique num vendedor para ver por produto" : ""}</p></div>
       <div class="acoes-relatorio">
         <button class="btn" data-captura="copiar" data-arquivo="${arquivo}" title="Copia a tabela como imagem para colar no WhatsApp">${icone("disco")}Copiar imagem</button>
         <button class="btn icone" data-captura="baixar" data-arquivo="${arquivo}" title="Baixar a tabela como imagem (PNG)">${icone("abaixo")}</button>
@@ -1042,6 +1047,8 @@ function comoComissao(d, i) {
             produto).</li>
           <li>Só vendas, devoluções e brindes de cliente: venda a funcionário, fornecedor ou produtor não tem comissão no ERP.</li>
           <li>Enquanto o mês está em andamento, a comissão aparece como prevista.</li>
+          <li>Os quadros desta aba que cada pessoa vê (Comissão dos vendedores, Comissão por produto e Terceirizados e PJ)
+            são escolhidos pelo administrador em Premiações › Configurar › Acesso por usuário.</li>
         </ul>
       </div>
     </details>

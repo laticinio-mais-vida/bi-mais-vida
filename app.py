@@ -43,7 +43,8 @@ RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
 
 from bi.acesso import (COOKIE, EQUIPES, PAGINAS, ApiOcupada, LimiteApi, LimiteTentativas, Usuarios,  # noqa: E402
-                       eh_admin, escopo_vendedores, paginas_permitidas, premiacoes_permitidas, visoes_permitidas)
+                       eh_admin, escopo_vendedores, paginas_permitidas, premiacoes_permitidas,
+                       quadros_comissao_permitidos, visoes_permitidas)
 from bi.agenda import Agenda  # noqa: E402
 from bi.ajustes import AjustesVolume  # noqa: E402
 from bi.aprovacao import MetasAprovadas, MetasComAprovadas  # noqa: E402
@@ -802,12 +803,14 @@ class Manipulador(BaseHTTPRequestHandler):
     def _extras_do_assistente(self, usuario: dict) -> TabelasExtras:
         """As tabelas montadas na hora para quem pergunta (ou baixa um arquivo): as fórmulas do painel, só das páginas
         do acesso dela e, nas Premiações, só das abas e dos quadros de supervisor dela; as tabelas do banco do painel
-        que ela pode ver; e as do cache que ficam fora do recorte (brindes, pedidos um a um, parcelas, comissão...)."""
+        que ela pode ver; e as do cache que ficam fora do recorte (brindes, pedidos um a um, parcelas, comissão... a de
+        comissão, só com os três quadros da aba Comissão)."""
         paginas, (abas, supervisores) = paginas_permitidas(usuario), premiacoes_permitidas(usuario)
         # As tabelas do banco do painel, cada uma com o corte da página de onde vem (bi/tabelas_painel.py).
         tabelas, negadas = self.app.tabelas_painel.extras(usuario, paginas, lambda: self._ids(usuario))
         # As tabelas do cache que não ficam no recorte (bi/tabelas_cache.py), com o mesmo corte das páginas.
-        do_cache, negadas_cache = self.app.tabelas_cache.extras(usuario, paginas, abas, lambda: self._ids(usuario))
+        do_cache, negadas_cache = self.app.tabelas_cache.extras(usuario, paginas, abas, lambda: self._ids(usuario),
+                                                                quadros_comissao_permitidos(usuario))
         return TabelasExtras({"formulas": (COLUNAS_FORMULAS,
                                            lambda: self.app.formulas.linhas(paginas, abas, supervisores)),
                               **tabelas, **do_cache}, {**negadas, **negadas_cache})
@@ -1347,11 +1350,12 @@ class Manipulador(BaseHTTPRequestHandler):
                 if "premiacoes" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Premiações", HTTPStatus.FORBIDDEN)
                 # aba=vendedores|supervisores|comissao (vazio = a primeira do acesso)&mes=2026-10 (vazio = o mês dos
-                # dados). As abas e os supervisores da pessoa vêm da configuração da página; os vendedores, de Usuários.
-                # Na Comissão, os filtros vendedor=124 e rota=166 (a área do cliente; "sem" = sem área), também no PDF e
-                # no Excel.
+                # dados). As abas, os supervisores e os quadros da Comissão da pessoa vêm da configuração da página; os
+                # vendedores, de Usuários. Na Comissão, os filtros vendedor=124 e rota=166 (a área do cliente; "sem" =
+                # sem área), também no PDF e no Excel.
                 acesso = (q.get("aba"), q.get("mes"), *escopo_vendedores(usuario), *premiacoes_permitidas(usuario))
-                filtros = {"vendedor": q.get("vendedor"), "rota": q.get("rota")}
+                filtros = {"vendedor": q.get("vendedor"), "rota": q.get("rota"),
+                           "quadros": quadros_comissao_permitidos(usuario)}
                 if url.path == "/api/premiacoes/pdf":  # a tabela da aba em PDF, montada agora com o acesso de quem baixa
                     conteudo, nome = self.app.premiacoes.pdf(*acesso, **filtros)
                     log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)

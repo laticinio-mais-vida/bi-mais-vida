@@ -1375,6 +1375,72 @@ class TestComissao(unittest.TestCase):
         self.assertEqual(list(folhas), ["Terceirizados e PJ"])
         self.assertEqual(folhas["Terceirizados e PJ"][0][0], "Comissão dos terceirizados e PJ · Setembro de 2026 · Edir")
 
+    # --- quadros da aba Comissão por pessoa (Premiações › Configurar › Acesso por usuário) ----------------------------
+    def test_quadros_do_acesso(self):
+        p = self.montar_terc()
+        self.assertEqual(p.quadros_do_acesso(None, None), ["vendedores", "produtos", "terceirizados"])
+        # o por produto só junto da tabela dos vendedores; os terceirizados, só para quem vê todos os vendedores
+        self.assertEqual(p.quadros_do_acesso(None, None, ["produtos", "terceirizados"]), ["terceirizados"])
+        self.assertEqual(p.quadros_do_acesso(None, {"BA"}, ["vendedores", "terceirizados"]), ["vendedores"])
+        self.assertEqual(p.quadros_do_acesso({BA}, None, ["terceirizados"]), [])
+        # sem nenhum quadro que a pessoa possa ver, a aba Comissão some (as outras ficam)
+        self.assertEqual(p.abas_do_acesso({BA}, None, quadros=["terceirizados"]), ["vendedores"])
+        with self.assertRaises(PermissionError) as e:
+            p.calcular("comissao", "2026-09", {BA}, None, ["vendedores", "comissao"], [], quadros=["terceirizados"])
+        self.assertIn("Terceirizados e PJ", str(e.exception))
+        with self.assertRaises(PermissionError):
+            p.calcular("comissao", "2026-09", None, None, ["comissao"], [], quadros=["produtos"])
+
+    def test_so_a_tabela_dos_vendedores(self):
+        p = self.montar_terc(cfg=self.ligar((89, ES), (70, BA)), promotores=True)
+        todos = p.calcular("comissao", "2026-09")
+        r = p.calcular("comissao", "2026-09", quadros=["vendedores"])
+        self.assertEqual((r["quadros"], r["terceirizados"]), (["vendedores"], None))
+        # as mesmas linhas e totais, sem o detalhe por produto e como promotor
+        self.assertEqual([v["id"] for v in r["vendedores"]], [v["id"] for v in todos["vendedores"]])
+        self.assertEqual(r["total"], todos["total"])
+        self.assertTrue(all(v["produtos"] == [] and v["promotores"] == [] for v in r["vendedores"]))
+        self.assertTrue(any(v["produtos"] for v in todos["vendedores"]))
+        self.assertTrue(any(v["promotores"] for v in todos["vendedores"]))
+        self.assertEqual([v["id"] for v in r["filtros"]["vendedores"]], [ES, BA])  # sem os terceirizados no filtro
+        self.assertFalse(any("Terceirizados e PJ" in a or "Veja em Comissão por produto" in a for a in r["avisos"]))
+        with self.assertRaises(ValueError):  # nem escolhendo um deles no filtro
+            p.comissao("2026-09", vendedor=EDIR, quadros=["vendedores"])
+        # com o detalhe por produto, igual a todos menos os terceirizados
+        r = p.calcular("comissao", "2026-09", quadros=["vendedores", "produtos"])
+        self.assertEqual((r["vendedores"], r["terceirizados"]), (todos["vendedores"], None))
+
+    def test_so_os_terceirizados(self):
+        p = self.montar_terc()
+        todos = p.calcular("comissao", "2026-09")
+        r = p.calcular("comissao", "2026-09", quadros=["terceirizados"])
+        self.assertEqual((r["quadros"], r["vendedores"], r["por_estado"]), (["terceirizados"], [], []))
+        self.assertEqual((r["total"]["a_pagar"], r["total"]["vendedores"]), (0, 0))
+        self.assertEqual(r["terceirizados"], todos["terceirizados"])
+        self.assertEqual([(v["id"], v["terceirizado"]) for v in r["filtros"]["vendedores"]], [(EDIR, True), (501, True)])
+        self.assertEqual([x["id"] for x in r["filtros"]["rotas"]], ["sem"])  # só as rotas com venda deles
+        with self.assertRaises(ValueError):  # um vendedor das equipes não está mais no filtro
+            p.comissao("2026-09", vendedor=ES, quadros=["terceirizados"])
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF and TEM_XLSX, "precisa do fpdf2, do pypdf e do XlsxWriter")
+    def test_pdf_e_excel_pelos_quadros(self):
+        p = self.montar_terc()
+        conteudo, nome = p.pdf("comissao", "2026-09", quadros=["terceirizados"])
+        self.assertEqual(nome, "Comissão dos terceirizados e PJ - Setembro de 2026.pdf")
+        texto = texto_pdf(conteudo)
+        self.assertIn("Comissão dos terceirizados e PJ · Setembro de 2026", texto)
+        self.assertIn("QUEIJO MUSSARELA 4KG", texto)
+        self.assertNotIn("Rubens", texto)
+        conteudo, nome = p.excel("comissao", "2026-09", quadros=["terceirizados"])
+        self.assertEqual((list(planilhas_excel(conteudo)), nome),
+                         (["Terceirizados e PJ"], "Comissão dos terceirizados e PJ - Setembro de 2026.xlsx"))
+        self.assertEqual(list(planilhas_excel(p.excel("comissao", "2026-09", quadros=["vendedores"])[0])), ["Comissão"])
+        texto = texto_pdf(p.pdf("comissao", "2026-09", quadros=["vendedores"])[0])
+        self.assertIn("Rubens", texto)
+        self.assertNotIn("QUEIJO MUSSARELA 4KG", texto)
+        self.assertEqual(list(planilhas_excel(p.excel("comissao", "2026-09", quadros=["vendedores", "produtos"])[0])),
+                         ["Comissão", "Por produto"])
+
 
 class TestConfigNoBanco(BaseBanco):
     def test_grava_versoes(self):

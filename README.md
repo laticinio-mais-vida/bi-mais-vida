@@ -513,10 +513,19 @@ meses com META CLIENTE na planilha ou aprovada) e, na Comissão, também o vende
   todos os vendedores). Os descontos saem positivos, na coluna "Desconto"; sem códigos do ERP, só nomes
   (`bi/premiacoes_excel.py`, `GET /api/premiacoes/excel`).
 - **Acesso:** a página é liberada em Usuários, e cada pessoa vê só os vendedores do acesso dela (também em Usuários). As
-  **abas** e os **quadros de supervisor** de cada pessoa são escolhidos em Premiações › Configurar › Acesso por usuário. O
-  quadro de um supervisor soma a carteira inteira do estado: só aparece para quem vê todos os vendedores daquele estado
-  (todos os vendedores, ou a equipe do estado inteira; nunca com "Só alguns vendedores"), mesmo que esteja marcado. Sem
-  nenhum quadro que a pessoa possa ver, a aba Supervisores some.
+  **abas**, os **quadros de supervisor** e os **quadros da Comissão** de cada pessoa são escolhidos em Premiações ›
+  Configurar › Acesso por usuário. O quadro de um supervisor soma a carteira inteira do estado: só aparece para quem vê
+  todos os vendedores daquele estado (todos os vendedores, ou a equipe do estado inteira; nunca com "Só alguns
+  vendedores"), mesmo que esteja marcado. Sem nenhum quadro que a pessoa possa ver, a aba Supervisores some.
+- **Quadros da Comissão (dez/2026):** **Comissão dos vendedores** (os cartões do topo e a tabela), **Comissão por
+  produto** (o detalhe de um vendedor, com o Como promotor; só junto da Comissão dos vendedores, porque é o detalhe de
+  uma linha dela) e **Terceirizados e PJ** (o total à parte; continua só para quem vê todos os vendedores). Sem nenhum
+  quadro que a pessoa possa ver, a aba Comissão some. A conta é a mesma: o servidor só deixa de mandar o que a pessoa não
+  vê (sem o por produto, as linhas vão sem os produtos e os promotores). O filtro de vendedor, o PDF e o Excel seguem os
+  quadros (só com os terceirizados, o arquivo sai como "Comissão dos terceirizados e PJ"). Fica na mesma coluna
+  `premiacoes` do cadastro, na chave `comissao`, sem migração: quem tem o acesso salvo antes dela vê os três. O
+  Assistente só lê as tabelas de comissão do cache (comissoes_vendas e as outras) de quem vê os três quadros: linha a
+  linha, por vendedor e produto, elas mostrariam o que um quadro tirado esconde.
 
 ### Como a premiação é calculada
 
@@ -699,10 +708,13 @@ valem para **todos os meses**: mudar uma faixa ou um peso recalcula também os m
   de cada vendedor, promotor e produto ficam no ERP. E quem vai no total dos **terceirizados e PJ** (a lista mostra os
   marcados, os do padrão, os do supervisor TERCEIROS no ERP e os com comissão no último ano, com a equipe de cada um).
 - **Acesso por usuário:** como as "Abas por usuário" de Metas: para cada visualizador, se vê a página, quais abas
-  (Vendedores, Supervisores, Comissão) e, com a aba Supervisores, quais quadros (Marcos, Ronaldo, Valdirene). Fica no
+  (Vendedores, Supervisores, Comissão), com a aba Supervisores, quais quadros (Marcos, Ronaldo, Valdirene) e, com a aba
+  Comissão, quais quadros dela (Comissão dos vendedores, Comissão por produto, Terceirizados e PJ). Fica no
   cadastro da pessoa (coluna `premiacoes`, migração 041), não nas regras: salvar só o acesso não grava uma versão nova das
   regras. A tela avisa do quadro marcado que fica fora dos vendedores do acesso da pessoa e não deixa salvar a página
-  sem nenhuma aba, nem a aba Supervisores sem nenhum quadro. Quem já tinha a página quando a 041 entrou ficou com as três
+  sem nenhuma aba, nem a aba Supervisores ou a Comissão sem nenhum quadro. Ao ligar a aba Comissão, vêm marcados os
+  quadros que a pessoa pode ver; marcar a Comissão por produto marca a dos vendedores, e tirar a dos vendedores tira o
+  por produto. Quem já tinha a página quando a 041 entrou ficou com as três
   abas e os três quadros (o mesmo de antes); quem ganha a página depois começa **sem nenhuma aba**, até o administrador
   marcar (a tela Usuários avisa, com o link para cá).
 
@@ -2137,7 +2149,7 @@ O painel usa dois bancos, cada um para uma coisa:
 
 | Tabela | O que guarda |
 |---|---|
-| `usuarios` | acessos: nome, login, senha em hash, papel, páginas e o que cada um vê nelas: os vendedores (`escopo`, migração 040), as abas de Metas (`visoes`) e as abas e os quadros de supervisor das Premiações (`premiacoes`, migração 041) |
+| `usuarios` | acessos: nome, login, senha em hash, papel, páginas e o que cada um vê nelas: os vendedores (`escopo`, migração 040), as abas de Metas (`visoes`) e as abas, os quadros de supervisor e os da Comissão das Premiações (`premiacoes`, migração 041; a chave `comissao` sem migração) |
 | `regras` | as regras de Metas, os vendedores de Projeções, as regras da Sugestão de Metas (migração 024), as das Premiações (migração 034) e as do crédito, o prazo mínimo entre reanálises e a validade do Serasa (migração 038), as do Manejo da Base (migração 044) e as do CRM: os números de cada indicador, o mix ideal e os custos industriais (migração 045); cada Salvar vira uma versão nova, com quem salvou e quando |
 | `conversas` e `mensagens` | o histórico do Assistente, de cada usuário |
 | `assistente_perguntas` | o registro de uso do Assistente: pergunta, consultas, tokens e custo |
@@ -2199,8 +2211,8 @@ que valem para todas as páginas (inclusive o Assistente, a API pública e a Rea
 
 O que é próprio de uma página fica no **Configurar** dela: em Metas, as **abas** que a pessoa vê ("Abas por
 usuário"); dentro delas, só os vendedores do acesso (a aba sem nenhum deles não aparece para ela). Em Premiações, as
-**abas** e os **quadros de supervisor** ("Acesso por usuário"); o quadro de um supervisor só aparece com "Todos" ou "Só
-as equipes" com a equipe do estado dele. Os terceirizados das Devoluções aparecem com "Todos". Na Reavaliação
+**abas**, os **quadros de supervisor** e os **quadros da Comissão** ("Acesso por usuário"); o quadro de um supervisor
+só aparece com "Todos" ou "Só as equipes" com a equipe do estado dele, e o dos terceirizados e PJ, só com "Todos". Os terceirizados das Devoluções aparecem com "Todos". Na Reavaliação
 de Crédito, a pessoa só acha os clientes da carteira dos vendedores dela (ou com títulos deles) e vê só os títulos
 desses vendedores; o limite, o em aberto e o parecer são do cliente inteiro. Quem é criado precisa ter os vendedores
 escolhidos para salvar. Quem foi cadastrado antes de uma página existir não a recebe sozinho: o administrador marca a

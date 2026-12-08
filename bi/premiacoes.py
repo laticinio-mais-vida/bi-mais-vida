@@ -200,6 +200,18 @@ Excel saem com os mesmos filtros (no título e no nome do arquivo).
   rota, e a devolvida dos clientes da rota (só dos produtos vendidos na rota).
 - Os avisos sobre a lista dos terceirizados e os promotores ligados a eles só aparecem sem filtro.
 
+Comissão — quadros por pessoa (dez/2026): em Premiações › Configurar › Acesso por usuário, quem tem a aba Comissão tem
+também os quadros dela que vê (QUADROS_COMISSAO; o administrador vê todos):
+- "vendedores" = Comissão dos vendedores: os cartões do topo e a tabela de cada vendedor das equipes BA e ES.
+- "produtos" = Comissão por produto: o detalhe de um vendedor, com o Como promotor. Só junto da Comissão dos vendedores
+  (é o detalhe de uma linha dela); sem ele, a resposta vai sem os produtos e os promotores de cada linha.
+- "terceirizados" = Terceirizados e PJ: o resumo à parte. Continua só para quem vê todos os vendedores; sem nenhum outro
+  quadro, a aba fica só com ele.
+- Sem nenhum quadro que a pessoa possa ver, a aba Comissão some (como a dos supervisores). O PDF, o Excel e as opções
+  do filtro de vendedor seguem os quadros. Quem tem o acesso salvo antes dos quadros existirem vê os três.
+- O Assistente lê as tabelas de comissão do cache (linha a linha, por vendedor e produto) só de quem vê os três quadros:
+  com menos, elas mostrariam o que o quadro tirado esconde.
+
 Comissão — nota histórica (não é regra): a aba não vem do Power BI. O Edir e os terceiros ficavam fora porque, no ERP,
 ganham comissão sobre o recebimento, e não sobre a venda. A conta do promotor (valor do item × % gravado) é a do
 relatório de comissão do ERP, que o RH paga: em out/26 bateu no centavo para Samira, Ricardo EU, Jamille e Michele. O
@@ -207,8 +219,8 @@ resumo dos terceirizados e PJ (dez/2026) bateu produto a produto com a planilha 
 dela, R$ 75.799,27, soma os valores do relatório já arredondados a três casas; o do ERP e o do painel é R$ 75.799,24. São
 informações de quando a aba foi feita: o código não as confere.
 
-Geral — acesso: as abas e os quadros de supervisor de cada visualizador ficam em Premiações › Configurar › Acesso por
-usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela Usuários: cada aba mostra só esses
+Geral — acesso: as abas, os quadros de supervisor e os quadros da Comissão de cada visualizador ficam em Premiações ›
+Configurar › Acesso por usuário (bi/acesso.py, coluna premiacoes); os vendedores dentro deles, na tela Usuários: cada aba mostra só esses
 vendedores, e os totais somam só eles. O quadro de um supervisor soma a carteira inteira do estado, então só aparece
 para quem vê todos os vendedores (sem lista de "só alguns") e tem a equipe do estado dele; sem nenhum quadro, a aba
 Supervisores some. O resumo dos terceirizados e PJ, na aba Comissão, só para quem vê todos os vendedores (sem lista de
@@ -232,6 +244,10 @@ from .sugestao import curto_mes, indice, ler_mes, rotulo_mes, texto_mes
 ESTADOS = ("BA", "ES")
 ABAS = ("vendedores", "supervisores", "comissao")
 TITULOS_ABAS = {"vendedores": "Vendedores", "supervisores": "Supervisores", "comissao": "Comissão"}
+# Os quadros da aba Comissão que se liberam por pessoa (a ordem é a da página).
+QUADROS_COMISSAO = ("vendedores", "produtos", "terceirizados")
+TITULOS_QUADROS = {"vendedores": "Comissão dos vendedores", "produtos": "Comissão por produto",
+                   "terceirizados": "Terceirizados e PJ"}
 SUPERVISORES = ("marcos", "ronaldo", "valdirene")
 INDICADORES = ("faturamento", "mix", "positivacao", "novos", "reativacao")
 TITULOS = {"faturamento": "Faturamento líquido", "mix": "Mix (exceto mussarela)", "positivacao": "Positivação",
@@ -790,12 +806,28 @@ class Premiacoes:
         lista = (cfg or self.config.atual())["supervisores"]["lista"]
         return [s for s in lista if s["estado"] in estados and (supervisores is None or s["id"] in supervisores)]
 
+    def quadros_do_acesso(self, permitidos: set[int] | None, equipes: set[str] | None,
+                          quadros: list[str] | None = None) -> list[str]:
+        """Os quadros da aba Comissão que o usuário vê, na ordem da página: os liberados para ele na configuração da página
+        (None = todos); a Comissão por produto, só junto da Comissão dos vendedores (é o detalhe de uma linha dela); os
+        Terceirizados e PJ, só para quem vê todos os vendedores (ve_terceirizados)."""
+        marcados = QUADROS_COMISSAO if quadros is None else quadros
+        vistos = [q for q in QUADROS_COMISSAO if q in marcados]
+        if "vendedores" not in vistos:
+            vistos = [q for q in vistos if q != "produtos"]
+        if not self.ve_terceirizados(permitidos, equipes):
+            vistos = [q for q in vistos if q != "terceirizados"]
+        return vistos
+
     def abas_do_acesso(self, permitidos: set[int] | None, equipes: set[str] | None, abas: list[str] | None = None,
-                       supervisores: list[str] | None = None, cfg: dict | None = None) -> list[str]:
+                       supervisores: list[str] | None = None, cfg: dict | None = None,
+                       quadros: list[str] | None = None) -> list[str]:
         """As abas que o usuário vê, na ordem da página: as liberadas para ele na configuração da página (None = todas);
-        a dos supervisores, só com o quadro de algum supervisor que ele possa ver."""
+        a dos supervisores, só com o quadro de algum supervisor que ele possa ver; a Comissão, só com algum quadro dela que
+        ele possa ver (quadros_do_acesso)."""
         return [a for a in ABAS if (abas is None or a in abas)
-                and (a != "supervisores" or self.supervisores_do_acesso(permitidos, equipes, supervisores, cfg))]
+                and (a != "supervisores" or self.supervisores_do_acesso(permitidos, equipes, supervisores, cfg))
+                and (a != "comissao" or self.quadros_do_acesso(permitidos, equipes, quadros))]
 
     def meses(self) -> list[int]:
         """Os meses com meta de clientes até o mês dos dados (do mais novo ao mais velho)."""
@@ -840,14 +872,16 @@ class Premiacoes:
 
     def calcular(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
                  equipes: set[str] | None = None, abas: list[str] | None = None,
-                 supervisores: list[str] | None = None, vendedor=None, rota=None) -> dict:
+                 supervisores: list[str] | None = None, vendedor=None, rota=None,
+                 quadros: list[str] | None = None) -> dict:
         """aba: vendedores, supervisores ou comissao (vazio = a primeira que o usuário vê); mes: AAAA-MM (vazio = o mês
-        dos dados). permitidos/equipes: os vendedores do acesso (tela Usuários; None = sem limite). abas/supervisores: o
-        que a configuração da página libera para o usuário (bi/acesso.py premiacoes_permitidas; None = tudo). Aba fora do
-        acesso -> PermissionError. vendedor/rota: os filtros da aba Comissão (ler_filtros; as outras abas não os usam)."""
+        dos dados). permitidos/equipes: os vendedores do acesso (tela Usuários; None = sem limite). abas/supervisores/
+        quadros: o que a configuração da página libera para o usuário (bi/acesso.py premiacoes_permitidas e
+        quadros_comissao_permitidos; None = tudo). Aba fora do acesso -> PermissionError. vendedor/rota: os filtros da
+        aba Comissão (ler_filtros; as outras abas não os usam)."""
         if aba and aba not in ABAS:
             raise ValueError(f"aba desconhecida: {aba}")
-        vistas = self.abas_do_acesso(permitidos, equipes, abas, supervisores)
+        vistas = self.abas_do_acesso(permitidos, equipes, abas, supervisores, quadros=quadros)
         if not vistas:
             raise PermissionError("seu acesso ainda não tem nenhuma aba das Premiações liberada; fale com o "
                                   "administrador")
@@ -857,29 +891,35 @@ class Premiacoes:
                                                                                                         equipes):
                 raise PermissionError("a premiação dos supervisores soma a carteira inteira do estado: seu acesso, "
                                       "limitado a alguns vendedores ou equipes, não a inclui")
+            if aba == "comissao" and (abas is None or aba in abas):
+                raise PermissionError("o quadro Terceirizados e PJ, o único da aba Comissão liberado para você, soma "
+                                      "todos os vendedores: seu acesso, limitado a alguns vendedores ou equipes, não o "
+                                      "inclui")
             raise PermissionError(f"seu acesso não inclui a aba {TITULOS_ABAS[aba]} das Premiações")
         if aba == "supervisores":
             return self.supervisores(mes, permitidos, equipes, supervisores, vistas)
         if aba == "comissao":
-            return self.comissao(mes, permitidos, equipes, vistas, vendedor, rota)
+            return self.comissao(mes, permitidos, equipes, vistas, vendedor, rota, quadros)
         return self.vendedores(mes, permitidos, equipes, vistas)
 
     def pdf(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
             equipes: set[str] | None = None, abas: list[str] | None = None,
-            supervisores: list[str] | None = None, vendedor=None, rota=None) -> tuple[bytes, str]:
+            supervisores: list[str] | None = None, vendedor=None, rota=None,
+            quadros: list[str] | None = None) -> tuple[bytes, str]:
         """A tabela de uma aba em PDF (bi/premiacoes_pdf.py), com o mesmo acesso e os mesmos filtros de calcular:
         (conteúdo, nome do arquivo). Aba sem nada para mostrar no mês -> ValueError."""
-        d = self.calcular(aba, mes, permitidos, equipes, abas, supervisores, vendedor, rota)
+        d = self.calcular(aba, mes, permitidos, equipes, abas, supervisores, vendedor, rota, quadros)
         return premiacoes_pdf.documento(d), premiacoes_pdf.nome_arquivo(d)
 
     def excel(self, aba: str | None = None, mes: str | None = None, permitidos: set[int] | None = None,
               equipes: set[str] | None = None, abas: list[str] | None = None,
-              supervisores: list[str] | None = None, vendedor=None, rota=None) -> tuple[bytes, str]:
+              supervisores: list[str] | None = None, vendedor=None, rota=None,
+              quadros: list[str] | None = None) -> tuple[bytes, str]:
         """A aba Comissão em Excel (bi/premiacoes_excel.py), com o mesmo acesso e os mesmos filtros de calcular:
         (conteúdo, nome do arquivo). Só a Comissão tem Excel: outra aba -> ValueError."""
         if (aba or "comissao") != "comissao":
             raise ValueError("só a aba Comissão sai em Excel")
-        d = self.calcular("comissao", mes, permitidos, equipes, abas, supervisores, vendedor, rota)
+        d = self.calcular("comissao", mes, permitidos, equipes, abas, supervisores, vendedor, rota, quadros)
         return premiacoes_excel.documento(d), premiacoes_excel.nome_arquivo(d)
 
     # --- vendedores --------------------------------------------------------------------------
@@ -1590,7 +1630,8 @@ class Premiacoes:
                 "vendedores": vendedores, "rotas": rotas}
 
     def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
-                 equipes: set[str] | None = None, abas: list[str] | None = None, vendedor=None, rota=None) -> dict:
+                 equipes: set[str] | None = None, abas: list[str] | None = None, vendedor=None, rota=None,
+                 quadros: list[str] | None = None) -> dict:
         """A comissão de cada vendedor das equipes BA e ES no mês: a das vendas (gravada pelo ERP) mais a de promotor (o
         valor de cada item × o % do promotor gravado nele, nas vendas dos promotores ligados a ele), menos as devoluções
         e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. Os terceirizados e PJ
@@ -1598,8 +1639,12 @@ class Premiacoes:
         abas: as que o usuário vê (None = abas_do_acesso só pelos vendedores). vendedor/rota: os filtros da página
         (ler_filtros): só a linha de um vendedor (de um terceirizado ou PJ, só o resumo dele) e só os clientes de uma rota
         (a área do cadastro de hoje). Com rota, a comissão como promotor fica fora (o cache não tem o cliente dessas
-        vendas) e a página avisa quanto. As opções dos dois filtros vêm em "filtros" (_filtros_comissao)."""
+        vendas) e a página avisa quanto. As opções dos dois filtros vêm em "filtros" (_filtros_comissao). quadros: os
+        liberados para o usuário na configuração da página (None = todos); "quadros" na resposta = os que ele vê
+        (quadros_do_acesso): sem a Comissão dos vendedores, a lista deles vem vazia; sem a Comissão por produto, as linhas
+        vêm sem os produtos e os promotores; sem os Terceirizados e PJ, sem o resumo deles."""
         vendedor, rota = ler_filtros(vendedor, rota)
+        vistos = self.quadros_do_acesso(permitidos, equipes, quadros)
         self._conferir(detalhe=True)
         cache = self.calc.cache
         if cache.sem_comissao:
@@ -1611,7 +1656,8 @@ class Premiacoes:
         cfg = self.config.atual()["comissao"]
         motivos = cfg["motivos_brindes"]
         terceiros = set(cfg["terceirizados"])
-        ver_terceiros = self.ve_terceirizados(permitidos, equipes)
+        ver_terceiros = "terceirizados" in vistos  # já só para quem vê todos os vendedores (quadros_do_acesso)
+        ver_vendedores, ver_produtos = "vendedores" in vistos, "produtos" in vistos
         # O promotor ligado a um terceirizado ou PJ não entra: o total deles soma só a comissão das vendas.
         ligacao = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] not in terceiros}
         fora = {x["promotor"]: x["vendedor"] for x in cfg["promotores"] if x["vendedor"] in terceiros}
@@ -1623,10 +1669,11 @@ class Premiacoes:
         mov_prom = self._movimento_promotores(de, ate, motivos, ligacao)
 
         def do_estado(vid: int) -> str | None:
-            """O estado do vendedor, se ele é das equipes BA e ES do acesso (e não está nos terceirizados e PJ)."""
+            """O estado do vendedor, se ele é das equipes BA e ES do acesso (e não está nos terceirizados e PJ) e o
+            usuário vê o quadro Comissão dos vendedores."""
             estado = regras.grupo_conhecido(vid)
-            if estado in ESTADOS and vid not in terceiros and (equipes is None or estado in equipes) \
-                    and (permitidos is None or vid in permitidos):
+            if ver_vendedores and estado in ESTADOS and vid not in terceiros \
+                    and (equipes is None or estado in equipes) and (permitidos is None or vid in permitidos):
                 return estado
             return None
 
@@ -1644,6 +1691,9 @@ class Premiacoes:
         n_sem_pct = sum(x.pop("_sem_pct") for x in linhas)
         for x in todas:
             x.pop("_sem_pct", None)
+        if not ver_produtos:  # o detalhe de cada linha é o quadro Comissão por produto
+            for x in linhas:
+                x["produtos"], x["promotores"] = [], []
 
         chaves =("vendido", "comissao_vendas", "comissao_promotor", "devolvido", "desc_devolucoes", "brindes",
                   "desc_brindes", "a_pagar", "sem_pct")
@@ -1663,7 +1713,7 @@ class Premiacoes:
             valor = _reais(total["sem_pct"])
             avisos.append(f"R$ {valor} em devoluções e brindes ({n_sem_pct} produto{'s' if n_sem_pct != 1 else ''} "
                           "de algum vendedor) não descontam: o vendedor (ou o promotor) não tem % de comissão para o "
-                          "produto na tabela do ERP. Veja em Comissão por produto.")
+                          "produto na tabela do ERP." + (" Veja em Comissão por produto." if ver_produtos else ""))
         if rota is not None:
             sem_rota = centavos(sum(x["comissao_promotor"] for x in todas if x["id"] in estados))
             if sem_rota >= 0.005:
@@ -1684,6 +1734,7 @@ class Premiacoes:
             "total": total,
             "por_estado": por_estado,
             "terceirizados": terceirizados,
+            "quadros": vistos,
             "filtros": filtros,
             "motivos_brindes": self._nomes_motivos(motivos),
             "sem_brindes": bool(cache.sem_brindes),

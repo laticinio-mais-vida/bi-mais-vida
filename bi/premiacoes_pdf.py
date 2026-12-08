@@ -3,7 +3,9 @@
 - Supervisores: a tabela dos indicadores de cada quadro, com as parcelas e o valor a receber;
 - Comissão: a tabela da comissão de cada vendedor (das vendas e como promotor), com os totais por estado no cabeçalho,
   e, para quem vê todos os vendedores, o resumo por produto dos terceirizados e PJ (um total só, sem desconto). Com
-  os filtros de vendedor e de rota da página, só o que eles mostram, com o filtro no título e no nome do arquivo.
+  os filtros de vendedor e de rota da página, só o que eles mostram, com o filtro no título e no nome do arquivo. Só
+  os quadros da Comissão que a pessoa vê (Premiações › Configurar › Acesso por usuário): sem a Comissão dos
+  vendedores, só o resumo dos terceirizados e PJ.
 Só as tabelas (decisão do usuário): sem a conta passo a passo dos supervisores, as listas de clientes ou o detalhe por
 produto da comissão. As observações da página vão no fim. Os dados vêm prontos de bi/premiacoes.py
 (Premiacoes.calcular), já com o acesso de quem baixa; o PDF não mostra códigos internos do ERP, só nomes.
@@ -63,6 +65,18 @@ def pct_baixo(v: float | None) -> str:
     return "—" if v is None else pct(math.floor(v * 1000 + 1e-6) / 1000)
 
 
+# Os quadros da aba Comissão (bi/premiacoes.py QUADROS_COMISSAO; aquele módulo importa este). Resposta sem "quadros":
+# todos.
+QUADROS = ("vendedores", "produtos", "terceirizados")
+
+
+def titulo(d: dict) -> str:
+    """O título da aba; na Comissão de quem vê só o quadro dos terceirizados e PJ, o deles."""
+    if d["aba"] == "comissao" and "vendedores" not in d.get("quadros", QUADROS):
+        return "Comissão dos terceirizados e PJ"
+    return TITULOS[d["aba"]]
+
+
 def mes_titulo(d: dict) -> str:
     r = d["mes"]["rotulo"]
     return r[:1].upper() + r[1:]
@@ -83,7 +97,7 @@ def nome_arquivo(d: dict, extensao: str = "pdf") -> str:
     """"Comissão dos vendedores - Novembro de 2026 - RUBENS - ES - Rota PS - BAIANAO (SEGUNDA).pdf": o filtro entra no
     nome, sem os caracteres que o Windows não aceita em nome de arquivo."""
     f = re.sub(r'[\\/:*?"<>|]+', "-", filtro(d).replace(" · ", " - "))
-    return f"{TITULOS[d['aba']]} - {mes_titulo(d)}{f' - {f}' if f else ''}.{extensao}"
+    return f"{titulo(d)} - {mes_titulo(d)}{f' - {f}' if f else ''}.{extensao}"
 
 
 def _plural(n: int, um: str, varios: str) -> str:
@@ -98,7 +112,7 @@ def _em_lista(itens: list[str]) -> str:
 def documento(d: dict) -> bytes:
     """O PDF da aba de d (a resposta de Premiacoes.calcular)."""
     fpdf = _importar(PDF)
-    titulo = com_filtro(f"{TITULOS[d['aba']]} · {mes_titulo(d)}", d)
+    nome = com_filtro(f"{titulo(d)} · {mes_titulo(d)}", d)
     gerado = dt.datetime.now()
 
     class Documento(fpdf.FPDF):
@@ -106,7 +120,7 @@ def documento(d: dict) -> bytes:
             self.set_y(-10)
             self.set_font("helvetica", size=7.5)
             self.set_text_color(*CINZA)
-            self.cell(0, 5, _pdf(f"Painel Mais Vida · {titulo} · gerado em {gerado:%d/%m/%Y} às {gerado:%H:%M}"),
+            self.cell(0, 5, _pdf(f"Painel Mais Vida · {nome} · gerado em {gerado:%d/%m/%Y} às {gerado:%H:%M}"),
                       align="L")
             self.set_x(self.l_margin)
             self.cell(0, 5, f"Página {self.page_no()} de {{nb}}", align="R")
@@ -115,7 +129,7 @@ def documento(d: dict) -> bytes:
     doc.core_fonts_encoding = "windows-1252"
     doc.set_margins(12, 12, 12)
     doc.set_auto_page_break(True, margin=14)
-    doc.set_title(_pdf(titulo))
+    doc.set_title(_pdf(nome))
     doc.set_author("Painel Mais Vida")
     doc.set_creator("Painel Mais Vida")
     doc.add_page()
@@ -357,6 +371,13 @@ def rotulo_brindes(motivos: list[dict]) -> str:
 def _comissao(doc, d: dict) -> None:
     brindes = rotulo_brindes(d["motivos_brindes"])
     terc = d.get("terceirizados")
+    if "vendedores" not in d.get("quadros", QUADROS):  # a pessoa vê só o quadro dos terceirizados e PJ
+        _cabecalho(doc, com_filtro(f"Comissão dos terceirizados e PJ · {mes_titulo(d)}", d),
+                   [_situacao(d), "Um total só, por produto: a comissão que o ERP gravou nas vendas a cliente deles, "
+                    "sem desconto de devoluções ou brindes."], ["Vendas: o % gravado no ERP"])
+        if terc:
+            _terceirizados(doc, d, terc)
+        return
     estados = " · ".join(f"{e['estado']}: {_plural(e['vendedores'], 'vendedor', 'vendedores')}, {moeda(e['a_pagar'])}"
                          for e in d.get("por_estado") or [])
     if terc:

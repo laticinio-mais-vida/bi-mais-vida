@@ -127,9 +127,12 @@ function notaMetas(u, f) {
 }
 
 const TITULO_ABA_PREMIACOES = { vendedores: "Vendedores", supervisores: "Supervisores", comissao: "Comissão" };
+// Os quadros da aba Comissão (bi/premiacoes.py QUADROS_COMISSAO); sem a escolha salva, os três.
+const QUADROS_COMISSAO = { vendedores: "Comissão dos vendedores", produtos: "Comissão por produto", terceirizados: "Terceirizados e PJ" };
 
-// A nota de Premiações: as abas e os quadros de supervisor escolhidos em Premiações › Configurar e o que some por causa
-// dos vendedores do acesso (o quadro de um supervisor soma a carteira inteira do estado dele).
+// A nota de Premiações: as abas, os quadros de supervisor e os da Comissão escolhidos em Premiações › Configurar e o que
+// some por causa dos vendedores do acesso (o quadro de um supervisor soma a carteira inteira do estado dele; o dos
+// terceirizados e PJ, todos os vendedores).
 function notaPremiacoes(u, f) {
   if (!u) return { pagina: "premiacoes", aviso: true, texto: "depois de criar o acesso, escolha as abas em Premiações › Configurar; até isso, a página fica vazia para ela" };
   const link = `#/config-premiacoes?u=${encodeURIComponent(u.login)}`;
@@ -140,11 +143,17 @@ function notaPremiacoes(u, f) {
   const estados = !e || e.modo === "alguns" ? new Set() : e.modo === "todos" ? null : new Set(e.equipes);
   const quadros = (dados.supervisores_premiacoes || [])
     .filter((s) => (p.supervisores || []).includes(s.id) && (estados === null || estados.has(s.estado)));
-  const vistas = abas.filter((a) => a !== "supervisores" || quadros.length);
-  if (!vistas.length) return { pagina: "premiacoes", aviso: true, link, texto: "os quadros de supervisor escolhidos ficam fora dos vendedores do acesso: a página fica vazia para ela" };
+  const marcados = p.comissao ?? Object.keys(QUADROS_COMISSAO);
+  const daComissao = Object.keys(QUADROS_COMISSAO).filter((q) => marcados.includes(q)
+    && (q !== "terceirizados" || estados === null) && (q !== "produtos" || marcados.includes("vendedores")));
+  const vistas = abas.filter((a) => (a !== "supervisores" || quadros.length) && (a !== "comissao" || daComissao.length));
+  if (!vistas.length) return { pagina: "premiacoes", aviso: true, link, texto: "os quadros escolhidos ficam fora dos vendedores do acesso: a página fica vazia para ela" };
   const sups = vistas.includes("supervisores") ? ` (${quadros.length === 1 ? "o quadro" : "os quadros"} de ${emLista(quadros.map((s) => s.nome))})` : "";
-  const fora = abas.includes("supervisores") && !vistas.includes("supervisores") ? "; Supervisores não aparece (soma a carteira inteira do estado)" : "";
-  return { pagina: "premiacoes", link, texto: `${vistas.length === 1 ? "aba" : "abas"} ${emLista(vistas.map((a) => TITULO_ABA_PREMIACOES[a]))}${sups}${fora}` };
+  const com = vistas.includes("comissao") && daComissao.length < Object.keys(QUADROS_COMISSAO).length
+    ? `; na Comissão, só ${emLista(daComissao.map((q) => QUADROS_COMISSAO[q]))}` : "";
+  const fora = (abas.includes("supervisores") && !vistas.includes("supervisores") ? "; Supervisores não aparece (soma a carteira inteira do estado)" : "")
+    + (abas.includes("comissao") && !vistas.includes("comissao") ? "; Comissão não aparece (o quadro Terceirizados e PJ soma todos os vendedores)" : "");
+  return { pagina: "premiacoes", link, texto: `${vistas.length === 1 ? "aba" : "abas"} ${emLista(vistas.map((a) => TITULO_ABA_PREMIACOES[a]))}${sups}${com}${fora}` };
 }
 
 // A nota do Manejo da Base: se a pessoa pode justificar os clientes (marcado em Manejo da Base › Configurar) ou só

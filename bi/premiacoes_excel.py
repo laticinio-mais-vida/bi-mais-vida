@@ -7,6 +7,8 @@ Os valores vão como números (R$, % e quantidades com formato), com filtro no c
 nomes. Os descontos saem positivos, na coluna "Desconto"; o A pagar e o Líquido já os tiram. Os dados vêm prontos de
 bi/premiacoes.py (Premiacoes.calcular), já com o acesso de quem baixa e com os filtros de vendedor e de rota da página
 (o filtro vai no título de cada planilha e no nome do arquivo; com um terceirizado ou PJ escolhido, só a planilha deles).
+Só os quadros da Comissão que a pessoa vê (Premiações › Configurar › Acesso por usuário): a planilha Comissão é a
+Comissão dos vendedores; Por produto e Como promotor, a Comissão por produto; Terceirizados e PJ, o quadro deles.
 """
 from __future__ import annotations
 
@@ -15,8 +17,8 @@ import math
 
 from .arquivos import EXCEL, _importar
 from . import premiacoes_pdf
-from .premiacoes_pdf import (TITULOS, _em_lista, _plural, _situacao, com_filtro, filtro, mes_titulo, moeda,
-                             rotulo_brindes)
+from .premiacoes_pdf import (QUADROS, _em_lista, _plural, _situacao, com_filtro, filtro, mes_titulo, moeda,
+                             rotulo_brindes, titulo)
 
 FORMATOS = {"reais": '"R$" #,##0.00;-"R$" #,##0.00', "pct": "0.00%", "casas": "#,##0.00", "inteiro": "#,##0"}
 # Colunas: (título, largura, formato). Formato "texto", "centro", um de FORMATOS ou "qtd" (kg ou un pela unidade da linha).
@@ -52,12 +54,13 @@ def documento(d: dict) -> bytes:
     xlsxwriter = _importar(EXCEL)
     saida = io.BytesIO()
     wb = xlsxwriter.Workbook(saida, {"in_memory": True})
-    titulo = com_filtro(f"{TITULOS['comissao']} · {mes_titulo(d)}", d)
-    wb.set_properties({"title": titulo, "author": "Painel Mais Vida"})
+    wb.set_properties({"title": com_filtro(f"{titulo(d)} · {mes_titulo(d)}", d), "author": "Painel Mais Vida"})
     e = _Estilos(wb)
-    if not (d.get("filtros") or {}).get("terceirizado"):  # com um terceirizado ou PJ escolhido, só a deles
+    quadros = d.get("quadros", QUADROS)
+    # Com um terceirizado ou PJ escolhido, só a planilha deles.
+    if "vendedores" in quadros and not (d.get("filtros") or {}).get("terceirizado"):
         _comissao(wb, e, d)
-    if d["vendedores"]:
+    if d["vendedores"] and "produtos" in quadros:
         _produtos(wb, e, d)
         if any(v.get("promotores") for v in d["vendedores"]):
             _promotores(wb, e, d)

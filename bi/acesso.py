@@ -58,7 +58,8 @@ participantes), as subtarefas em que ele era o responsável, os avisos dele e as
 campanhas que ele criou na Gestão ficam.
 
 Notas técnicas: tabela usuarios no PostgreSQL (bi/migracoes/002_usuarios.sql); escopo, os vendedores do acesso
-(migração 040); coluna premiacoes (041); coluna manejo (044); chaves_api (039; docs/api_publica.md).
+(migração 040); coluna premiacoes (041; a chave "comissao", os quadros da aba Comissão, veio depois sem migração:
+sem ela, os três); coluna manejo (044); chaves_api (039; docs/api_publica.md).
 - Senha: PBKDF2-SHA256 com sal próprio; o banco nunca guarda a senha em si. O login que não existe demora o mesmo
   para responder, para a resposta não revelar quais logins existem.
 - Sessão: cookie assinado (HMAC, com o segredo da tabela parametros) com o id do usuário, a validade e o contador de
@@ -220,8 +221,9 @@ def _com_pagina(u: dict, pagina: str, ve: bool) -> list[str]:
 
 def publico(u: dict) -> dict:
     """O que a página pode ver de um usuário (sem a senha nem o contador de sessão). escopo: os vendedores do acesso
-    (None: administrador, ou visualizador ainda sem vendedores escolhidos). premiacoes: as abas e os supervisores da
-    página Premiações (None: administrador, ou visualizador ainda sem nada escolhido). manejo: se a pessoa pode
+    (None: administrador, ou visualizador ainda sem vendedores escolhidos). premiacoes: as abas, os supervisores e os
+    quadros da Comissão ("comissao"; sem a chave, os três) da página Premiações (None: administrador, ou visualizador
+    ainda sem nada escolhido). manejo: se a pessoa pode
     justificar no Manejo da Base (None: administrador, ou visualizador que só consulta)."""
     admin = u["papel"] == "admin"
     return {
@@ -500,10 +502,13 @@ class Usuarios:
                           [visoes, paginas, id_])
 
     def definir_premiacoes(self, mudancas: dict, con=None) -> None:
-        """Pela configuração da página Premiações: {login: {"ve": bool, "abas": [ids], "supervisores": [ids]}}, as abas e
-        os quadros de supervisor que a pessoa vê (os vendedores dentro deles são os do acesso, da tela Usuários). Sem a
-        aba Supervisores, a lista de supervisores fica vazia. Confere tudo antes de gravar, para não salvar só metade."""
-        from .premiacoes import ABAS, SUPERVISORES  # só aqui: o módulo das premiações traz o cache junto
+        """Pela configuração da página Premiações: {login: {"ve": bool, "abas": [ids], "supervisores": [ids],
+        "comissao": [ids]}}, as abas, os quadros de supervisor e os quadros da aba Comissão que a pessoa vê (os vendedores
+        dentro deles são os do acesso, da tela Usuários). Sem a aba Supervisores, a lista de supervisores fica vazia; sem
+        a aba Comissão, a dos quadros dela também; a Comissão por produto só fica junto da Comissão dos vendedores. Sem
+        "comissao" no pedido, ficam os quadros que a pessoa já tinha (nenhum: os três). Confere tudo antes de gravar,
+        para não salvar só metade."""
+        from .premiacoes import ABAS, QUADROS_COMISSAO, SUPERVISORES  # só aqui: o módulo traz o cache junto
 
         if not isinstance(mudancas, dict):
             raise ValueError("mande o acesso de cada pessoa pelo login")
@@ -522,14 +527,24 @@ class Usuarios:
                     raise ValueError(f"aba das Premiações inválida para {u['nome']}")
                 if not isinstance(supervisores, list) or any(s not in SUPERVISORES for s in supervisores):
                     raise ValueError(f"supervisor inválido para {u['nome']}")
+                antes = (u.get("premiacoes") or {}).get("comissao")
+                quadros = m["comissao"] if "comissao" in m else (antes or QUADROS_COMISSAO)
+                if not isinstance(quadros, (list, tuple)) or any(q not in QUADROS_COMISSAO for q in quadros):
+                    raise ValueError(f"quadro da Comissão inválido para {u['nome']}")
                 abas = [a for a in ABAS if a in abas]
                 supervisores = [s for s in SUPERVISORES if s in supervisores] if "supervisores" in abas else []
+                quadros = [q for q in QUADROS_COMISSAO if q in quadros] if "comissao" in abas else []
+                if "vendedores" not in quadros:  # o detalhe por produto é de uma linha da tabela dos vendedores
+                    quadros = [q for q in quadros if q != "produtos"]
                 paginas = _com_pagina(u, "premiacoes", bool(m["ve"])) if "ve" in m else _paginas_de(u)
                 if "premiacoes" in paginas and not abas:
                     raise ValueError(f"marque ao menos uma aba das Premiações para {u['nome']}, ou desligue a página")
                 if "premiacoes" in paginas and "supervisores" in abas and not supervisores:
                     raise ValueError(f"marque ao menos um supervisor para {u['nome']}, ou tire a aba Supervisores")
-                novos[u["id"]] = [json.dumps({"abas": abas, "supervisores": supervisores}), paginas]
+                if "premiacoes" in paginas and "comissao" in abas and not quadros:
+                    raise ValueError(f"marque ao menos um quadro da Comissão para {u['nome']}, ou tire a aba Comissão")
+                novos[u["id"]] = [json.dumps({"abas": abas, "supervisores": supervisores, "comissao": quadros}),
+                                  paginas]
             for id_, (acesso, paginas) in novos.items():
                 c.execute("UPDATE usuarios SET premiacoes = %s::jsonb, paginas = %s::text[] WHERE id = %s",
                           [acesso, paginas, id_])
@@ -627,6 +642,15 @@ def premiacoes_permitidas(usuario: dict) -> tuple[list[str] | None, list[str] | 
         return None, None
     p = usuario.get("premiacoes") or {}
     return list(p.get("abas") or []), list(p.get("supervisores") or [])
+
+
+def quadros_comissao_permitidos(usuario: dict) -> list[str] | None:
+    """Os quadros da aba Comissão (bi/premiacoes.py QUADROS_COMISSAO) liberados na configuração da página. None = todos:
+    o administrador e quem tem o acesso salvo antes dos quadros existirem (sem a chave "comissao")."""
+    if eh_admin(usuario):
+        return None
+    quadros = (usuario.get("premiacoes") or {}).get("comissao")
+    return list(quadros) if isinstance(quadros, list) else None
 
 
 def pode_justificar(usuario: dict) -> bool:
