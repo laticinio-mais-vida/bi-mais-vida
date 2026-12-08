@@ -182,13 +182,15 @@ Franquelin R13. Entram mesmo se marcados "Oculto" nas Metas; quem está na lista
 - Quem vê: só quem vê todos os vendedores, porque o resumo soma todos eles. Quem é do supervisor TERCEIROS no ERP,
   vende no mês e não está na lista nem nas equipes BA e ES gera um aviso.
 
-Comissão — filtros de vendedor e de rota (dez/2026): a aba pode ser recortada por um vendedor e por uma rota; o PDF e o
-Excel saem com os mesmos filtros (no título e no nome do arquivo).
-- Vendedor: só a linha dele, igual à da tabela completa. Um terceirizado ou PJ escolhido mostra só o resumo por produto
-  dele (e só para quem vê os terceirizados). A lista tem quem tem linha no mês e os terceirizados e PJ que venderam.
+Comissão — filtros de vendedor e de rota (dez/2026): a aba pode ser recortada por vendedores e por rotas (um ou vários
+de cada; vários = qualquer um deles); o PDF e o Excel saem com os mesmos filtros (no título e no nome do arquivo; com
+três ou mais vendedores, ou duas ou mais rotas, o título diz quantos e o arquivo lista os nomes).
+- Vendedores: só as linhas deles, iguais às da tabela completa (os totais somam só eles). Terceirizados e PJ escolhidos
+  entram no resumo por produto, que soma só eles (e só para quem vê os terceirizados); só eles escolhidos, a aba mostra só
+  esse resumo. A lista tem quem tem linha no mês e os terceirizados e PJ que venderam.
 - Rota = a área do cliente no cadastro de HOJE (clientes_detalhes); cliente sem área = "Sem rota no cadastro". Quem
   mudou de rota conta na de agora, também nos meses que passaram. Entram só as vendas, devoluções e brindes dos clientes
-  da rota, pelas mesmas regras de cima.
+  das rotas escolhidas, pelas mesmas regras de cima (cada cliente está numa rota só: as rotas somam sem repetir).
 - Comissão das vendas na rota: a comissão gravada vem por dia, vendedor e produto, sem o cliente. Ela é repartida entre
   os clientes daquele dia, vendedor e produto na proporção do valor de cada um. É exata quando o % do vendedor para o
   produto não mudou no meio do dia (nota de decisão: conferido no ERP em 2026-12-08, de jan/24 a nov/26 isso aconteceu
@@ -749,24 +751,38 @@ def _reais(v: float) -> str:
     return f"{v:,.2f}".replace(",", "§").replace(".", ",").replace("§", ".")
 
 
-def ler_filtros(vendedor, rota) -> tuple[int | None, int | str | None]:
-    """Os filtros da aba Comissão como vêm da página: o código do vendedor e o da rota (a área do cliente; "sem" = sem
-    área no cadastro). Vazio = todos. Valor que não é código -> ValueError."""
-    v = r = None
-    if vendedor not in (None, ""):
+def _partes_filtro(valor) -> list[str]:
+    """Os valores de um filtro: uma lista, ou um texto com os códigos separados por vírgula ("124,98")."""
+    if valor is None:
+        return []
+    partes = [str(x) for x in valor] if isinstance(valor, (list, tuple, set)) else str(valor).split(",")
+    return [x.strip() for x in partes if x.strip()]
+
+
+def ler_filtros(vendedor, rota) -> tuple[list[int] | None, list[int | str] | None]:
+    """Os filtros da aba Comissão como vêm da página: os códigos dos vendedores e os das rotas (a área do cliente; "sem" =
+    sem área no cadastro), um ou vários (separados por vírgula, ou numa lista). Vazio = todos (None). Valor que não é
+    código -> ValueError. Devolve as listas sem repetição e em ordem (o "sem" no fim das rotas)."""
+    try:
+        vendedores = sorted({int(x) for x in _partes_filtro(vendedor)})
+    except ValueError:
+        raise ValueError("vendedor inválido no filtro") from None
+    rotas, sem = set(), False
+    for x in _partes_filtro(rota):
+        if x == SEM_ROTA:
+            sem = True
+            continue
         try:
-            v = int(vendedor)
-        except (TypeError, ValueError):
-            raise ValueError("vendedor inválido no filtro") from None
-    if rota not in (None, ""):
-        if str(rota) == SEM_ROTA:
-            r = SEM_ROTA
-        else:
-            try:
-                r = int(rota)
-            except (TypeError, ValueError):
-                raise ValueError("rota inválida no filtro") from None
-    return v, r
+            rotas.add(int(x))
+        except ValueError:
+            raise ValueError("rota inválida no filtro") from None
+    rotas = sorted(rotas) + ([SEM_ROTA] if sem else [])
+    return vendedores or None, rotas or None
+
+
+def _resumo_nomes(nomes: list[str], plural: str, ate: int = 2) -> str:
+    """Para os títulos: até `ate` nomes por extenso; mais que isso, quantos são ("4 vendedores")."""
+    return " e ".join(nomes) if len(nomes) <= ate else f"{len(nomes)} {plural}"
 
 
 # --- a página -----------------------------------------------------------------------------
@@ -1284,12 +1300,16 @@ class Premiacoes:
     # --- comissão ----------------------------------------------------------------------------
     @staticmethod
     def _rota_sql(rota) -> tuple[str, str, list]:
-        """Para as consultas das tabelas por cliente (com o apelido i): o LEFT JOIN do cadastro do cliente, a condição da
-        rota e os parâmetros dela. Sem rota, nada a juntar. "sem" = cliente sem área no cadastro (ou sem cadastro)."""
+        """Para as consultas das tabelas por cliente (com o apelido i): o LEFT JOIN do cadastro do cliente, a condição das
+        rotas (uma ou uma lista: o cliente de qualquer uma delas) e os parâmetros dela. Sem rota, nada a juntar. "sem" =
+        cliente sem área no cadastro (ou sem cadastro)."""
         if rota is None:
             return "", "TRUE", []
-        junta = " LEFT JOIN clientes_detalhes d ON d.id = i.id_cliente"
-        return (junta, "d.id_area IS NULL", []) if rota == SEM_ROTA else (junta, "d.id_area = ?", [rota])
+        rotas = list(rota) if isinstance(rota, (list, tuple, set)) else [rota]
+        areas = [r for r in rotas if r != SEM_ROTA]
+        partes = ([f"d.id_area IN ({','.join('?' * len(areas))})"] if areas else []) \
+            + (["d.id_area IS NULL"] if SEM_ROTA in rotas else [])
+        return " LEFT JOIN clientes_detalhes d ON d.id = i.id_cliente", f"({' OR '.join(partes)})", areas
 
     def _vendas_rota(self, de: dt.date, ate: dt.date, rota, ids: list[int] | None = None) -> list[tuple]:
         """[(vendedor, produto, vendido, comissão, quantidade)] das vendas não canceladas a cliente da rota no mês (ids:
@@ -1571,14 +1591,16 @@ class Premiacoes:
         return linhas
 
     def _filtros_comissao(self, de: dt.date, ate: dt.date, todas: list[dict], do_acesso: dict[int, str],
-                          terc_ver: list[int], motivos: list[int], vendedor: int | None, rota,
-                          vendedor_valido) -> dict:
+                          terc_ver: list[int], motivos: list[int], vendedores_escolhidos: list[int] | None,
+                          rotas_escolhidas: list | None, vendedor_valido) -> dict:
         """As opções dos filtros da aba Comissão no mês, sem os filtros: os vendedores com linha na tabela (todas) e os
         terceirizados e PJ que venderam a cliente (terc_ver: os que o usuário vê); as rotas (a área do cliente no cadastro
         de hoje) com venda, devolução ou brinde dos motivos desses vendedores (dos terceirizados, só venda), cada uma com
-        quem tem movimento nela, para a página recortar uma lista pela outra. O vendedor ou a rota escolhidos sem
+        quem tem movimento nela, para a página recortar uma lista pela outra. Os vendedores e as rotas escolhidos sem
         movimento no mês entram também, para a página mostrar o que foi escolhido; vendedor fora do acesso
-        (vendedor_valido) ou rota que não existe -> ValueError. rotulo: o que foi escolhido, para os títulos."""
+        (vendedor_valido) ou rota que não existe -> ValueError. rotulo: o que foi escolhido, para os títulos (com três ou
+        mais vendedores ou duas ou mais rotas, que têm nomes longos, quantos); escolhidos: os nomes de todos, para o PDF, o
+        Excel e a imagem da tabela."""
         cache = self.calc.cache
         nomes = self.nomes()
         por_rota: dict = {}
@@ -1605,28 +1627,33 @@ class Premiacoes:
         vendedores = [{"id": x["id"], "nome": x["nome"], "estado": x["estado"], "terceirizado": False} for x in todas]
         vendedores += sorted(({"id": v, "nome": nomes.get(v) or f"Vendedor {v}", "estado": None, "terceirizado": True}
                               for v in terc_ver if v in venderam), key=lambda x: x["nome"].upper())
-        if vendedor is not None and all(x["id"] != vendedor for x in vendedores):
-            estado = vendedor_valido(vendedor)
-            if not estado:
-                raise ValueError("o vendedor escolhido não está na aba Comissão do seu acesso")
-            vendedores.append({"id": vendedor, "nome": nomes.get(vendedor) or f"Vendedor {vendedor}",
-                               "estado": None if vendedor in terc else estado, "terceirizado": vendedor in terc})
+        for vendedor in vendedores_escolhidos or ():
+            if all(x["id"] != vendedor for x in vendedores):
+                estado = vendedor_valido(vendedor)
+                if not estado:
+                    raise ValueError("um vendedor escolhido não está na aba Comissão do seu acesso")
+                vendedores.append({"id": vendedor, "nome": nomes.get(vendedor) or f"Vendedor {vendedor}",
+                                   "estado": None if vendedor in terc else estado, "terceirizado": vendedor in terc})
         nomes_area = {a: _limpar(n) for a, n in cache.consulta(
             "SELECT id_area, MAX(area) FROM clientes_detalhes WHERE id_area IS NOT NULL GROUP BY 1")}
-        if rota is not None and rota not in por_rota:
-            if rota != SEM_ROTA and rota not in nomes_area:
-                raise ValueError("a rota escolhida não existe no cadastro dos clientes")
-            por_rota[rota] = set()
+        for rota in rotas_escolhidas or ():
+            if rota not in por_rota:
+                if rota != SEM_ROTA and rota not in nomes_area:
+                    raise ValueError("uma rota escolhida não existe no cadastro dos clientes")
+                por_rota[rota] = set()
         rotas = sorted(({"id": a, "nome": NOME_SEM_ROTA if a == SEM_ROTA else nomes_area.get(a) or "Rota sem nome",
                          "vendedores": sorted(vs)} for a, vs in por_rota.items()),
                        key=lambda r: (r["id"] == SEM_ROTA, r["nome"].upper()))
-        partes = []
-        if vendedor is not None:
-            partes.append(next(x["nome"] for x in vendedores if x["id"] == vendedor))
-        if rota is not None:
-            nome = next(r["nome"] for r in rotas if r["id"] == rota)
-            partes.append(nome if rota == SEM_ROTA else f"Rota {nome}")
-        return {"vendedor": vendedor, "rota": rota, "terceirizado": vendedor in terc, "rotulo": " · ".join(partes),
+        # Os nomes escolhidos, na ordem das listas; no título, a rota com "Rota" na frente (menos a "Sem rota no cadastro").
+        nomes_v = [x["nome"] for x in vendedores if x["id"] in (vendedores_escolhidos or ())]
+        rotas_r = [r for r in rotas if r["id"] in (rotas_escolhidas or ())]
+        nomes_r = [r["nome"] for r in rotas_r]
+        titulo_r = [r["nome"] if r["id"] == SEM_ROTA else f"Rota {r['nome']}" for r in rotas_r]
+        partes = ([_resumo_nomes(nomes_v, "vendedores")] if nomes_v else []) \
+            + ([_resumo_nomes(titulo_r, "rotas", ate=1)] if titulo_r else [])
+        return {"vendedor": vendedores_escolhidos, "rota": rotas_escolhidas,
+                "terceirizado": bool(vendedores_escolhidos) and all(v in terc for v in vendedores_escolhidos),
+                "rotulo": " · ".join(partes), "escolhidos": {"vendedores": nomes_v, "rotas": nomes_r},
                 "vendedores": vendedores, "rotas": rotas}
 
     def comissao(self, mes: str | None = None, permitidos: set[int] | None = None,
@@ -1637,13 +1664,14 @@ class Premiacoes:
         e os brindes escolhidos × o % de hoje da tabela (do vendedor ou do promotor) para o produto. Os terceirizados e PJ
         (lista em Configurar) saem dessa lista e vão num resumo por produto à parte, só para quem vê todos os vendedores.
         abas: as que o usuário vê (None = abas_do_acesso só pelos vendedores). vendedor/rota: os filtros da página
-        (ler_filtros): só a linha de um vendedor (de um terceirizado ou PJ, só o resumo dele) e só os clientes de uma rota
-        (a área do cadastro de hoje). Com rota, a comissão como promotor fica fora (o cache não tem o cliente dessas
-        vendas) e a página avisa quanto. As opções dos dois filtros vêm em "filtros" (_filtros_comissao). quadros: os
+        (ler_filtros; um ou vários de cada): só as linhas desses vendedores (os terceirizados e PJ escolhidos, no resumo
+        deles, que soma só eles) e só os clientes dessas rotas (a área do cadastro de hoje). Com rota, a comissão como
+        promotor fica fora (o cache não tem o cliente dessas vendas) e a página avisa quanto. As opções dos dois filtros vêm em "filtros" (_filtros_comissao). quadros: os
         liberados para o usuário na configuração da página (None = todos); "quadros" na resposta = os que ele vê
         (quadros_do_acesso): sem a Comissão dos vendedores, a lista deles vem vazia; sem a Comissão por produto, as linhas
         vêm sem os produtos e os promotores; sem os Terceirizados e PJ, sem o resumo deles."""
-        vendedor, rota = ler_filtros(vendedor, rota)
+        vendedores, rotas = ler_filtros(vendedor, rota)
+        escolhidos = None if vendedores is None else set(vendedores)
         vistos = self.quadros_do_acesso(permitidos, equipes, quadros)
         self._conferir(detalhe=True)
         cache = self.calc.cache
@@ -1680,13 +1708,13 @@ class Premiacoes:
         do_acesso = {vid: e for vid in sorted(set(mov) | set(mov_prom)) if (e := do_estado(vid))}
         todas = self._linhas_comissao(do_acesso, mov, mov_prom, pcts, pcts_prom)
         terc_ver = sorted(terceiros) if ver_terceiros else []
-        filtros = self._filtros_comissao(de, ate, todas, do_acesso, terc_ver, motivos, vendedor, rota,
+        filtros = self._filtros_comissao(de, ate, todas, do_acesso, terc_ver, motivos, vendedores, rotas,
                                          lambda v: "TERC" if v in terc_ver else do_estado(v))
-        estados = {v: e for v, e in do_acesso.items() if vendedor is None or v == vendedor}
-        if rota is None:
-            linhas = [x for x in todas if vendedor is None or x["id"] == vendedor]
-        else:  # só os clientes da rota; sem a comissão como promotor (o cache não tem o cliente dessas vendas)
-            linhas = self._linhas_comissao(estados, self._movimento_comissao(de, ate, motivos, rota), {}, pcts,
+        estados = {v: e for v, e in do_acesso.items() if escolhidos is None or v in escolhidos}
+        if rotas is None:
+            linhas = [x for x in todas if escolhidos is None or x["id"] in escolhidos]
+        else:  # só os clientes das rotas; sem a comissão como promotor (o cache não tem o cliente dessas vendas)
+            linhas = self._linhas_comissao(estados, self._movimento_comissao(de, ate, motivos, rotas), {}, pcts,
                                            pcts_prom)
         n_sem_pct = sum(x.pop("_sem_pct") for x in linhas)
         for x in todas:
@@ -1714,19 +1742,22 @@ class Premiacoes:
             avisos.append(f"R$ {valor} em devoluções e brindes ({n_sem_pct} produto{'s' if n_sem_pct != 1 else ''} "
                           "de algum vendedor) não descontam: o vendedor (ou o promotor) não tem % de comissão para o "
                           "produto na tabela do ERP." + (" Veja em Comissão por produto." if ver_produtos else ""))
-        if rota is not None:
+        if rotas is not None:
             sem_rota = centavos(sum(x["comissao_promotor"] for x in todas if x["id"] in estados))
             if sem_rota >= 0.005:
-                de_quem = "" if vendedor is None else " de " + next(
-                    x["nome"] for x in filtros["vendedores"] if x["id"] == vendedor)
-                avisos.append(f"Com uma rota escolhida, a comissão como promotor fica fora (R$ {_reais(sem_rota)} em "
+                # de quem é: dos vendedores escolhidos (só os com comissão de promotor no mês)
+                quem = [x["nome"] for x in todas if x["id"] in estados and x["comissao_promotor"]]
+                de_quem = "" if escolhidos is None else " de " + (_em_lista(quem) if len(quem) <= 3
+                                                                  else f"{len(quem)} dos vendedores escolhidos")
+                avisos.append(f"Com rota no filtro, a comissão como promotor fica fora (R$ {_reais(sem_rota)} em "
                               f"{rotulo_mes(i)}{de_quem}): o painel não recebe o cliente das vendas com promotor, então "
-                              "não dá para saber a rota delas. Sem a rota, ela aparece na coluna Como promotor.")
+                              "não dá para saber a rota delas. Sem rota no filtro, ela aparece na coluna Como promotor.")
         terceirizados = None
-        if terc_ver and (vendedor is None or vendedor in terceiros):
-            terceirizados = self._terceirizados(de, ate, terc_ver if vendedor is None else [vendedor], rota)
+        terc_escolhidos = [v for v in terc_ver if escolhidos is None or v in escolhidos]
+        if terc_escolhidos:  # os terceirizados e PJ do filtro (sem filtro de vendedor, todos)
+            terceirizados = self._terceirizados(de, ate, terc_escolhidos, rotas)
             avisos += terceirizados.pop("avisos")
-        if ver_terceiros and vendedor is None and rota is None:  # avisos da lista inteira: só sem filtro
+        if ver_terceiros and vendedores is None and rotas is None:  # avisos da lista inteira: só sem filtro
             avisos += self._avisos_terceirizados(i, regras, terceiros, fora, mov)
         return {
             **self._base("comissao", i, meses, abas if abas is not None else self.abas_do_acesso(permitidos, equipes)),

@@ -1363,8 +1363,8 @@ class Manipulador(BaseHTTPRequestHandler):
                     return self._erro("seu acesso não inclui a página Premiações", HTTPStatus.FORBIDDEN)
                 # aba=vendedores|supervisores|comissao (vazio = a primeira do acesso)&mes=2026-10 (vazio = o mês dos
                 # dados). As abas, os supervisores e os quadros da Comissão da pessoa vêm da configuração da página; os
-                # vendedores, de Usuários. Na Comissão, os filtros vendedor=124 e rota=166 (a área do cliente; "sem" =
-                # sem área), também no PDF e no Excel.
+                # vendedores, de Usuários. Na Comissão, os filtros vendedor=124,141 e rota=166,sem (um ou vários de cada;
+                # a rota é a área do cliente, "sem" = sem área), também no PDF e no Excel.
                 acesso = (q.get("aba"), q.get("mes"), *escopo_vendedores(usuario), *premiacoes_permitidas(usuario))
                 filtros = {"vendedor": q.get("vendedor"), "rota": q.get("rota"),
                            "quadros": quadros_comissao_permitidos(usuario)}

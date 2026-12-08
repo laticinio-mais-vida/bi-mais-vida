@@ -6,7 +6,7 @@
 Os valores vão como números (R$, % e quantidades com formato), com filtro no cabeçalho, e sem códigos internos do ERP: só
 nomes. Os descontos saem positivos, na coluna "Desconto"; o A pagar e o Líquido já os tiram. Os dados vêm prontos de
 bi/premiacoes.py (Premiacoes.calcular), já com o acesso de quem baixa e com os filtros de vendedor e de rota da página
-(o filtro vai no título de cada planilha e no nome do arquivo; com um terceirizado ou PJ escolhido, só a planilha deles).
+(o filtro vai no título de cada planilha e no nome do arquivo; com só terceirizados e PJ escolhidos, só a planilha deles).
 Só os quadros da Comissão que a pessoa vê (Premiações › Configurar › Acesso por usuário): a planilha Comissão é a
 Comissão dos vendedores; Por produto e Como promotor, a Comissão por produto; Terceirizados e PJ, o quadro deles.
 """
@@ -17,8 +17,8 @@ import math
 
 from .arquivos import EXCEL, _importar
 from . import premiacoes_pdf
-from .premiacoes_pdf import (QUADROS, _em_lista, _plural, _situacao, com_filtro, filtro, mes_titulo, moeda,
-                             rotulo_brindes, titulo)
+from .premiacoes_pdf import (QUADROS, _em_lista, _plural, _situacao, com_filtro, filtro, linhas_filtro, mes_titulo,
+                             moeda, rotulo_brindes, titulo)
 
 FORMATOS = {"reais": '"R$" #,##0.00;-"R$" #,##0.00', "pct": "0.00%", "casas": "#,##0.00", "inteiro": "#,##0"}
 # Colunas: (título, largura, formato). Formato "texto", "centro", um de FORMATOS ou "qtd" (kg ou un pela unidade da linha).
@@ -171,8 +171,7 @@ def _comissao(wb, e: _Estilos, d: dict) -> None:
             f"A comissão das vendas a clientes e a de promotor (o % gravado no ERP), menos as devoluções e os brindes "
             f"{brindes} (× o % de hoje da tabela do ERP). Só as equipes BA e ES"
             + ("; os terceirizados e PJ vão num total à parte." if terc else "."),
-            *(["Só os clientes da rota (a área do cadastro de hoje); a comissão como promotor fica fora."]
-              if (d.get("filtros") or {}).get("rota") is not None else []),
+            *linhas_filtro(d),
             *([" · ".join(estados)] if estados else [])]
     linhas = [[v["nome"], v["estado"], v["vendido"], v["comissao_vendas"], v["pct"],
                None if sem_promotor else v.get("comissao_promotor"), v["devolvido"], v["desc_devolucoes"],
@@ -240,7 +239,7 @@ def _terceirizados(wb, e: _Estilos, d: dict, terc: dict) -> None:
                "Um total só, por produto: a comissão que o ERP gravou nas vendas a cliente deles, sem desconto de "
                "devoluções ou brindes; a devolvida (pela data da nota) só entra na comissão por unidade = comissão ÷ "
                "(quantidade − devolvida).",
-               f"Entram: {_em_lista(nomes) or 'ninguém (escolha em Configurar)'}."],
+               f"Entram: {_em_lista(nomes) or 'ninguém (escolha em Configurar)'}.", *linhas_filtro(d, promotor=False)],
               COL_TERCEIRIZADOS, linhas,
               [f"Total ({_plural(t['produtos'], 'produto', 'produtos')})", "", None, t["vendido"], None, None,
                t["comissao"], None],

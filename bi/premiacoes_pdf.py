@@ -3,7 +3,9 @@
 - Supervisores: a tabela dos indicadores de cada quadro, com as parcelas e o valor a receber;
 - Comissão: a tabela da comissão de cada vendedor (das vendas e como promotor), com os totais por estado no cabeçalho,
   e, para quem vê todos os vendedores, o resumo por produto dos terceirizados e PJ (um total só, sem desconto). Com
-  os filtros de vendedor e de rota da página, só o que eles mostram, com o filtro no título e no nome do arquivo. Só
+  os filtros de vendedor e de rota da página (um ou vários de cada), só o que eles mostram, com o filtro no título e no
+  nome do arquivo (com três ou mais vendedores, ou duas ou mais rotas, quantos; os nomes vão numa linha embaixo do
+  título). Só
   os quadros da Comissão que a pessoa vê (Premiações › Configurar › Acesso por usuário): sem a Comissão dos
   vendedores, só o resumo dos terceirizados e PJ.
 Só as tabelas (decisão do usuário): sem a conta passo a passo dos supervisores, as listas de clientes ou o detalhe por
@@ -91,6 +93,25 @@ def com_filtro(texto: str, d: dict) -> str:
     """O título com o filtro no fim: "Comissão dos vendedores · Novembro de 2026 · RUBENS - ES"."""
     f = filtro(d)
     return f"{texto} · {f}" if f else texto
+
+
+def linhas_filtro(d: dict, promotor: bool = True) -> list[str]:
+    """As linhas de informação do filtro da Comissão (PDF e Excel): os nomes escolhidos quando o título só diz quantos são
+    (três ou mais vendedores; duas ou mais rotas) e, com rota no filtro, de onde vêm os clientes (e que a comissão como
+    promotor fica fora)."""
+    f = (d.get("filtros") or {}) if d.get("aba") == "comissao" else {}
+    nomes = f.get("escolhidos") or {}
+    linhas = []
+    if len(nomes.get("vendedores") or []) > 2:
+        linhas.append(f"Vendedores: {_em_lista(nomes['vendedores'])}.")
+    rotas = f.get("rota")
+    if rotas is not None:
+        if len(nomes.get("rotas") or []) > 1:
+            linhas.append(f"Rotas: {_em_lista(nomes['rotas'])}.")
+        varias = isinstance(rotas, list) and len(rotas) > 1
+        linhas.append(f"Só os clientes {'das rotas escolhidas' if varias else 'da rota'} (a área do cadastro de hoje)"
+                      + ("; a comissão como promotor fica fora." if promotor else "."))
+    return linhas
 
 
 def nome_arquivo(d: dict, extensao: str = "pdf") -> str:
@@ -374,7 +395,8 @@ def _comissao(doc, d: dict) -> None:
     if "vendedores" not in d.get("quadros", QUADROS):  # a pessoa vê só o quadro dos terceirizados e PJ
         _cabecalho(doc, com_filtro(f"Comissão dos terceirizados e PJ · {mes_titulo(d)}", d),
                    [_situacao(d), "Um total só, por produto: a comissão que o ERP gravou nas vendas a cliente deles, "
-                    "sem desconto de devoluções ou brindes."], ["Vendas: o % gravado no ERP"])
+                    "sem desconto de devoluções ou brindes.", *linhas_filtro(d, promotor=False)],
+                   ["Vendas: o % gravado no ERP"])
         if terc:
             _terceirizados(doc, d, terc)
         return
@@ -383,17 +405,14 @@ def _comissao(doc, d: dict) -> None:
     if terc:
         estados += (" · " if estados else "") + f"Terceirizados e PJ: {moeda(terc['total']['comissao'])}"
     f = d.get("filtros") or {}
-    rota = f.get("rota") is not None
     _cabecalho(doc, com_filtro(f"Comissão dos vendedores · {mes_titulo(d)}", d),
                [_situacao(d), f"A comissão das vendas a clientes e a de promotor, menos as devoluções e os brindes "
                 f"{brindes}. Só as equipes BA e ES" + ("; os terceirizados e PJ vão num total à parte." if terc else "."),
-                *(["Só os clientes da rota (a área do cadastro de hoje); a comissão como promotor fica fora."]
-                  if rota else []),
-                *([estados] if estados else [])],
+                *linhas_filtro(d), *([estados] if estados else [])],
                ["Vendas e promotor: o % gravado no ERP", f"Descontos: devoluções e brindes {brindes}",
                 "× o % de hoje da tabela do ERP"])
     if not d["vendedores"]:
-        if not f.get("terceirizado"):  # com um terceirizado ou PJ escolhido, vem só o resumo dele
+        if not f.get("terceirizado"):  # com só terceirizados e PJ escolhidos, vem só o resumo deles
             _vazio(doc, f"Nada de comissão com o filtro escolhido ({filtro(d)}) em {d['mes']['rotulo']}." if filtro(d)
                    else f"Nenhum vendedor das equipes BA e ES do seu acesso vendeu em {d['mes']['rotulo']}.")
     else:
