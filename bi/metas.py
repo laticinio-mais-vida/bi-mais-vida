@@ -35,8 +35,8 @@ Clientes atendidos e venda média:
 Ritmo esperado:
 - ritmo = dias úteis que já passaram ÷ dias úteis do mês, pelo calendário da região da aba (bi/calendario.py): o do
   Espírito Santo em Metas ES, Outras Linhas ES e Produtos ES; o da Bahia em Metas BA, Metas Edir e Produtos BA;
-- nas abas da Bahia, o vendedor com dia de faturamento marcado nas áreas dele tem o ritmo contado pelos faturamentos,
-  não pelos dias úteis (veja "Ritmo da Bahia pelos faturamentos"); o dia do ritmo e a situação do mês são os mesmos;
+- o ritmo da Bahia pelos faturamentos das áreas (veja "Ritmo da Bahia pelos faturamentos") está desligado desde
+  2026-12-08, em revisão: hoje todas as abas, as da Bahia também, contam o ritmo pelos dias úteis;
 - os dias contam até o "dia do ritmo": o último dia útil antes do dia da cópia do banco (a cópia da manhã ainda não
   tem as vendas do dia, ou só as primeiras notas), sem passar do último dia com venda (a data dos dados). Na segunda
   de manhã é a sexta, se o sábado não conta como dia útil;
@@ -47,6 +47,9 @@ Ritmo esperado:
   "em andamento", com ritmo de 100%, até o dia do ritmo passar para o mês seguinte.
 
 Ritmo da Bahia pelos faturamentos:
+- DESLIGADO desde 2026-12-08, em revisão (RITMO_BA_POR_FATURAMENTO em app.py): por enquanto as abas da Bahia seguem
+  pelos dias úteis, mesmo com o dia de faturamento marcado em Gestão › Configurar. O que segue é a regra de quando
+  está ligado;
 - vale em Metas BA, Metas Edir e Produtos BA, com o período em andamento, para o vendedor que tem alguma área com dia
   de faturamento marcado em Gestão › Configurar. Na Bahia a meta é feita por faturamento e cada vendedor tem os dele:
   o ritmo de cada um conta pelos faturamentos das áreas dele que já aconteceram, no lugar dos dias úteis;

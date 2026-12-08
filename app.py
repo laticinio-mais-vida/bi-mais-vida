@@ -130,6 +130,10 @@ ESPERA_CORPO = 15  # segundos para o corpo do login chegar inteiro
 CABECALHOS_PROXY = ("X-Forwarded-For", "Forwarded", "X-Real-IP", "CF-Connecting-IP")
 PAGINAS_HTML = ("/", "/index.html", "/login", "/login.html")
 MAX_PDF_SERASA = 10 * 1024 * 1024  # o PDF do Serasa que a página de crédito envia (bi/serasa.py)
+# O ritmo das Metas da Bahia pelos faturamentos das áreas (bi/faturamentos.py). Desligado em 2026-12-08, a pedido: o
+# usuário achou erros e a página Metas voltou aos dias úteis até a revisão. Os dias de faturamento marcados em
+# Gestão › Configurar continuam guardados; ligar de novo é pôr True aqui.
+RITMO_BA_POR_FATURAMENTO = False
 
 
 def _json_padrao(o):
@@ -197,8 +201,10 @@ class Aplicacao:
         # Na página Metas, a meta de venda do dia (a expectativa diária da Gestão) no lugar do "necessário por dia útil"
         self.calc.expectativa = self.gestao.expectativa_do_dia
         # Nas Metas da Bahia, o ritmo de cada vendedor conta pelos faturamentos das áreas dele: o dia de faturamento de
-        # cada área é o de Gestão › Configurar (sem nenhum configurado, a página segue pelos dias úteis).
-        self.calc.faturamento_areas = self.gestao.faturamento_das_areas
+        # cada área é o de Gestão › Configurar (sem nenhum configurado, a página segue pelos dias úteis). Desligado por
+        # enquanto (RITMO_BA_POR_FATURAMENTO): sem a ligação, as abas da Bahia seguem pelos dias úteis.
+        if RITMO_BA_POR_FATURAMENTO:
+            self.calc.faturamento_areas = self.gestao.faturamento_das_areas
         self.config_sugestao = ConfigSugestao(self.banco)
         # Os faturamentos das áreas do BA saem dos dias de atendimento que a Gestão guarda; os ajustes de volume da
         # página ficam no banco (e mudam junto a meta aprovada).
@@ -534,7 +540,8 @@ class Manipulador(BaseHTTPRequestHandler):
     def _config_gestao(self) -> dict:
         """Configuração da página Gestão: os dias de atendimento das áreas comerciais (efetividade) e o dia de
         faturamento de cada uma (ritmo das Metas da Bahia)."""
-        return {"data_ref": self.app.cache.info.get("data_ref"), **self.app.gestao.config_areas()}
+        return {"data_ref": self.app.cache.info.get("data_ref"), "ritmo_por_faturamento": RITMO_BA_POR_FATURAMENTO,
+                **self.app.gestao.config_areas()}
 
     def _salvar_config_gestao(self, usuario: dict, corpo: dict):
         """Os dias de atendimento e o dia de faturamento das áreas, numa transação só: ou grava tudo, ou nada."""
@@ -1356,8 +1363,8 @@ class Manipulador(BaseHTTPRequestHandler):
                     return self._erro("seu acesso não inclui a página Premiações", HTTPStatus.FORBIDDEN)
                 # aba=vendedores|supervisores|comissao (vazio = a primeira do acesso)&mes=2026-10 (vazio = o mês dos
                 # dados). As abas, os supervisores e os quadros da Comissão da pessoa vêm da configuração da página; os
-                # vendedores, de Usuários. Na Comissão, os filtros vendedor=124 e rota=166 (a área do cliente; "sem" =
-                # sem área), também no PDF e no Excel.
+                # vendedores, de Usuários. Na Comissão, os filtros vendedor=124,141 e rota=166,sem (um ou vários de cada;
+                # a rota é a área do cliente, "sem" = sem área), também no PDF e no Excel.
                 acesso = (q.get("aba"), q.get("mes"), *escopo_vendedores(usuario), *premiacoes_permitidas(usuario))
                 filtros = {"vendedor": q.get("vendedor"), "rota": q.get("rota"),
                            "quadros": quadros_comissao_permitidos(usuario)}

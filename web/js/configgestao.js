@@ -61,7 +61,9 @@ const fatMudadas = () => Object.keys(rasc.fat).filter(fatMudou);
 const pendentes = () => (dados.areas || []).filter((a) => rasc.areas[a.id] == null && a.ativos > 0).length;
 // O dia de faturamento só interessa nas áreas da Bahia (e em quem já tem um gravado, para dar para tirar)
 const temFaturamento = (a) => a.bahia || orig.fat[a.id] != null;
-const semFaturamento = () => (dados.areas || []).filter((a) => a.bahia && a.ativos > 0 && rasc.fat[a.id] == null).length;
+// (com o ritmo pelos faturamentos desligado, o aviso das áreas sem dia de faturamento não aparece)
+const semFaturamento = () => (dados.ritmo_por_faturamento === false ? 0
+  : (dados.areas || []).filter((a) => a.bahia && a.ativos > 0 && rasc.fat[a.id] == null).length);
 const nomesDias = (dias) => dias.map((d) => DIAS[d - 1][1]).join(", ");
 
 function contarAlteracoes() { return new Set([...areasMudadas(), ...fatMudadas()]).size; }
@@ -121,7 +123,10 @@ function secaoAreas(alvo) {
       <p class="sub"><b>Fatura:</b> o dia da semana em que a área fatura (só nas áreas da Bahia). É por ele que a página
         Metas conta o ritmo dos vendedores da Bahia: os faturamentos das áreas de cada um que já aconteceram, no lugar
         dos dias úteis. Na área que fatura a cada 15 dias, marque Quinzenal e informe uma data em que ela faturou. O
-        faturamento que cairia num feriado conta no dia anterior.</p></div></div>
+        faturamento que cairia num feriado conta no dia anterior.</p>
+      ${dados.ritmo_por_faturamento === false ? `<p class="usu-nota aviso-nota">${icone("alerta")}<span>O ritmo pelos
+        faturamentos está desligado por enquanto, em revisão: a página Metas conta o ritmo da Bahia pelos dias úteis.
+        Os dias de faturamento marcados aqui continuam guardados.</span></p>` : ""}</div></div>
     ${dados.aviso_areas ? `<div class="aviso">${icone("alerta")}<span>${esc(dados.aviso_areas)}</span></div>` : ""}
     <p class="usu-nota aviso-nota" id="ca-pendentes"${n ? "" : " hidden"}>${icone("alerta")}<span>${textoPendentes(n)}</span></p>
     <p class="usu-nota aviso-nota" id="ca-semfat"${f ? "" : " hidden"}>${icone("alerta")}<span>${textoSemFaturamento(f)}</span></p>
