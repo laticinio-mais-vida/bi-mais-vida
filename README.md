@@ -1679,23 +1679,36 @@ dia, quanto deve e quanto ainda cabe no limite.
   - **Vendedor:** o **do título**, não o da carteira do cliente (como no Power BI).
 - **Cartões:**
   - **Valor total das compras**, **Quantidade de compras** e **Ticket médio** (valor ÷ quantidade);
-  - **Pontualidade:** títulos quitados até 7 dias depois do vencimento ÷ títulos quitados;
+  - **Pontualidade:** parcelas quitadas até 7 dias depois do vencimento ÷ parcelas quitadas (cada parcela pelo
+    vencimento dela);
   - **Limite de crédito**, com o **prazo** (a opção de pagamento do cadastro) e o vendedor da carteira;
-  - **Inadimplência:** títulos em aberto vencidos há mais de 7 dias, pelo valor do título;
+  - **Inadimplência:** o que falta pagar das parcelas em aberto vencidas há mais de 7 dias (a conta da
+    [página Inadimplência](#página-inadimplência), com os filtros daqui);
   - **Limite já utilizado:** tudo o que o cliente ainda tem em aberto (todos os títulos em aberto dele, de qualquer
     emissão e vendedor, menos as parcelas já pagas), com quantos títulos são e quanto do limite isso usa. Quando há
     parcelas pagas, mostra os títulos em aberto e o que já foi pago deles;
   - **Limite restante:** limite − limite já utilizado.
-- **Títulos:** um por linha, com emissão, vencimento, quitação, valor, **valor já pago**, dias de atraso e a situação
-  (a vencer, vencido, inadimplente, quitado, quitado com atraso).
+- **Títulos e parcelas:** uma linha por parcela, com o vencimento, a quitação, o valor, o **valor já pago**, os dias
+  de atraso e a situação dela (a vencer, vencido, inadimplente, quitado, quitado com atraso). Desde 09/12/2026 cada
+  parcela conta pelo próprio vencimento (antes, o boleto inteiro contava pelo vencimento da última parcela): num boleto
+  de 7, 14 e 21 dias sem nada pago, a 1ª parcela vira inadimplente 8 dias depois de vencer, sem esperar a última.
+  - **Agrupadas por boleto:** o boleto de uma parcela só é uma linha. O de várias ganha a linha do boleto (nota, prazo,
+    **valor total do boleto** e o já pago dele, com "1 de 3 parcelas pagas") e as parcelas logo abaixo ("Parcela 1 de
+    3"), com o fundo levemente tingido e um fio laranja à esquerda.
   - **Ordenar:** clique no nome de qualquer coluna; de novo, para inverter. A ordem vale para todos os títulos do
-    filtro, não só para os que aparecem. Sem ordem escolhida, vai do mais recente ao mais antigo.
-  - Sem cliente escolhido, mostra os 500 primeiros do filtro na ordem escolhida.
+    filtro, não só para os que aparecem. Sem ordem escolhida, vai do mais recente ao mais antigo. Valor e valor já pago
+    ordenam pelo boleto inteiro; vencimento, quitação, atraso e situação, pelas parcelas, e o boleto vem inteiro onde
+    cai a primeira parcela dele. As parcelas de um boleto nunca se separam.
+  - Sem cliente escolhido, mostra os 500 primeiros boletos do filtro na ordem escolhida, com todas as parcelas deles.
+  - Sem as parcelas uma a uma no cache (o computador da empresa com o código anterior), a tabela, a pontualidade e a
+    inadimplência contam por título, como antes, e a página avisa.
   - Só as 20 primeiras linhas entram animadas; as outras aparecem de uma vez. Com as 500 animando juntas, o
     navegador travava por 1 segundo ou mais e os dados do Serasa e as reanálises demoravam a aparecer.
-- **Valor já pago** (não existe no Power BI): nos boletos divididos (7, 14, 21 dias…), o valor das parcelas já
-  quitadas mais o que entrou numa parcela paga em parte, com "1 de 3 parcelas". Juros e abatimento não contam. O
-  vencimento do título é o da última parcela.
+- **Valor já pago** (não existe no Power BI): na parcela quitada, o valor dela; na paga em parte, o que entrou nela.
+  O do boleto é a soma das parcelas. Juros e abatimento não contam.
+- **O parecer de um limite novo continua por título** (decisão do usuário em 09/12/2026): para ele, o boleto vence no
+  dia da última parcela e conta pelo valor cheio. O retrato gravado em cada reanálise também guarda os cartões por
+  título, para as reanálises novas continuarem comparáveis às antigas.
 - **Base:** os títulos a receber de venda a cliente (origem VENDA, tipo CLIENTE) que não foram cancelados, o mesmo
   filtro de todas as medidas da página no Power BI. Os dias de atraso contam até o dia da extração dos dados.
 - **Bloqueio no ERP** (não existe no Power BI): se o cliente está bloqueado hoje no cadastro do ERP (`CLIENTES.BLOQUEADO`),
@@ -1724,8 +1737,9 @@ Diferenças em relação ao Power BI, combinadas com o usuário:
 3. **Limite, restante e prazo só com cliente escolhido.** Sem cliente, o Power BI somava o limite de todos os
    clientes e ignorava o filtro de vendedor nesses cartões. Aqui dá para escolher vários clientes, e os limites deles
    somam. O cartão **Limite já utilizado** não existe no Power BI.
-4. **Tabela de títulos:** um título por linha, ordenável por qualquer coluna, com o valor já pago, em vez da matriz
-   por data que somava os dias de atraso dos títulos do mesmo dia.
+4. **Tabela de títulos:** uma parcela por linha, agrupadas por boleto, ordenável por qualquer coluna, com o valor já
+   pago, em vez da matriz por data que somava os dias de atraso dos títulos do mesmo dia. A pontualidade e a
+   inadimplência também contam por parcela (no Power BI, pelo título inteiro).
 5. **Sem a tabela de preço médio por produto:** no Power BI ela usa uma medida ("Preço Medio Ultimo Trimestre") que
    não existe mais no modelo.
 
@@ -1751,7 +1765,8 @@ registros, isso vira a base para uma IA ajudar nas decisões de crédito.
     bloqueio no ERP naquele dia (`bloqueado_no_erp`, `data_do_bloqueio_no_erp` e `observacao_do_bloqueio_no_erp`;
     vazios nas reanálises de antes, ou enquanto o bloqueio não chegou do computador da empresa);
   - `historico`: os cartões da página com todos os títulos (compras, quantidade, ticket médio, pontualidade,
-    inadimplência), o primeiro e o último título, os meses de cliente e os dias sem compra;
+    inadimplência), por título como o parecer (a pontualidade pelos títulos quitados e a inadimplência pelo valor cheio,
+    como eram antes da conta por parcela), o primeiro e o último título, os meses de cliente e os dias sem compra;
   - `aberto_hoje`: os títulos em aberto, o que já foi pago em parcelas, o limite restante e o % usado, o que está a
     vencer, os vencidos até 7 dias, os inadimplentes e o maior atraso em aberto;
   - `ultimos_12_meses` (os números da regra do parecer): títulos, compras e compras por mês, meses com compra,
@@ -2146,11 +2161,12 @@ pagam. Funciona no PC e no site, só lendo o cache: não grava nada e não tem t
 | Página | Como conta | Em 02/12/2026 |
 |---|---|---|
 | Inadimplência | cada parcela, pelo vencimento dela e pelo que falta dela | R$ 346 mil (259 parcelas, 167 clientes) |
-| Reavaliação de Crédito (cartão Inadimplência) | o valor cheio do título, pelo vencimento da última parcela | R$ 383 mil |
+| Reavaliação de Crédito (cartão Inadimplência) | até 08/12/2026, o valor cheio do título, pelo vencimento da última parcela (o número ao lado); desde 09/12/2026, como aqui, com os filtros de lá (emissão e vendedor do título) | R$ 383 mil |
 | Manejo da Base (títulos em atraso) | o que falta do título, pelo vencimento da última parcela | R$ 334 mil |
 
-Num título de R$ 3.000 em 3 parcelas, com a 1ª paga e a 2ª atrasada, o crédito e o manejo só enxergam o atraso quando a
-última parcela vence; aqui a 2ª parcela aparece assim que passa dos 7 dias, e só pelos R$ 1.000 dela.
+Num título de R$ 3.000 em 3 parcelas, com a 1ª paga e a 2ª atrasada, o manejo (e o parecer de um limite novo, no
+crédito) só enxerga o atraso quando a última parcela vence; aqui a 2ª parcela aparece assim que passa dos 7 dias, e só
+pelos R$ 1.000 dela. Desde 09/12/2026 o cartão e a tabela da Reavaliação de Crédito contam como aqui.
 
 **As abas.** Os filtros do topo (região, supervisor e vendedores) valem para as quatro.
 

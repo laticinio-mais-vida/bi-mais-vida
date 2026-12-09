@@ -19,7 +19,7 @@ import duckdb
 from bi import credito as modulo
 from bi.assistente import Ferramentas
 from bi.credito import Credito
-from tests.apoio import BA, EDIR, ES, NOMES, criar_assistente, criar_calc
+from tests.apoio import BA, EDIR, ES, NOMES, PARCELAS_UMA_A_UMA, criar_assistente, criar_calc
 
 D = dt.date
 
@@ -27,13 +27,19 @@ D = dt.date
 class Base(unittest.TestCase):
     credito_no_cache = True
     parcelas_no_cache = True
+    parcelas_uma_a_uma_no_cache = True
     bloqueios_no_cache = True
+    titulos_extras = ()
+    parcelas_extras = ()
+    linhas_parcelas = None
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.pasta = Path(self._tmp.name)
         self.calc = criar_calc(self.pasta, credito=self.credito_no_cache, parcelas=self.parcelas_no_cache,
-                               bloqueios=self.bloqueios_no_cache)
+                               bloqueios=self.bloqueios_no_cache, parcelas_detalhe=self.parcelas_uma_a_uma_no_cache,
+                               titulos_extras=self.titulos_extras, parcelas_extras=self.parcelas_extras,
+                               linhas_parcelas=self.linhas_parcelas)
         self.credito = Credito(self.calc.cache, lambda: dict(NOMES))
 
     def tearDown(self):
@@ -41,6 +47,7 @@ class Base(unittest.TestCase):
         self._tmp.cleanup()
 
     def ids(self, **args) -> list[int]:
+        """Os boletos da tabela, na ordem."""
         return [t["id"] for t in self.credito.calcular(**args)["titulos"]["linhas"]]
 
 
@@ -48,14 +55,16 @@ class TestCartoes(Base):
     def test_cliente_sem_periodo(self):
         d = self.credito.calcular([1])
         self.assertEqual(d["hoje"], D(2026, 10, 1))  # o dia da extração
+        self.assertTrue(d["por_parcela"])
         k = d["cartoes"]
-        self.assertEqual((k["valor"], k["quantidade"]), (4000.0, 6))
+        self.assertEqual((k["valor"], k["quantidade"], k["unidade"]), (4000.0, 6, "parcelas"))  # compras: títulos
         self.assertAlmostEqual(k["ticket"], 4000 / 6)
-        # quitados 101, 102 e 106; só o 102 (8 dias) passou dos 7 dias
-        self.assertEqual((k["quitados"], k["quitados_atrasados"]), (3, 1))
-        self.assertAlmostEqual(k["pontualidade"], 2 / 3)
-        # em aberto vencido antes de 24/09: só o 103 (o 104 vence em 24/09, 7 dias); pelo valor do título
-        self.assertEqual(k["inadimplencia"], 1300.0)
+        # parcelas quitadas: a do 101, as 2 do 102, a 1ª do 103 e a do 106; só a 2ª do 102 (8 dias) passou dos 7 dias
+        self.assertEqual((k["quitados"], k["quitados_atrasados"]), (5, 1))
+        self.assertAlmostEqual(k["pontualidade"], 4 / 5)
+        # parcela em aberto vencida antes de 24/09: só a 2ª do 103 (a do 104 vence em 24/09, 7 dias), pelo que falta
+        # dela (R$ 650; a 1ª, paga, não entra)
+        self.assertEqual(k["inadimplencia"], 650.0)
         c = d["clientes"][0]
         self.assertEqual((c["nome"], c["carteira"], c["prazo"], c["limite"]), ("MERCADO DO JOAO", "Rubens", "28 DIAS", 5000.0))
         # em aberto: 103 + 104 + 105 = 1.900, menos as parcelas pagas do 103 (650) e do 105 (100)
@@ -70,7 +79,8 @@ class TestCartoes(Base):
         self.assertEqual((k["valor"], k["quantidade"]), (2500.0, 4))  # 103, 104, 105 e o 106 de setembro de 2025
         self.assertEqual(k["pontualidade"], 1.0)  # o 106 foi pago 7 dias depois: ainda pontual
         k = self.credito.calcular([1], mes=9, ano=2026)["cartoes"]
-        self.assertEqual((k["valor"], k["quantidade"], k["pontualidade"]), (1900.0, 3, None))
+        # 103, 104 e 105: nenhum título quitado, mas a 1ª parcela do 103 foi paga no dia
+        self.assertEqual((k["valor"], k["quantidade"], k["pontualidade"], k["quitados"]), (1900.0, 3, 1.0, 1))
         self.assertEqual(self.credito.calcular([1], ano=2025)["cartoes"]["valor"], 600.0)
 
     def test_restante_ignora_o_periodo_e_o_vendedor(self):
@@ -103,13 +113,13 @@ class TestCartoes(Base):
         self.assertAlmostEqual(s["usado"], 3650 / 7000)
         self.assertEqual((s["prazos"], s["carteiras"]), (["28 DIAS", "A VISTA"], ["Rubens", "Thais"]))
         self.assertEqual((d["cartoes"]["valor"], d["cartoes"]["quantidade"]), (6500.0, 7))
-        self.assertEqual(d["cartoes"]["inadimplencia"], 3800.0)  # 103 + 201
+        self.assertEqual(d["cartoes"]["inadimplencia"], 3150.0)  # a 2ª parcela do 103 (650) + o 201 (2.500)
 
     def test_sem_cliente_soma_o_filtro_sem_limite(self):
         d = self.credito.calcular()
         self.assertEqual((d["clientes"], d["credito"]), ([], None))
         self.assertEqual((d["cartoes"]["valor"], d["cartoes"]["quantidade"]), (7210.0, 9))
-        self.assertEqual(d["cartoes"]["inadimplencia"], 3800.0)  # 103 + 201
+        self.assertEqual(d["cartoes"]["inadimplencia"], 3150.0)  # a 2ª parcela do 103 (650) + o 201 (2.500)
 
     def test_permitidos_do_assistente(self):
         d = self.credito.calcular([1], permitidos={BA})
@@ -139,32 +149,53 @@ class TestCartoes(Base):
 
 
 class TestTitulos(Base):
-    def test_dias_situacao_e_pago(self):
+    def test_dias_situacao_e_pago_de_cada_parcela(self):
         linhas = {t["id"]: t for t in self.credito.calcular([1])["titulos"]["linhas"]}
-        esperado = {101: (1, "quitado"), 102: (8, "quitado_atraso"), 103: (8, "inadimplente"), 104: (7, "vencido"),
-                    105: (-25, "a_vencer"), 106: (7, "quitado")}
-        self.assertEqual({i: (t["dias_atraso"], t["situacao"]) for i, t in linhas.items()}, esperado)
-        self.assertEqual(linhas[104]["vendedor"], "Thais")
-        pago = {i: (t["pago"], t["saldo"], t["pagas"], t["parcelas"]) for i, t in linhas.items()}
-        self.assertEqual(pago, {101: (1000.0, 0.0, 1, 1), 102: (500.0, 0.0, 2, 2), 103: (650.0, 650.0, 1, 2),
-                                104: (0.0, 200.0, 0, 1), 105: (100.0, 300.0, 0, 1), 106: (600.0, 0.0, 1, 1)})
+        # cada parcela pelo vencimento dela: o 102 pagou a 1ª com 1 dia e a 2ª com 8; o 103 pagou a 1ª no dia e deve a
+        # 2ª há 8 dias
+        esperado = {101: [(1, 1, "quitado")], 102: [(1, 1, "quitado"), (2, 8, "quitado_atraso")],
+                    103: [(1, 0, "quitado"), (2, 8, "inadimplente")], 104: [(1, 7, "vencido")],
+                    105: [(1, -25, "a_vencer")], 106: [(1, 7, "quitado")]}
+        self.assertEqual({i: [(p["numero"], p["dias_atraso"], p["situacao"]) for p in t["itens"]]
+                          for i, t in linhas.items()}, esperado)
+        self.assertEqual((linhas[104]["vendedor"], linhas[103]["nota"], linhas[103]["prazo"]), ("Thais", "000103", "28 DIAS"))
+        # o boleto: o valor total, o já pago (soma das parcelas), o que falta e quantas parcelas pagas
+        pago = {i: (t["valor"], t["pago"], t["saldo"], t["pagas"], t["parcelas"]) for i, t in linhas.items()}
+        self.assertEqual(pago, {101: (1000.0, 1000.0, 0.0, 1, 1), 102: (500.0, 500.0, 0.0, 2, 2),
+                                103: (1300.0, 650.0, 650.0, 1, 2), 104: (200.0, 0.0, 200.0, 0, 1),
+                                105: (400.0, 100.0, 300.0, 0, 1), 106: (600.0, 600.0, 0.0, 1, 1)})
+        # cada parcela: o valor, o já pago (a paga em parte, o que entrou) e o que falta
+        parcelas = {(i, p["numero"]): (p["valor"], p["pago"], p["saldo"], p["quitacao"])
+                    for i, t in linhas.items() for p in t["itens"]}
+        self.assertEqual(parcelas[(103, 1)], (650.0, 650.0, 0.0, D(2026, 9, 16)))
+        self.assertEqual(parcelas[(103, 2)], (650.0, 0.0, 650.0, None))
+        self.assertEqual(parcelas[(105, 1)], (400.0, 100.0, 300.0, None))
 
     def test_ordem_padrao_e_limite_de_linhas(self):
         d = self.credito.calcular([1])
         self.assertEqual([t["id"] for t in d["titulos"]["linhas"]], [105, 104, 103, 102, 101, 106])
         self.assertEqual(d["ordem"], {"coluna": "emissao", "sentido": "desc"})
+        self.assertEqual((d["titulos"]["total"], d["titulos"]["parcelas"]), (6, 8))  # o 102 e o 103 em 2 parcelas
         with mock.patch.object(modulo, "MAX_TITULOS", 2):
             t = self.credito.calcular()["titulos"]
-        self.assertEqual((t["total"], t["mostrando"], t["linhas"][0]["id"]), (9, 2, 402))  # a data errada vem antes
+        self.assertEqual((t["total"], t["parcelas"], t["mostrando"], t["linhas"][0]["id"]), (9, 11, 2, 402))  # a data errada vem antes
 
     def test_ordenar_por_qualquer_coluna(self):
+        # valor e já pago: os do boleto inteiro
         self.assertEqual(self.ids(clientes=[1], ordem="valor", sentido="desc"), [103, 101, 106, 102, 105, 104])
         self.assertEqual(self.ids(clientes=[1], ordem="valor", sentido="asc"), [104, 105, 102, 106, 101, 103])
         self.assertEqual(self.ids(clientes=[1], ordem="pago", sentido="desc"), [101, 103, 106, 102, 105, 104])
-        # da pior para a melhor; empate (101 e 106, quitados) pela emissão mais recente
+        # situação, atraso e quitação: os da parcela, e o boleto vem onde cai a primeira parcela dele. Da pior para a
+        # melhor: a 2ª do 103 (inadimplente), a do 104 (vencido), a 2ª do 102 (quitado com atraso), a do 105 (a vencer);
+        # os quitados em dia (101 e 106) pela emissão mais recente
         self.assertEqual(self.ids(clientes=[1], ordem="situacao", sentido="desc"), [103, 104, 102, 105, 101, 106])
-        self.assertEqual(self.ids(clientes=[1], ordem="dias", sentido="asc"), [105, 101, 104, 106, 103, 102])
-        self.assertEqual(self.ids(clientes=[1], ordem="quitacao", sentido="asc")[:4], [106, 101, 102, 105])  # vazias no fim
+        # o 103 sobe para 2º: a 1ª parcela dele foi paga no dia (0); o 102 vem pela 1ª (1 dia), antes do 101 (emissão)
+        self.assertEqual(self.ids(clientes=[1], ordem="dias", sentido="asc"), [105, 103, 102, 101, 104, 106])
+        self.assertEqual(self.ids(clientes=[1], ordem="dias", sentido="desc"), [103, 102, 104, 106, 101, 105])
+        self.assertEqual(self.ids(clientes=[1], ordem="quitacao", sentido="asc"), [106, 101, 102, 103, 105, 104])  # vazias no fim
+        # as parcelas de um boleto nunca se separam e vêm na ordem do número
+        d = self.credito.calcular([1], ordem="dias", sentido="desc")
+        self.assertEqual([p["numero"] for p in d["titulos"]["linhas"][0]["itens"]], [1, 2])
         self.assertEqual(self.ids(ordem="vendedor", sentido="asc")[:2], [402, 401])  # Edir, pelo nome mostrado
         self.assertEqual(self.ids(ordem="titulo", sentido="asc")[0], 101)
         d = self.credito.calcular(ordem="cliente", sentido="desc")
@@ -553,6 +584,8 @@ class TestSemBloqueio(Base):
 
 
 class TestSemParcelas(Base):
+    """Sem o resumo das parcelas por título (titulos_parcelas), mas com as parcelas uma a uma: o limite conta tudo como
+    não pago; a tabela continua parcela a parcela."""
     parcelas_no_cache = False
 
     def test_conta_tudo_como_nao_pago_e_avisa(self):
@@ -560,8 +593,9 @@ class TestSemParcelas(Base):
         self.assertTrue(self.calc.cache.sem_parcelas)
         self.assertEqual((d["clientes"][0]["em_aberto"], d["clientes"][0]["restante"]), (1900.0, 3100.0))
         self.assertEqual(len(d["avisos"]), 1)
+        self.assertIn("o limite já utilizado e o restante ainda não descontam", d["avisos"][0])
         pago = {t["id"]: (t["pago"], t["parcelas"]) for t in d["titulos"]["linhas"]}
-        self.assertEqual((pago[102], pago[103], pago[105]), ((500.0, 1), (0.0, 1), (0.0, 1)))
+        self.assertEqual((pago[102], pago[103], pago[105]), ((500.0, 2), (650.0, 2), (100.0, 1)))
         self.assertEqual(self.ids(clientes=[1], ordem="pago", sentido="desc")[:2], [101, 106])
         p = self.credito.analisar(1, 6000)
         self.assertEqual((p["numeros"]["em_aberto"], len(p["avisos"])), (1900.0, 1))
@@ -569,6 +603,70 @@ class TestSemParcelas(Base):
         saldo = a.recorte(None, credito=True).cursor().execute(
             "SELECT saldo FROM titulos_receber WHERE id_titulo = 103").fetchone()[0]
         self.assertEqual(saldo, 1300.0)
+
+
+class TestPorTitulo(Base):
+    """Sem as parcelas uma a uma no cache (o computador da empresa com o código anterior): a tabela e os cartões contam
+    por título, pelo vencimento da última parcela, como antes, e a página avisa."""
+    parcelas_uma_a_uma_no_cache = False
+
+    def test_conta_por_titulo_e_avisa(self):
+        d = self.credito.calcular([1])
+        self.assertFalse(d["por_parcela"])
+        k = d["cartoes"]
+        self.assertEqual((k["unidade"], k["quitados"], k["quitados_atrasados"]), ("titulos", 3, 1))
+        self.assertAlmostEqual(k["pontualidade"], 2 / 3)
+        self.assertEqual(k["inadimplencia"], 650.0)  # o 103, pelo que falta dele (1.300 − a 1ª parcela paga)
+        self.assertEqual(len(d["avisos"]), 1)
+        self.assertIn("contam por título", d["avisos"][0])
+        linhas = {t["id"]: t for t in d["titulos"]["linhas"]}
+        self.assertEqual({i: [(p["dias_atraso"], p["situacao"]) for p in t["itens"]] for i, t in linhas.items()},
+                         {101: [(1, "quitado")], 102: [(8, "quitado_atraso")], 103: [(8, "inadimplente")],
+                          104: [(7, "vencido")], 105: [(-25, "a_vencer")], 106: [(7, "quitado")]})
+        self.assertEqual((linhas[103]["pago"], linhas[103]["pagas"], linhas[103]["parcelas"], linhas[103]["nota"]),
+                         (650.0, 1, 2, None))
+        self.assertEqual(self.ids(clientes=[1], ordem="dias", sentido="asc"), [105, 101, 104, 106, 103, 102])
+        self.assertEqual(self.ids(clientes=[1], ordem="titulo", sentido="asc"), [101, 102, 103, 104, 105, 106])
+        a = criar_assistente(self.pasta, self.calc)
+        res, p = Ferramentas(a.recorte(None, credito=True), self.calc, a.cfg, None, credito=a.credito).executar(
+            "credito_cliente", {"id_cliente": 1})
+        self.assertIsNone(p["erro"])
+        abertos = {t["titulo"]: t for t in res["titulos_em_aberto"]}
+        self.assertEqual(list(abertos), [105, 104, 103])
+        self.assertEqual((abertos[103]["valor_ja_pago"], abertos[103]["parcelas_pagas"]), (650.0, "1 de 2"))
+        self.assertIn("quitados", res["compras"])
+
+
+class TestParcelaAtrasadaAntesDaUltima(Base):
+    """O caso que mudou a conta: o açougue (3) tem um boleto de R$ 300 em 3 parcelas (7, 14 e 21 dias), nada pago, com a
+    1ª vencida há 14 dias, a 2ª há 7 e a 3ª vencendo hoje (01/10). Pelo título (o vencimento da última parcela) ele é
+    "a vencer"; parcela a parcela, a 1ª já é inadimplente."""
+    titulos_extras = [(301, 3, ES, D(2026, 9, 10), D(2026, 10, 1), None, 0, 300.0)]
+    parcelas_extras = [(301, 3, 0, 0.0)]
+    linhas_parcelas = [*PARCELAS_UMA_A_UMA,
+                       (3011, 301, 1, D(2026, 9, 17), D(2026, 9, 17), None, 0, 0, 100.0, 0.0, 0.0, 0.0),
+                       (3012, 301, 2, D(2026, 9, 24), D(2026, 9, 24), None, 0, 0, 100.0, 0.0, 0.0, 0.0),
+                       (3013, 301, 3, D(2026, 10, 1), D(2026, 10, 1), None, 0, 0, 100.0, 0.0, 0.0, 0.0)]
+
+    def test_cada_parcela_pelo_vencimento_dela(self):
+        d = self.credito.calcular([3])
+        [b] = d["titulos"]["linhas"]
+        self.assertEqual((b["valor"], b["pago"], b["parcelas"], b["pagas"]), (300.0, 0.0, 3, 0))
+        self.assertEqual([(p["numero"], p["vencimento"], p["dias_atraso"], p["situacao"]) for p in b["itens"]],
+                         [(1, D(2026, 9, 17), 14, "inadimplente"), (2, D(2026, 9, 24), 7, "vencido"),
+                          (3, D(2026, 10, 1), 0, "a_vencer")])
+        self.assertEqual(d["cartoes"]["inadimplencia"], 100.0)  # só a 1ª parcela
+        self.assertEqual(d["clientes"][0]["em_aberto"], 300.0)  # o limite já utilizado é o boleto inteiro
+
+    def test_o_parecer_continua_por_titulo(self):
+        """Decisão do usuário (2026-12-09): o parecer de um limite novo não mudou. Para ele, o boleto vence só no último
+        dia: nada vencido, e o retrato da reanálise guarda a inadimplência por título (0)."""
+        a = self.credito.analisar(3, 1000)
+        self.assertEqual(self.status(a)["inadimplencia"], "ok")
+        self.assertEqual(self.credito.retrato(3, 1000, 1000)["historico"]["inadimplencia"], 0.0)
+
+    def status(self, a) -> dict:
+        return {c["chave"]: c["status"] for c in a["criterios"]}
 
 
 class TestSemCredito(Base):
@@ -626,10 +724,17 @@ class TestAssistente(Base):
         self.assertEqual(res["compras"]["valor"], pagina["cartoes"]["valor"])
         self.assertEqual(res["cliente"]["limite_restante"], pagina["clientes"][0]["restante"])
         self.assertEqual(res["cliente"]["ja_pago_em_parcelas"], 750.0)
-        abertos = {t["titulo"]: t for t in res["titulos_em_aberto"]}
-        self.assertEqual(list(abertos), [105, 104, 103])
-        self.assertEqual((abertos[103]["valor_ja_pago"], abertos[103]["parcelas_pagas"]), (650.0, "1 de 2"))
-        self.assertNotIn("parcelas_pagas", abertos[104])
+        # parcela a parcela: só as em aberto, cada uma com o vencimento e o atraso dela; a do boleto dividido diz qual
+        # é e o valor do boleto
+        abertos = {(t["titulo"], t.get("parcela")): t for t in res["parcelas_em_aberto"]}
+        self.assertEqual(list(abertos), [(105, None), (104, None), (103, "2 de 2")])
+        x = abertos[(103, "2 de 2")]
+        self.assertEqual((x["nota"], x["valor"], x["valor_ja_pago"], x["valor_do_boleto"], x["dias_atraso"], x["situacao"]),
+                         ("000103", 650.0, 0.0, 1300.0, 8, "inadimplente"))
+        self.assertNotIn("valor_do_boleto", abertos[(104, None)])
+        self.assertEqual(len(res["parcelas_dos_ultimos_titulos"]), 5)  # os 4 títulos de setembro: o 103 em 2 parcelas
+        self.assertEqual((res["compras"]["parcelas_quitadas"], res["compras"]["inadimplencia"]), (2, 650.0))
+        self.assertIn("parcela a parcela", res["conta_do_atraso"])
         self.assertNotIn("parecer_novo_limite", res)
 
     def test_parecer_de_um_limite_novo(self):

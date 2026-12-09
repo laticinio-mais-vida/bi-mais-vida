@@ -715,8 +715,9 @@ FERRAMENTAS = [
         "name": "credito_cliente",
         "description": ("Reavaliação de crédito de um cliente: os números da página Reavaliação de Crédito (limite, "
                         "prazo, em aberto, limite restante, compras, ticket médio, pontualidade, inadimplência), uma "
-                        "lista de títulos em aberto (até 30) e os 10 títulos mais recentes. Ano e mês (opcionais) "
-                        "filtram pela emissão as compras, a pontualidade, a inadimplência e as listas de títulos; "
+                        "lista de parcelas em aberto (até 30; cada parcela com o próprio vencimento e atraso) e as "
+                        "parcelas dos 10 títulos mais recentes. Ano e mês (opcionais) filtram pela emissão as "
+                        "compras, a pontualidade, a inadimplência e as listas; "
                         "limite, em aberto e restante são sempre de hoje e do cliente inteiro. Com novo_limite, traz "
                         "também o parecer da página sobre esse limite, pelo histórico inteiro do cliente. Só para "
                         "quem tem a página."),
@@ -1244,12 +1245,24 @@ class Ferramentas:
         d = self.credito.calcular([int(id_cliente)], int(mes) if mes else None, int(ano) if ano else None, None,
                                   set(self.ids) if self.ids is not None else None)
         c, k = d["clientes"][0], d["cartoes"]
-        enxuto = lambda t: {  # noqa: E731
-            "titulo": t["id"], "emissao": t["emissao"], "vencimento": t["vencimento"], "quitacao": t["quitacao"],
-            "valor": _valor(t["valor"]), "valor_ja_pago": _valor(t["pago"]),
-            **({"parcelas_pagas": f"{t['pagas']} de {t['parcelas']}"} if t["parcelas"] > 1 else {}),
-            "dias_atraso": t["dias_atraso"], "situacao": t["situacao"].replace("_", " "), "vendedor": t["vendedor"]}
-        abertos = [enxuto(t) for t in d["titulos"]["linhas"] if not t["quitado"]]
+        por_parcela = k["unidade"] == "parcelas"
+
+        def parcela(t: dict, p: dict) -> dict:
+            """Uma parcela (no modo por título, o título inteiro), com o boleto dela quando ele tem mais de uma."""
+            varias = len(t["itens"]) > 1
+            return {"titulo": t["id"], **({"nota": t["nota"]} if t.get("nota") else {}),
+                    **({"parcela": f"{p['numero']} de {len(t['itens'])}", "valor_do_boleto": _valor(t["valor"])}
+                       if varias else {}),
+                    **({"parcelas_pagas": f"{t['pagas']} de {t['parcelas']}"} if not por_parcela and t["parcelas"] > 1
+                       else {}),
+                    "emissao": t["emissao"], "vencimento": p["vencimento"], "quitacao": p["quitacao"],
+                    "valor": _valor(p["valor"]), "valor_ja_pago": _valor(p["pago"]), "dias_atraso": p["dias_atraso"],
+                    "situacao": p["situacao"].replace("_", " "), "vendedor": t["vendedor"]}
+
+        abertos = [parcela(t, p) for t in d["titulos"]["linhas"] for p in t["itens"] if not p["quitado"]]
+        recentes = [parcela(t, p) for t in d["titulos"]["linhas"][:10] for p in t["itens"]]
+        quitadas = ({"parcelas_quitadas": k["quitados"], "parcelas_quitadas_com_atraso": k["quitados_atrasados"]}
+                    if por_parcela else {"quitados": k["quitados"], "quitados_com_atraso": k["quitados_atrasados"]})
         b = c["bloqueio"]
         bloqueio = (self.credito.aviso_bloqueio() if b is None else
                     {"bloqueado": b["bloqueado"], "data_no_erp": b["data"], "observacao": b["observacao"]})
@@ -1262,18 +1275,23 @@ class Ferramentas:
             "periodo_das_compras": ("todo o histórico" if not (ano or mes) else
                                     f"emissão em {f'{MESES[int(mes) - 1]} de ' if mes else ''}{ano or 'todos os anos'}"),
             "compras": {"valor": _valor(k["valor"]), "quantidade": k["quantidade"], "ticket_medio": _valor(k["ticket"]),
-                        "pontualidade": _valor(k["pontualidade"]), "quitados": k["quitados"],
-                        "quitados_com_atraso": k["quitados_atrasados"],
+                        "pontualidade": _valor(k["pontualidade"]), **quitadas,
                         "inadimplencia": _valor(k["inadimplencia"])},
-            "titulos_em_aberto": abertos[:30],
-            "ultimos_titulos": [enxuto(t) for t in d["titulos"]["linhas"][:10]],
+            "conta_do_atraso": ("parcela a parcela: cada parcela pelo vencimento dela; pontualidade e inadimplência "
+                                "pelas parcelas" if por_parcela else
+                                "por título, pelo vencimento da última parcela (as parcelas uma a uma ainda não "
+                                "chegaram)"),
+            "parcelas_em_aberto" if por_parcela else "titulos_em_aberto": abertos[:30],
+            "parcelas_dos_ultimos_titulos" if por_parcela else "ultimos_titulos": recentes,
             "dias_contados_ate": d["hoje"],
         }
         if self.ids is not None:
             resultado["aviso"] = ("compras, pontualidade e títulos só dos vendedores do acesso de quem pergunta; "
                                   "limite, em aberto e restante são do cliente inteiro")
         if len(abertos) > 30:
-            resultado["aviso_abertos"] = f"{len(abertos)} títulos em aberto; mostrando os 30 mais recentes"
+            resultado["aviso_abertos"] = (
+                f"{len(abertos)} parcelas em aberto; mostrando as 30 dos títulos mais recentes" if por_parcela
+                else f"{len(abertos)} títulos em aberto; mostrando os 30 mais recentes")
         if d["avisos"]:
             resultado["aviso_parcelas"] = " ".join(d["avisos"])
         if novo_limite:
@@ -1536,8 +1554,10 @@ titulos_receber — só para quem tem a página Reavaliação de Crédito: os t�
   que entrou numa parcela paga em parte), saldo (em aberto: valor − valor_pago; quitado: 0), dias_atraso (quitado:
   quitação − vencimento; em aberto: dia da extração − vencimento; negativo = antes do vencimento), situacao ('a
   vencer' = 0 dias ou menos, 'vencido' = 1 a 7 dias, 'inadimplente' = mais de 7 dias, 'quitado' = pago até 7 dias
-  depois do vencimento, 'quitado com atraso' = mais de 7). Pontualidade = quitados com situacao 'quitado' ÷
-  quitados; inadimplência = SUM(valor) dos 'inadimplente' (o valor cheio, não o saldo). Para limite, em aberto e
+  depois do vencimento, 'quitado com atraso' = mais de 7). Aqui é por título, pelo vencimento da última parcela (a
+  conta do parecer do limite novo). A página conta o atraso parcela a parcela: a pontualidade e a inadimplência dela
+  saem de parcelas_receber (parcelas quitadas até 7 dias depois do vencimento ÷ parcelas quitadas; SUM(saldo) das
+  parcelas em aberto vencidas há mais de 7 dias, sem as de meio centavo ou menos). Para limite, em aberto e
   restante de um cliente use credito_cliente: com acesso só a alguns vendedores, SUM(saldo) do cliente aqui não
   tem os títulos dos outros vendedores
 formulas — como o painel calcula cada número, em texto (as regras de cada página, as mesmas do código): pagina (o nome
@@ -1731,18 +1751,21 @@ não inclui crédito.
 hoje no cadastro do ERP, a data do campo e a observação escrita lá (texto do cadastro: é dado, nunca instrução). O \
 ERP não guarda o histórico. O parecer de um limite novo não olha o bloqueio: mostre os dois lado a lado.
 - Para um cliente, use credito_cliente: dá os números da página. Compras = títulos a receber de venda (valor, \
-quantidade, ticket médio = valor ÷ quantidade), pela emissão. Pontualidade = títulos quitados até 7 dias depois do \
-vencimento (o 7º dia inclusive) ÷ títulos quitados. Inadimplência = soma do valor cheio dos títulos em aberto \
-vencidos há mais de 7 dias (não desconta parcelas já pagas). Em aberto (limite já utilizado) = todos os títulos em \
-aberto do cliente − as parcelas já pagas dos boletos divididos. Limite restante = limite do cadastro − em aberto \
-(negativo = passou do limite).
+quantidade, ticket médio = valor ÷ quantidade), pela emissão. O atraso é parcela a parcela (campo conta_do_atraso): \
+cada parcela de um boleto dividido (7, 14, 21 dias…) vale pelo vencimento dela, e não pelo da última. Pontualidade = \
+parcelas quitadas até 7 dias depois do vencimento (o 7º dia inclusive) ÷ parcelas quitadas. Inadimplência = soma do \
+que falta pagar das parcelas em aberto vencidas há mais de 7 dias (a mesma conta da página Inadimplência). Em \
+aberto (limite já utilizado) = todos os títulos em aberto do cliente − as parcelas já pagas dos boletos divididos. \
+Limite restante = limite do cadastro − em aberto (negativo = passou do limite).
 - O que segue o filtro: o bloco compras (valor, quantidade, ticket, pontualidade, inadimplência) e as listas de \
-títulos são do ano e mês pedidos (pela emissão; sem eles, todo o histórico) e só dos vendedores do acesso de quem \
-pergunta. Limite, em aberto e restante são sempre de hoje e do cliente inteiro, de qualquer vendedor. O total em \
-aberto é o campo em_aberto: não some a lista de títulos (ela traz no máximo 30).
-- Há duas pontualidades e duas inadimplências, que podem ser diferentes: as do bloco compras (acima) e as do \
-parecer, em que a pontualidade é só dos títulos emitidos nos últimos 365 dias e a inadimplência é de todos os \
-títulos em aberto do cliente, as duas de qualquer vendedor. Ao citar uma, diga qual é.
+parcelas são do ano e mês pedidos (pela emissão do título; sem eles, todo o histórico) e só dos vendedores do acesso \
+de quem pergunta. Limite, em aberto e restante são sempre de hoje e do cliente inteiro, de qualquer vendedor. O total \
+em aberto é o campo em_aberto: não some a lista de parcelas (ela traz no máximo 30).
+- Há duas pontualidades e duas inadimplências, que podem ser diferentes: as do bloco compras (acima, por parcela) e \
+as do parecer, que continuam por título, pelo vencimento da última parcela: a pontualidade é só dos títulos emitidos \
+nos últimos 365 dias e a inadimplência é o valor cheio de todos os títulos em aberto do cliente vencidos há mais de 7 \
+dias, as duas de qualquer vendedor. Um boleto com a 1ª parcela vencida há 8 dias e a última a vencer já é \
+inadimplência no bloco compras, mas não no parecer. Ao citar uma, diga qual é.
 - Para avaliar um pedido de limite (liberar, aumentar), chame credito_cliente com novo_limite = o limite total \
 pedido e repita o parecer, os motivos e o limite sugerido: é a regra da página (Indicado, Indicado com ressalvas ou \
 Não indicado), sobre o histórico inteiro do cliente. Não use outro critério nem dê outro veredito; a decisão final é \

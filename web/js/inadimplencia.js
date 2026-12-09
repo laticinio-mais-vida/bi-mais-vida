@@ -985,9 +985,9 @@ function metodo(d, i) {
     <li><b>De quem é:</b> do vendedor que tem o cliente na carteira hoje, mesmo que outro tenha feito a venda. O
       supervisor é o do cadastro do ERP. A região é a da equipe do vendedor (o Edir é da BA); quem não tem equipe é
       Terceirizado e só aparece para quem vê todos os vendedores.</li>
-    <li><b>Por que difere de outras páginas:</b> a Reavaliação de Crédito soma o valor cheio do título e o Manejo da Base
-      o que falta do título, os dois pelo vencimento da última parcela. Aqui cada parcela conta sozinha, pelo vencimento
-      dela e pelo que falta dela, então o número não é igual ao de nenhuma das duas.</li>`;
+    <li><b>Por que difere de outras páginas:</b> o Manejo da Base soma o que falta do título, pelo vencimento da última
+      parcela. Aqui cada parcela conta sozinha, pelo vencimento dela e pelo que falta dela. A Reavaliação de Crédito conta
+      igual a esta página, mas pela emissão e pelo vendedor do título (o parecer de um limite novo, lá, segue por título).</li>`;
   // uma função por aba: só a da aba aberta é montada (a lista de alertas, por exemplo, só vem na de cobrança)
   const daAba = {
     geral: () => `

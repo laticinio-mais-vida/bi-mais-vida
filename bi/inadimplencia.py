@@ -3,9 +3,10 @@ onde está concentrado e como os clientes pagam.
 
 Parcela a parcela: a conta é parcela a parcela (parcelas_receber): cada parcela vale pelo próprio vencimento e pelo
 que falta pagar (valor − recebido, nunca menos que zero; a parcela quitada vale zero, e a parcela em aberto com meio
-centavo ou menos a pagar não entra no valor inadimplente nem no total em aberto). O Crédito soma o valor cheio do
-título e o Manejo o que falta por título, os dois pelo vencimento da última parcela; por isso os três números diferem
-(o README explica).
+centavo ou menos a pagar não entra no valor inadimplente nem no total em aberto). O cartão do Crédito conta igual
+desde 2026-12-09, mas com os filtros de lá (emissão e vendedor do título); o Manejo conta o que falta por título e o
+parecer de um limite novo do Crédito, o valor cheio do título, os dois pelo vencimento da última parcela; por isso os
+números diferem (o README explica).
 
 O que entra: os títulos a receber de venda (origem VENDA no ERP), de cliente do cadastro (tipocliente CLIENTE) e não
 cancelados, de todo o histórico; o filtro é feito na extração (bi/cache.py). Título de outra origem ou de outro tipo

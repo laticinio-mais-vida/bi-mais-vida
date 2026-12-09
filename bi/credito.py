@@ -2,29 +2,38 @@
 
 O que entra: os títulos a receber de venda a cliente que não foram cancelados (o filtro de todas as medidas da página
 no Power BI, já aplicado na extração: tabela titulos_receber do cache), de todo o histórico, mais o limite e o prazo
-do cadastro (clientes_credito). Cada título conta pelo valor total e pelo vencimento dele. Mês e ano filtram pela data
-de emissão (mês sem ano vale para aquele mês em todos os anos); o vendedor do filtro é o do título, como no Power BI,
-e não o da carteira do cliente. "Hoje" é o dia da extração dos dados, para os dias de atraso baterem com a foto deles.
+do cadastro (clientes_credito). As compras contam por título (o boleto inteiro, pelo valor total); o atraso, a
+pontualidade e a inadimplência contam parcela a parcela (parcelas_receber), cada parcela pelo próprio vencimento, como
+na página Inadimplência (decisão do usuário em 2026-12-09). Mês e ano filtram pela data de emissão do título (mês sem
+ano vale para aquele mês em todos os anos), e a parcela vai junto com o título dela; o vendedor do filtro é o do
+título, como no Power BI, e não o da carteira do cliente. "Hoje" é o dia da extração dos dados, para os dias de atraso
+baterem com a foto deles.
 
-Tolerância de 7 dias: o título pago até 7 dias depois do vencimento (o 7º dia inclusive) é pontual; pago do 8º dia em
-diante, é quitado com atraso. O título em aberto só é inadimplente quando venceu há mais de 7 dias (8 ou mais);
-vencido há 1 a 7 dias, é só "vencido". Dias de atraso: no quitado, quitação − vencimento; no em aberto, hoje −
-vencimento (negativo = antes do vencimento). Situação de cada título: quitado, quitado com atraso, a vencer (0 dias ou
-menos), vencido (1 a 7 dias) ou inadimplente (mais de 7 dias).
+Tolerância de 7 dias: a parcela paga até 7 dias depois do vencimento dela (o 7º dia inclusive) é pontual; paga do 8º
+dia em diante, é quitada com atraso. A parcela em aberto só é inadimplente quando venceu há mais de 7 dias (8 ou
+mais); vencida há 1 a 7 dias, é só "vencida". Dias de atraso: na quitada, quitação − vencimento; na em aberto, hoje −
+vencimento (negativo = antes do vencimento). Situação de cada parcela: quitada, quitada com atraso, a vencer (0 dias
+ou menos), vencida (1 a 7 dias) ou inadimplente (mais de 7 dias). Num boleto de 3 parcelas (7, 14 e 21 dias) sem nada
+pago, com a 1ª vencida há 8 dias, a 2ª há 1 dia e a 3ª a vencer, a 1ª já é inadimplente, a 2ª é vencida e a 3ª é a
+vencer: o boleto não espera a última parcela vencer.
 
 Cartões (compras, ticket, pontualidade, inadimplência): contam os títulos do filtro da página (os clientes escolhidos,
-o mês, o ano e o vendedor; sem filtro, todos os títulos de todo o histórico).
+o mês, o ano e o vendedor; sem filtro, todos os títulos de todo o histórico) e as parcelas deles.
 - Valor total das compras = soma do valor dos títulos. Quantidade de compras = número de títulos. Ticket médio = valor
   ÷ quantidade.
-- Pontualidade = títulos quitados até 7 dias depois do vencimento ÷ títulos quitados, em % (sem nenhum quitado, fica
-  vazia). Aqui não há mínimo de títulos nem janela de 12 meses: são todos os quitados do filtro.
-- Inadimplência = soma do valor dos títulos em aberto vencidos há mais de 7 dias.
+- Pontualidade = parcelas quitadas até 7 dias depois do vencimento ÷ parcelas quitadas, em % (sem nenhuma quitada,
+  fica vazia). Aqui não há mínimo nem janela de 12 meses: são todas as quitadas do filtro.
+- Inadimplência = soma do que falta pagar (valor − já pago) das parcelas em aberto vencidas há mais de 7 dias; a
+  parcela com meio centavo ou menos a pagar não entra. É a conta da página Inadimplência, com os filtros daqui.
 
-Valor já pago: nos boletos divididos em parcelas (tabela titulos_parcelas do cache), é o valor das parcelas já
-quitadas mais o que entrou numa parcela paga em parte, até o valor da parcela (a parcela quitada conta pelo valor
-dela: juros e abatimento não entram). Título quitado sem parcelas no cache = pago inteiro; em aberto sem parcelas =
-nada pago. Saldo do título = valor − valor já pago (no quitado, 0). Enquanto as parcelas não chegam do computador da
-empresa, só o título quitado conta como pago, e a página avisa.
+Por título, por enquanto: sem as parcelas uma a uma no cache (o computador da empresa com o código anterior), a tabela
+e os cartões contam por título, como antes: o vencimento do título (o da última parcela) e o que falta pagar dele.
+
+Valor já pago: na parcela quitada, o valor dela (juros e abatimento não entram); na parcela em aberto, o que entrou
+nela (paga em parte), até o valor da parcela. O do título é a soma das parcelas (tabela titulos_parcelas do cache, a
+mesma conta). Título quitado sem parcelas no cache = pago inteiro; em aberto sem parcelas = nada pago. Saldo = valor −
+valor já pago (no quitado, 0). Enquanto as parcelas não chegam do computador da empresa, só o título quitado conta
+como pago, e a página avisa.
 
 Limite já utilizado e restante: só aparecem com cliente escolhido. Limite = o do cadastro do ERP (sem limite no
 cadastro, vale 0). Limite já utilizado (o "em aberto") = valor de todos os títulos em aberto do cliente − as parcelas
@@ -33,10 +42,15 @@ limite − limite já utilizado (negativo = passou do limite). % do limite em us
 limite, fica vazio). Com vários clientes (até 100), os limites, os títulos em aberto, o já pago e o restante somam, e
 o % é a soma do utilizado ÷ a soma dos limites.
 
-Tabela de títulos: um título por linha (emissão, vencimento, quitação, valor, valor já pago, dias de atraso e
-situação), que dá para ordenar por qualquer coluna, em até 3 níveis (a primeira coluna manda, as outras desempatam);
-sem ordem escolhida, da emissão mais recente para a mais antiga. Mostra no máximo 500 títulos do filtro, os primeiros
-pela ordem escolhida; os cartões contam todos.
+Tabela de títulos: uma linha por parcela (vencimento, quitação, valor, valor já pago, dias de atraso e situação da
+parcela), agrupadas por boleto. O boleto de uma parcela só é uma linha, como antes; o de várias ganha uma linha de
+cabeçalho com a nota, a emissão, o cliente, o vendedor, o valor total do boleto e o já pago dele, e as parcelas vêm
+embaixo, na ordem (1 de 3, 2 de 3...). Dá para ordenar por qualquer coluna, em até 3 níveis (a primeira coluna manda,
+as outras desempatam); sem ordem escolhida, da emissão mais recente para a mais antiga. Emissão, nota, cliente,
+vendedor, valor (o total do boleto) e valor já pago (o do boleto) ordenam os boletos; vencimento, quitação, atraso e
+situação ordenam as parcelas, e o boleto fica onde cai a primeira parcela dele nessa ordem (pelo atraso, da maior para
+a menor, o boleto da parcela mais atrasada vem primeiro, com todas as parcelas dele). As parcelas de um boleto nunca se
+separam. Mostra no máximo 500 boletos do filtro, os primeiros pela ordem escolhida; os cartões contam todos.
 
 Acesso restrito: quem tem acesso só a alguns vendedores só encontra e abre os clientes deles (da carteira de um deles
 ou com algum título de um deles). Para essa pessoa, os cartões e a tabela só contam os títulos dos vendedores do
@@ -44,16 +58,18 @@ acesso. Já o limite, o limite já utilizado, o restante e o parecer de um limit
 todos os títulos, de qualquer vendedor.
 
 Duas pontualidades e duas inadimplências: o mesmo cliente pode ter números diferentes no cartão e no parecer.
-- No cartão: a pontualidade e a inadimplência são dos títulos do filtro (mês e ano de emissão, vendedor) e só dos
-  vendedores do acesso de quem vê.
-- No parecer: a pontualidade é só dos títulos emitidos nos últimos 365 dias; a inadimplência é de todos os títulos em
-  aberto do cliente; as duas de qualquer vendedor, sem os filtros da página e sem o acesso.
+- No cartão: a pontualidade e a inadimplência são parcela a parcela, das parcelas dos títulos do filtro (mês e ano de
+  emissão, vendedor) e só dos vendedores do acesso de quem vê.
+- No parecer: continuam por título (decisão do usuário em 2026-12-09: o parecer não mudou com a tabela). A pontualidade
+  é só dos títulos emitidos nos últimos 365 dias; a inadimplência é de todos os títulos em aberto do cliente; as duas
+  de qualquer vendedor, sem os filtros da página e sem o acesso.
 
-Valor cheio e saldo: a inadimplência (a do cartão e a do parecer) e o maior saldo em aberto contam o título pelo valor
-cheio, sem descontar as parcelas já pagas (o cache não tem a data de cada parcela). O limite já utilizado, o limite
-restante e o "Em aberto hoje" do parecer contam pelo saldo (valor − parcelas já pagas). Por isso um boleto com 3 de 4
-parcelas pagas, em aberto e vencido há mais de 7 dias, entra inteiro na inadimplência e só com a parcela que falta no
-limite já utilizado.
+Valor cheio e saldo: a inadimplência do parecer e o maior saldo em aberto contam o título pelo valor cheio e pelo
+vencimento da última parcela, sem descontar as parcelas já pagas. A inadimplência do cartão conta só o que falta das
+parcelas vencidas há mais de 7 dias. O limite já utilizado, o limite restante e o "Em aberto hoje" do parecer contam
+pelo saldo do título (valor − parcelas já pagas). Num boleto de 3 parcelas de R$ 100 sem nada pago, com a 1ª vencida
+há 8 dias e a última a vencer: o cartão mostra R$ 100 de inadimplência, o parecer nenhuma (o título ainda não venceu
+para ele), e o limite já utilizado, R$ 300. Quando a última parcela passa dos 7 dias, o parecer conta os R$ 300.
 
 Bloqueio no ERP: o bloqueio de hoje no cadastro do ERP (tabela clientes_bloqueio do cache: bloqueado, desde quando e a
 observação; o ERP não guarda o histórico) só aparece ao lado: não muda nenhum número nem o parecer, que continua pelos
@@ -65,10 +81,11 @@ Diferenças aprovadas em relação ao Power BI (nota histórica):
   no período, e o restante parece maior do que é);
 - limite, restante e prazo só com cliente escolhido (sem cliente, o Power BI soma o limite de todos e ignora o
   vendedor); com vários clientes, os limites e os títulos em aberto deles somam;
-- um título por linha na tabela, que dá para ordenar por qualquer coluna; a de preço médio por produto ficou de fora
-  (a medida dela não existe mais lá);
-- além do Power BI: o valor já pago de cada título (as parcelas pagas saem do que está em aberto e voltam para o
-  limite restante) e o bloqueio de hoje no cadastro do ERP.
+- uma parcela por linha na tabela, agrupadas por boleto, que dá para ordenar por qualquer coluna; a de preço médio
+  por produto ficou de fora (a medida dela não existe mais lá);
+- além do Power BI: o atraso, a pontualidade e a inadimplência do cartão parcela a parcela, o valor já pago de cada
+  título (as parcelas pagas saem do que está em aberto e voltam para o limite restante) e o bloqueio de hoje no
+  cadastro do ERP.
 
 Parecer de um limite novo: quem digita o limite total que o cliente vai ter (maior que zero) recebe Indicado, Indicado
 com ressalvas ou Não indicado, com os motivos (analisar). É uma regra fixa no código (sem IA: os mesmos dados dão
@@ -127,7 +144,9 @@ Números fixos e configuráveis: tudo acima é fixo no código (7 dias, 365 dias
 mínimo entre reanálises e a validade dos dados do Serasa (bi/reanalise.py).
 
 Retrato: o retrato (retrato) é o que se sabia do cliente na hora de uma reanálise, que bi/reanalise.py grava com o
-limite e o prazo liberados: o cadastro, os cartões com todos os títulos do cliente, o que está em aberto, os 365 dias
+limite e o prazo liberados: o cadastro, os cartões com todos os títulos do cliente (por título, como o parecer e como
+eram antes da conta por parcela: a pontualidade pelos títulos quitados e a inadimplência pelo valor cheio do título,
+para as reanálises novas continuarem comparáveis às antigas), o que está em aberto, os 365 dias
 do parecer, os últimos 90 dias, o mês a mês (os 12 meses completos antes do mês de hoje), as vendas e devoluções dos
 365 dias e o parecer do limite pedido e do liberado (sem o do liberado quando ele é 0).
 
@@ -174,20 +193,28 @@ CRITERIOS = {  # chave -> nome na página, na ordem em que aparecem
 RETRATO_VERSAO = 1
 JANELA_CURTA = 90  # dias dos "últimos 3 meses" do retrato
 ATRASO_GRAVE = 30  # dias depois do vencimento: o retrato conta os títulos pagos com mais atraso que isso
-MAX_TITULOS = 500
+MAX_TITULOS = 500  # boletos na tabela (com todas as parcelas de cada um)
+PARCELAS_POR_TITULO = 12  # para achar os boletos da tabela: lê de início até 500 × 12 parcelas (no ERP, no máximo 9)
 MAX_BUSCA = 30
 MAX_CLIENTES = 100
-# Colunas da tabela de títulos que dá para ordenar: chave da página -> expressão sobre a subconsulta x.
-ORDENS = {
-    "emissao": "x.emissao", "titulo": "x.id", "cliente": "x.cliente",
-    "vendedor": "list_position(CAST(? AS INTEGER[]), x.id_vendedor)",  # pelo nome que a página mostra
-    "vencimento": "x.vencimento", "quitacao": "x.quitacao", "valor": "x.total", "pago": "x.pago", "dias": "x.dias",
-    "situacao": "gravidade",  # calculada no SELECT de fora (GRAVIDADE)
-}
-MAX_NIVEIS = 3  # colunas da ordem da tabela: a primeira manda e as outras desempatam (o mesmo de web/js/util.js)
-# A situação ordenada da melhor para a pior (a mesma conta de situacao() abaixo, em SQL).
+# A situação ordenada da melhor para a pior (a mesma conta de situacao() abaixo, em SQL), sobre a parcela x.
 GRAVIDADE = (f"CASE WHEN x.quitado = 1 THEN CASE WHEN x.dias > {TOLERANCIA} THEN 2 ELSE 0 END "
              f"WHEN x.dias > {TOLERANCIA} THEN 4 WHEN x.dias > 0 THEN 3 ELSE 1 END")
+# Colunas da tabela que dá para ordenar: chave da página -> expressão sobre a parcela x (Credito._linhas). As do
+# boleto (emissão, nota, cliente, vendedor, valor total e já pago) são iguais em todas as parcelas dele; as da parcela
+# (vencimento, quitação, atraso e situação) põem o boleto onde cai a primeira parcela dele (Credito._tabela).
+ORDENS = {
+    "emissao": "x.emissao",
+    "titulo": "COALESCE(TRY_CAST(x.nota AS BIGINT), x.id_titulo)",  # a nota (no modo por título, o código do título)
+    "cliente": "x.cliente",
+    "vendedor": "list_position(CAST(? AS INTEGER[]), x.id_vendedor)",  # pelo nome que a página mostra
+    "vencimento": "x.vencimento", "quitacao": "x.quitacao", "valor": "x.total", "pago": "x.pago_titulo",
+    "dias": "x.dias", "situacao": GRAVIDADE,
+}
+# O que cada coluna de ordenar precisa juntar à parcela (Credito._base) e as que são da parcela, não do boleto.
+JUNTAR = {"cliente": "cliente", "titulo": "nota", "pago": "pago_titulo"}
+DA_PARCELA = {"vencimento", "quitacao", "dias", "situacao"}
+MAX_NIVEIS = 3  # colunas da ordem da tabela: a primeira manda e as outras desempatam (o mesmo de web/js/util.js)
 
 
 def _marcas(ids) -> str:
@@ -322,6 +349,64 @@ class Credito:
                 "COALESCE(p.pago, CASE WHEN t.quitado = 1 THEN t.total ELSE 0 END)", "COALESCE(p.parcelas, 1)",
                 "COALESCE(p.pagas, t.quitado)")
 
+    def por_parcela(self) -> bool:
+        """A tabela e os cartões de pontualidade e inadimplência contam parcela a parcela? Sem as parcelas uma a uma no
+        cache (o computador da empresa com o código anterior), contam por título."""
+        return not self.cache.sem_parcelas_detalhe
+
+    def _base(self, juntar: set[str] | frozenset[str] = frozenset()) -> str:
+        """Uma parcela por linha (no modo por título, um título por linha), sobre o título t, para pôr WHERE de t no fim:
+        id_titulo, numero, id_cliente, id_vendedor, emissao (do título); vencimento, quitacao (só na quitada), quitado,
+        valor e pago (da parcela); total e titulo_quitado (do título); n_parcelas e n_pagas (só no modo por título: no
+        outro, saem das parcelas). juntar: "cliente" (o nome), "nota" (nota e prazo do título) e "pago_titulo" (o já
+        pago do título); o que não for pedido vem vazio, para a busca da ordem não juntar tabelas à toa."""
+        junta_tp, pago_t, parcelas_t, pagas_t = self._parcelas()
+        juntas = " LEFT JOIN clientes c ON c.id = t.id_cliente" if "cliente" in juntar else ""
+        cliente = "c.nome" if "cliente" in juntar else "CAST(NULL AS VARCHAR)"
+        if not self.por_parcela():
+            return ("SELECT t.id AS id_titulo, CAST(NULL AS INTEGER) AS numero, t.id_cliente, "
+                    f"{cliente} AS cliente, t.id_vendedor, t.emissao, t.vencimento, "
+                    "CASE WHEN t.quitado = 1 THEN t.quitacao END AS quitacao, t.quitado, t.total AS valor, "
+                    f"{pago_t} AS pago, t.total, t.quitado AS titulo_quitado, {pago_t} AS pago_titulo, "
+                    "CAST(NULL AS VARCHAR) AS nota, CAST(NULL AS VARCHAR) AS prazo, "
+                    f"{parcelas_t} AS n_parcelas, {pagas_t} AS n_pagas "
+                    f"FROM titulos_receber t{junta_tp}{juntas}")
+        if "nota" in juntar:
+            juntas += " LEFT JOIN titulos_detalhes d ON d.id = t.id"
+        if "pago_titulo" in juntar:
+            juntas += junta_tp
+        nada = "CAST(NULL AS VARCHAR)"
+        # O já pago da parcela é a mesma conta de titulos_parcelas (bi/cache.py), para somar igual ao do título.
+        return ("SELECT q.id_titulo, q.numero, t.id_cliente, "
+                f"{cliente} AS cliente, t.id_vendedor, t.emissao, q.vencimento, "
+                "CASE WHEN q.quitado = 1 THEN COALESCE(q.quitacao, t.quitacao) END AS quitacao, q.quitado, q.valor, "
+                "CASE WHEN q.quitado = 1 THEN q.valor ELSE LEAST(COALESCE(q.recebido, 0), q.valor) END AS pago, "
+                "t.total, t.quitado AS titulo_quitado, "
+                f"{pago_t if 'pago_titulo' in juntar else 'CAST(NULL AS DOUBLE)'} AS pago_titulo, "
+                f"{'d.nota' if 'nota' in juntar else nada} AS nota, {'d.prazo' if 'nota' in juntar else nada} AS prazo, "
+                "CAST(NULL AS INTEGER) AS n_parcelas, CAST(NULL AS INTEGER) AS n_pagas "
+                f"FROM parcelas_receber q JOIN titulos_receber t ON t.id = q.id_titulo{juntas}")
+
+    def _do_boleto(self, juntar: set[str] | frozenset[str] = frozenset()) -> str:
+        """Um título por linha, com as colunas do boleto que ORDENS usa (id_titulo, emissao, id_vendedor, total, cliente,
+        nota, pago_titulo), para pôr WHERE de t no fim: a ordem só por elas não precisa ler as parcelas."""
+        if not self.por_parcela():
+            return self._base(juntar)
+        junta_tp, pago_t, _, _ = self._parcelas()
+        juntas = ((" LEFT JOIN clientes c ON c.id = t.id_cliente" if "cliente" in juntar else "")
+                  + (" LEFT JOIN titulos_detalhes d ON d.id = t.id" if "nota" in juntar else "")
+                  + (junta_tp if "pago_titulo" in juntar else ""))
+        return ("SELECT t.id AS id_titulo, t.emissao, t.id_vendedor, t.total, "
+                f"{'c.nome' if 'cliente' in juntar else 'CAST(NULL AS VARCHAR)'} AS cliente, "
+                f"{'d.nota' if 'nota' in juntar else 'CAST(NULL AS VARCHAR)'} AS nota, "
+                f"{pago_t if 'pago_titulo' in juntar else 'CAST(NULL AS DOUBLE)'} AS pago_titulo "
+                f"FROM titulos_receber t{juntas}")
+
+    def _linhas(self, where: str, juntar: set[str] | frozenset[str] = frozenset()) -> str:
+        """As parcelas do filtro com os dias de atraso (o 1º ? é hoje; depois vêm os do WHERE)."""
+        return ("SELECT b.*, datediff('day', b.vencimento, CASE WHEN b.quitado = 1 THEN b.quitacao ELSE ? END) AS dias "
+                f"FROM ({self._base(juntar)}{where}) b")
+
     # --- o acesso -------------------------------------------------------------------------
     @staticmethod
     def _do_acesso(permitidos) -> tuple[str, list]:
@@ -418,7 +503,7 @@ class Credito:
             raise ValueError(f"ano inválido: {ano}")
         niveis = niveis_da_ordem(ordem, sentido)
         nomes = self.nomes_vendedores()
-        junta, pago, parcelas, pagas = self._parcelas()
+        junta, pago, _, _ = self._parcelas()
         dados_clientes = self._clientes(clientes, nomes, junta, pago) if clientes else []
 
         onde, params = [], []
@@ -439,56 +524,121 @@ class Credito:
             params.append(ano)
         where = f" WHERE {' AND '.join(onde)}" if onde else ""
 
-        valor, quantidade, quitados, atrasados, inadimplencia = self.cache.consulta(
-            "SELECT COALESCE(SUM(total), 0), COUNT(*), COUNT(*) FILTER (WHERE quitado = 1), "
+        # Compras por título; pontualidade e inadimplência por parcela (no modo por título, pelo título).
+        k = self._cartoes_titulos(where, params, hoje)
+        linhas, quitadas, atrasadas, inadimplencia = self.cache.consulta(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE quitado = 1), "
             f"COUNT(*) FILTER (WHERE quitado = 1 AND quitacao > vencimento + {TOLERANCIA}), "
-            "COALESCE(SUM(total) FILTER (WHERE quitado = 0 AND vencimento < ?), 0) "
-            f"FROM titulos_receber t{where}", [hoje - dt.timedelta(days=TOLERANCIA), *params])[0]
-
-        # A tabela: ordenada aqui (e não na página), para valer para o filtro inteiro e não só para as linhas mostradas.
-        # Cada nível com os vazios no fim; o desempate final é o de sempre (emissão mais recente, título maior).
-        por_nome = [sorted(nomes, key=lambda v: nomes[v].lower())] if any(c == "vendedor" for c, _ in niveis) else []
-        ordem_sql = ", ".join(f"{ORDENS[c]} {x.upper()} NULLS LAST" for c, x in niveis)
-        linhas = self.cache.consulta(
-            f"SELECT x.*, {GRAVIDADE} AS gravidade FROM ("
-            "SELECT t.id, t.id_cliente, c.nome AS cliente, t.id_vendedor, t.emissao, t.vencimento, t.quitacao, "
-            f"t.quitado, t.total, {pago} AS pago, {parcelas} AS parcelas, {pagas} AS pagas, "
-            "datediff('day', t.vencimento, CASE WHEN t.quitado = 1 THEN t.quitacao ELSE ? END) AS dias "
-            f"FROM titulos_receber t LEFT JOIN clientes c ON c.id = t.id_cliente{junta}{where}) x "
-            f"ORDER BY {ordem_sql}, x.emissao DESC, x.id DESC LIMIT ?",
-            [hoje, *params, *por_nome, MAX_TITULOS])
-        titulos = [{
-            "id": i, "id_cliente": idc, "cliente": nomec, "vendedor": nomes.get(v) or f"Vendedor {v}",
-            "emissao": emissao, "vencimento": venc, "quitacao": quit, "quitado": bool(quitado), "valor": total,
-            "pago": pg, "saldo": 0.0 if quitado else total - pg, "parcelas": n, "pagas": npg,
-            "dias_atraso": dias, "situacao": situacao(bool(quitado), dias or 0),
-        } for i, idc, nomec, v, emissao, venc, quit, quitado, total, pg, n, npg, dias, _g in linhas]
+            "COALESCE(SUM(valor - pago) FILTER (WHERE quitado = 0 AND vencimento < ? AND valor - pago > 0.005), 0) "
+            f"FROM ({self._base()}{where}) b", [hoje - dt.timedelta(days=TOLERANCIA), *params])[0]
+        por_parcela = self.por_parcela()
+        k.update(pontualidade=(quitadas - atrasadas) / quitadas if quitadas else None, quitados=quitadas,
+                 quitados_atrasados=atrasadas, inadimplencia=inadimplencia,
+                 unidade="parcelas" if por_parcela else "titulos")
+        titulos = self._tabela(where, params, hoje, niveis, nomes)
 
         avisos = []
-        if self.cache.sem_parcelas:
-            avisos.append("As parcelas dos títulos ainda não chegaram do computador da empresa: o valor já pago e o "
-                          "limite restante ainda não descontam as parcelas pagas.")
+        if self.cache.sem_parcelas:  # o resumo por título (titulos_parcelas), que o limite usa
+            avisos.append("As parcelas dos títulos ainda não chegaram do computador da empresa: "
+                          + ("o limite já utilizado e o restante ainda não descontam" if por_parcela else
+                             "o valor já pago e o limite restante ainda não descontam") + " as parcelas pagas.")
+        if not por_parcela:
+            avisos.append(("Não deu para ler as parcelas uma a uma no banco do ERP" if self.cache.info.get(
+                "parcelas_detalhe_erro") else "As parcelas uma a uma ainda não chegaram do computador da empresa")
+                + ": a tabela, a pontualidade e a inadimplência contam por título, pelo vencimento da última parcela, "
+                  "até a próxima atualização.")
         if clientes and self.cache.sem_bloqueio:
             avisos.append(self.aviso_bloqueio())
         return {
             "data_ref": self.cache.data_ref(),
             "extraido_em": self.cache.info.get("extraido_em"),
             "hoje": hoje,
+            "por_parcela": por_parcela,
             "filtros": {"clientes": clientes, "mes": mes, "ano": ano, "vendedor": vendedor},
             "ordem": {"coluna": niveis[0][0], "sentido": niveis[0][1]},  # a que manda
             "ordens": [{"coluna": c, "sentido": x} for c, x in niveis],
             "opcoes": self._opcoes(hoje, nomes, permitidos),
             "clientes": dados_clientes,
             "credito": self._soma(dados_clientes) if dados_clientes else None,
-            "cartoes": {
-                "valor": valor, "quantidade": quantidade, "ticket": valor / quantidade if quantidade else None,
-                "pontualidade": (quitados - atrasados) / quitados if quitados else None,
-                "quitados": quitados, "quitados_atrasados": atrasados, "inadimplencia": inadimplencia,
-            },
-            "titulos": {"linhas": titulos, "total": quantidade, "mostrando": len(titulos)},
+            "cartoes": k,
+            # total: títulos (boletos) do filtro; parcelas: as linhas deles; mostrando: os boletos da tabela
+            "titulos": {"linhas": titulos, "total": k["quantidade"], "parcelas": linhas, "mostrando": len(titulos)},
             "regra_parecer": REGRA,
             "avisos": avisos,
         }
+
+    def _cartoes_titulos(self, where: str, params: list, hoje: dt.date) -> dict:
+        """Os cartões por título (WHERE sobre o título t): as compras (valor, quantidade, ticket) e, como eram antes da
+        conta por parcela, a pontualidade pelos títulos quitados e a inadimplência pelo valor cheio dos títulos em aberto
+        vencidos há mais de TOLERANCIA dias. A página troca as duas últimas pelas das parcelas; o retrato da reanálise
+        guarda estas, como o parecer."""
+        valor, quantidade, quitados, atrasados, inadimplencia = self.cache.consulta(
+            "SELECT COALESCE(SUM(total), 0), COUNT(*), COUNT(*) FILTER (WHERE quitado = 1), "
+            f"COUNT(*) FILTER (WHERE quitado = 1 AND quitacao > vencimento + {TOLERANCIA}), "
+            "COALESCE(SUM(total) FILTER (WHERE quitado = 0 AND vencimento < ?), 0) "
+            f"FROM titulos_receber t{where}", [hoje - dt.timedelta(days=TOLERANCIA), *params])[0]
+        return {"valor": valor, "quantidade": quantidade, "ticket": valor / quantidade if quantidade else None,
+                "pontualidade": (quitados - atrasados) / quitados if quitados else None,
+                "quitados": quitados, "quitados_atrasados": atrasados, "inadimplencia": inadimplencia}
+
+    def _tabela(self, where: str, params: list, hoje: dt.date, niveis: list[tuple[str, str]],
+                nomes: dict[int, str]) -> list[dict]:
+        """Os boletos da tabela, cada um com as parcelas dele (itens, na ordem do número), até MAX_TITULOS boletos.
+        Ordenada aqui (e não na página), para valer para o filtro inteiro. Primeiro acha os boletos: as parcelas na
+        ordem pedida (cada nível com os vazios no fim; o desempate final é a emissão mais recente, o título maior e o
+        número da parcela), e cada boleto fica onde aparece a primeira parcela dele. Depois lê as parcelas desses
+        boletos. Só junta à busca o que a ordem precisa (o nome do cliente, a nota, o já pago do título)."""
+        colunas = {c for c, _ in niveis}
+        juntar = {JUNTAR[c] for c in colunas if c in JUNTAR}
+        por_nome = [sorted(nomes, key=lambda v: nomes[v].lower())] if "vendedor" in colunas else []
+        ordem_sql = ", ".join(f"{ORDENS[c]} {x.upper()} NULLS LAST" for c, x in niveis)
+        if not colunas & DA_PARCELA:
+            # Só colunas do boleto (a ordem padrão também): a ordem é a dos títulos, sem ler as parcelas.
+            ids = [i for (i,) in self.cache.consulta(
+                f"SELECT x.id_titulo FROM ({self._do_boleto(juntar)}{where}) x "
+                f"ORDER BY {ordem_sql}, x.emissao DESC, x.id_titulo DESC LIMIT ?", [*params, *por_nome, MAX_TITULOS])]
+        else:
+            corte = MAX_TITULOS * PARCELAS_POR_TITULO
+            while True:
+                achadas = [i for (i,) in self.cache.consulta(
+                    f"SELECT x.id_titulo FROM ({self._linhas(where, juntar)}) x "
+                    f"ORDER BY {ordem_sql}, x.emissao DESC, x.id_titulo DESC, x.numero LIMIT ?",
+                    [hoje, *params, *por_nome, corte])]
+                ids = list(dict.fromkeys(achadas))[:MAX_TITULOS]  # cada boleto na posição da primeira parcela dele
+                if len(ids) == MAX_TITULOS or len(achadas) < corte:
+                    break
+                corte *= 4  # boletos com parcelas demais: lê mais (no ERP não acontece)
+        if not ids:
+            return []
+        boletos: dict[int, dict] = {}
+        # A lista de códigos escrita na consulta (e não um parâmetro de lista): o DuckDB filtra já na leitura.
+        for (i, numero, idc, nomec, v, emissao, venc, quit, quitado, valor, pg, total, titulo_quitado, nota, prazo,
+             n, npg, dias) in self.cache.consulta(
+                "SELECT x.id_titulo, x.numero, x.id_cliente, x.cliente, x.id_vendedor, x.emissao, x.vencimento, "
+                "x.quitacao, x.quitado, x.valor, x.pago, x.total, x.titulo_quitado, x.nota, x.prazo, x.n_parcelas, "
+                "x.n_pagas, x.dias "
+                f"FROM ({self._linhas(f' WHERE t.id IN ({_marcas(ids)})', {'cliente', 'nota'})}) x "
+                "ORDER BY x.id_titulo, x.numero", [hoje, *ids]):
+            b = boletos.get(i)
+            if b is None:
+                b = boletos[i] = {
+                    "id": i, "id_cliente": idc, "cliente": nomec, "vendedor": nomes.get(v) or f"Vendedor {v}",
+                    "emissao": emissao, "nota": nota, "prazo": prazo, "valor": total, "quitado": bool(titulo_quitado),
+                    "parcelas": n, "pagas": npg, "itens": []}
+            b["itens"].append({
+                "numero": numero, "vencimento": venc, "quitacao": quit, "quitado": bool(quitado), "valor": valor,
+                "pago": pg, "saldo": 0.0 if quitado else valor - pg, "dias_atraso": dias,
+                "situacao": situacao(bool(quitado), dias or 0)})
+        saida = []
+        for i in ids:
+            b = boletos[i]
+            itens = b["itens"]
+            b["pago"] = sum(p["pago"] for p in itens)
+            b["saldo"] = 0.0 if b["quitado"] else b["valor"] - b["pago"]
+            if b["parcelas"] is None:  # parcela a parcela: as contagens saem das parcelas
+                b["parcelas"], b["pagas"] = len(itens), sum(p["quitado"] for p in itens)
+            saida.append(b)
+        return saida
 
     def _clientes(self, clientes: list[int], nomes: dict[int, str], junta: str, pago: str) -> list[dict]:
         """Limite, prazo e o que cada cliente tem em aberto. O limite é do cliente: todos os títulos em aberto dele o
@@ -837,7 +987,7 @@ class Credito:
         self._conferir()
         h = self._historico(int(cliente))
         c, hoje, inicio = h["cliente"], h["hoje"], h["inicio"]
-        k = self.calcular([c["id"]])["cartoes"]
+        k = self._cartoes_titulos(" WHERE t.id_cliente = ?", [c["id"]], hoje)  # por título, como o parecer
         curto = hoje - dt.timedelta(days=JANELA_CURTA)
         na_janela = "emissao > ? AND emissao <= ?"
         quitado = f"quitado = 1 AND {na_janela}"

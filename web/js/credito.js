@@ -26,10 +26,11 @@ const SITUACAO = {
   quitado: { rotulo: "Quitado", classe: "bom", icone: "certo" },
   quitado_atraso: { rotulo: "Quitado com atraso", classe: "ruim", icone: "alerta" },
 };
-// Colunas da tabela (chave = a coluna de ordenar no servidor) e o sentido do primeiro clique.
+// Colunas da tabela (chave = a coluna de ordenar no servidor) e o sentido do primeiro clique. A tabela tem uma linha
+// por parcela, agrupadas por boleto; sem as parcelas uma a uma no cache, uma por título (a coluna Nota vira Título).
 const COLUNAS = [
   { chave: "emissao", rotulo: "Emissão", sentido: "desc" },
-  { chave: "titulo", rotulo: "Título", sentido: "desc" },
+  { chave: "titulo", rotulo: "Nota", sentido: "desc", esq: true },
   { chave: "cliente", rotulo: "Cliente", sentido: "asc", esq: true, soVarios: true },
   { chave: "vendedor", rotulo: "Vendedor", sentido: "asc", esq: true },
   { chave: "vencimento", rotulo: "Vencimento", sentido: "desc" },
@@ -43,6 +44,8 @@ const COLUNAS = [
 // ordem=valor,cliente&sentido=desc,asc e fica no link e no navegador como o=valor-desc.cliente-asc.
 const ORDEM_PADRAO = [{ campo: "emissao", desc: true }];
 const colunaDe = (chave) => COLUNAS.find((c) => c.chave === chave);
+// O nome da coluna na tela: sem as parcelas uma a uma (por título), a coluna da nota mostra o código do título.
+const rotuloDe = (c, d) => (c.chave === "titulo" && d?.por_parcela === false ? "Título" : c.rotulo);
 const textoDaOrdem = (niveis) => niveis.map((n) => `${n.campo}-${n.desc ? "desc" : "asc"}`).join(".");
 const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
@@ -513,18 +516,21 @@ function cabecalhoClientes(d) {
 }
 
 // Pontualidade contra o "ok" da regra do parecer (90%): 90% exato é verde.
+// A pontualidade e a inadimplência contam parcela a parcela (k.unidade "parcelas"); sem as parcelas uma a uma no
+// cache, por título.
 function kpiPontualidade(i, k, regra) {
   const ok = regra?.pontual_ok ?? 0.9;
   const cor = k.pontualidade == null ? COR.neutro : k.pontualidade + 1e-9 >= ok ? COR.bom : COR.ruim;
+  const porTitulo = k.unidade === "titulos";
   return `
   <article class="cartao kpi entra" style="--i:${i};--cor:${cor}">
     ${cab("Pontualidade", "certo")}</div>
     <div class="kpi-corpo">
       ${anel({ pct: k.pontualidade ?? 0, cor, rotulo: "pontual", tamanho: 96 })}
       <div>
-        ${k.pontualidade == null ? `<div class="kpi-valor kpi-na">—</div><div class="kpi-meta">nenhum título quitado no filtro</div>`
+        ${k.pontualidade == null ? `<div class="kpi-valor kpi-na">—</div><div class="kpi-meta">${porTitulo ? "nenhum título quitado" : "nenhuma parcela quitada"} no filtro</div>`
           : `<div class="kpi-valor" data-contar="${k.pontualidade}" data-fmt="pct">0%</div>
-             <div class="kpi-meta"><b>${fmt.num(k.quitados - k.quitados_atrasados)}</b> de ${fmt.num(k.quitados)} quitados até 7 dias depois do vencimento</div>`}
+             <div class="kpi-meta"><b>${fmt.num(k.quitados - k.quitados_atrasados)}</b> de ${fmt.num(k.quitados)} ${porTitulo ? "quitados" : `parcela${k.quitados === 1 ? " quitada" : "s quitadas"}`} até 7 dias depois do vencimento</div>`}
       </div>
     </div>
   </article>`;
@@ -532,8 +538,9 @@ function kpiPontualidade(i, k, regra) {
 
 function kpiInadimplencia(i, k, periodo) {
   const cor = k.inadimplencia > 0 ? COR.ruim : COR.bom;
-  return kpiValor(i, cor, "Inadimplência", "alerta", k.inadimplencia, "moeda",
-    `em aberto, vencido há mais de ${TOLERANCIA} dias · ${periodo}`);
+  return kpiValor(i, cor, "Inadimplência", "alerta", k.inadimplencia, "moeda", k.unidade === "titulos"
+    ? `falta pagar dos títulos vencidos há mais de ${TOLERANCIA} dias · ${periodo}`
+    : `falta pagar das parcelas vencidas há mais de ${TOLERANCIA} dias · ${periodo}`);
 }
 
 // Restante contra zero: zero (usou o limite exato) ainda é verde.
@@ -572,8 +579,9 @@ function kpiUtilizado(i, cr) {
     "tendencia", cr.em_aberto, "moeda", meta, rodape);
 }
 
+// O valor já pago de uma linha: do boleto inteiro (com "1 de 3 parcelas") ou de uma parcela (parcelas = 1).
 function celulaPago(l) {
-  const parcelas = l.parcelas > 1 ? `${l.pagas} de ${l.parcelas} parcelas` : "";
+  const parcelas = l.parcelas > 1 ? `${l.pagas} de ${l.parcelas} parcelas pagas` : "";
   if (l.quitado) {
     return `<span class="fraco">${fmt.moeda2(l.pago)}</span>${parcelas ? `<small>${parcelas}</small>` : ""}`;
   }
@@ -582,6 +590,9 @@ function celulaPago(l) {
   return `<span class="cr-pago" data-tt="${esc(tt)}">${fmt.moeda2(l.pago)}</span><small>${parcelas || "pago em parte"}</small>`;
 }
 
+// A tabela vem do servidor com um boleto por item (b) e as parcelas dele em b.itens, na ordem do número. O boleto de uma
+// parcela só é uma linha; o de várias é uma linha do boleto (nota, prazo, valor total e já pago) e uma linha por parcela
+// logo abaixo, ligadas pelo fio à esquerda. Sem as parcelas uma a uma no cache, cada título é uma linha (como antes).
 function tabela(d, i, animar = true) {
   const t = d.titulos, varios = d.clientes.length !== 1;
   // a ordem que o servidor usou, só com as colunas que aparecem (o Cliente some com um cliente só)
@@ -589,10 +600,13 @@ function tabela(d, i, animar = true) {
   const niveis = todas.filter((n) => colunaVisivel(n.campo, d));
   const padrao = !todas.length || mesmosNiveis(todas, ORDEM_PADRAO);
   const colunas = COLUNAS.filter((c) => varios || !c.soVarios);
-  const nomeOrdem = niveis.map((n) => { const c = colunaDe(n.campo); return c.dica || c.rotulo.toLowerCase(); }).join(", depois ");
+  const nomeOrdem = niveis.map((n) => { const c = colunaDe(n.campo); return c.dica || rotuloDe(c, d).toLowerCase(); }).join(", depois ");
+  const porParcela = d.por_parcela !== false;
+  const plural = (n, um, varios_) => `${fmt.num(n)} ${n === 1 ? um : varios_}`;
+  const parcelas = porParcela && t.parcelas != null && t.parcelas !== t.total ? ` · ${plural(t.parcelas, "parcela", "parcelas")}` : "";
   const sub = t.total > t.mostrando
-    ? `${padrao ? `Os ${fmt.num(t.mostrando)} mais recentes` : `Os ${fmt.num(t.mostrando)} primeiros por ${esc(nomeOrdem)}`} de ${fmt.num(t.total)} títulos · ${esc(descricaoFiltro(d))}`
-    : `${fmt.num(t.total)} título${t.total === 1 ? "" : "s"} · ${esc(descricaoFiltro(d))}`;
+    ? `${padrao ? `Os ${fmt.num(t.mostrando)} mais recentes` : `Os ${fmt.num(t.mostrando)} primeiros por ${esc(nomeOrdem)}`} de ${plural(t.total, "título", "títulos")}${parcelas} · ${esc(descricaoFiltro(d))}`
+    : `${plural(t.total, "título", "títulos")}${parcelas} · ${esc(descricaoFiltro(d))}`;
   const dias = (l) => {
     if (l.dias_atraso == null) return "—";
     const tt = l.dias_atraso < 0 ? `${-l.dias_atraso} dia${l.dias_atraso === -1 ? "" : "s"} antes do vencimento`
@@ -604,33 +618,54 @@ function tabela(d, i, animar = true) {
     return `<span class="status ${x.classe}">${icone(x.icone)}${x.rotulo}</span>`;
   };
   const th = (c) => {
-    const m = marcaOrdem(niveis, c.chave);
+    const m = marcaOrdem(niveis, c.chave), rotulo = rotuloDe(c, d);
     return `<th class="${c.esq ? "esq" : ""}"${m.aria}><button type="button" class="cr-ordem${m.classe}" data-ordem="${c.chave}"
-      title="Ordenar por ${esc(c.dica || c.rotulo.toLowerCase())}">${esc(c.rotulo)}<span class="cr-seta" aria-hidden="true">${m.seta}</span></button></th>`;
+      title="Ordenar por ${esc(c.dica || rotulo.toLowerCase())}">${esc(rotulo)}<span class="cr-seta" aria-hidden="true">${m.seta}</span></button></th>`;
   };
   const TIPO = { emissao: "data", vencimento: "data", quitacao: "data", cliente: "texto", vendedor: "texto" };
   const linha = t.linhas.length ? linhaOrdem(niveis, ORDEM_PADRAO, (id) => {
     const c = colunaDe(id);
     if (!c) return null;
     if (id === "situacao") return { rotulo: c.rotulo, sentidos: ["da melhor para a pior", "da pior para a melhor"] };
-    return { rotulo: c.rotulo, tipo: TIPO[id] || "numero" };
+    return { rotulo: rotuloDe(c, d), tipo: TIPO[id] || "numero" };
   }) : "";
+  // n: a posição da linha na tabela, para só as 20 primeiras entrarem animadas
+  let n = 0;
+  const estilo = () => ` style="--i:${Math.min(n++, 20)}"`;
+  const nota = (b) => (b.nota ? esc(b.nota) : `<span class="fraco">${b.id}</span>`);
+  const cliente = (b) => (varios ? `<td class="cr-nome cr-quebra">${esc(b.cliente || `Cliente cód. ${b.id_cliente}`)}<small>código ${b.id_cliente}</small></td>` : "");
+  const daParcela = (p, pago) => `
+        <td>${p.vencimento ? fmt.data(p.vencimento) : "—"}</td><td>${p.quitacao ? fmt.data(p.quitacao) : "—"}</td>
+        <td>${fmt.moeda2(p.valor)}</td><td class="cr-pago-cel">${celulaPago(pago)}</td><td>${dias(p)}</td><td>${situacao(p.situacao)}</td>`;
+  const boleto = (b) => {
+    if (b.itens.length === 1) { // uma parcela só (ou um título, no modo por título): uma linha, como antes
+      const p = b.itens[0];
+      return `<tr${estilo()}>
+        <td>${fmt.data(b.emissao)}</td><td class="cr-nota">${nota(b)}</td>${cliente(b)}<td class="cr-nome">${esc(b.vendedor)}</td>
+        ${daParcela(p, { ...p, parcelas: b.parcelas, pagas: b.pagas })}</tr>`;
+    }
+    const k = b.itens.length;
+    const topo = `<tr class="cr-boleto"${estilo()}>
+        <td>${fmt.data(b.emissao)}</td>
+        <td class="cr-nota"><b>${nota(b)}</b><small>boleto em ${k} parcelas${b.prazo ? ` · ${esc(b.prazo.toLowerCase())}` : ""}</small></td>
+        ${cliente(b)}<td class="cr-nome">${esc(b.vendedor)}</td>
+        <td></td><td></td>
+        <td class="cr-total"><b>${fmt.moeda2(b.valor)}</b><small>total do boleto</small></td>
+        <td class="cr-pago-cel">${celulaPago(b)}</td><td></td><td></td></tr>`;
+    return topo + b.itens.map((p, j) => `<tr class="cr-parcela${j === k - 1 ? " fim" : ""}"${estilo()}>
+        <td></td><td class="cr-nota">Parcela ${fmt.num(p.numero ?? j + 1)} de ${k}</td>${varios ? "<td></td>" : ""}<td></td>
+        ${daParcela(p, { ...p, parcelas: 1, pagas: p.quitado ? 1 : 0 })}</tr>`).join("");
+  };
   const corpo = t.linhas.length ? `
     <div class="tabela-rolagem"><table class="dados cr-titulos">
       <thead><tr>${colunas.map(th).join("")}</tr></thead>
-      <tbody>${t.linhas.map((l, n) => `<tr style="--i:${Math.min(n, 20)}">
-        <td>${fmt.data(l.emissao)}</td><td class="fraco">${l.id}</td>
-        ${varios ? `<td class="cr-nome cr-quebra">${esc(l.cliente || `Cliente cód. ${l.id_cliente}`)}<small>código ${l.id_cliente}</small></td>` : ""}
-        <td class="cr-nome">${esc(l.vendedor)}</td>
-        <td>${l.vencimento ? fmt.data(l.vencimento) : "—"}</td><td>${l.quitacao ? fmt.data(l.quitacao) : "—"}</td>
-        <td>${fmt.moeda2(l.valor)}</td><td class="cr-pago-cel">${celulaPago(l)}</td><td>${dias(l)}</td><td>${situacao(l.situacao)}</td>
-      </tr>`).join("")}</tbody>
+      <tbody>${t.linhas.map(boleto).join("")}</tbody>
     </table></div>`
     : `<div class="vazio">${icone("recibo")}<p>Nenhum título neste filtro.</p></div>`;
   return `
   <section class="cartao secao${animar ? " entra" : ""}" id="cr-tabela" style="--i:${i}">
     <div class="cartao-cab">
-      <div><h3>${icone("recibo")}Títulos</h3><p class="sub">${sub}</p></div>
+      <div><h3>${icone("recibo")}Títulos${porParcela ? " e parcelas" : ""}</h3><p class="sub">${sub}</p></div>
     </div>
     ${linha}
     ${corpo}
@@ -1468,7 +1503,8 @@ function comoParecer(r) {
   return `
           <li><b>Parecer de um limite novo</b> (com um cliente escolhido): o limite total que o cliente vai ter, contra
             o histórico inteiro dele (qualquer vendedor, sem os filtros de mês, ano e vendedor) nos últimos 12 meses até o
-            dia da extração. É uma regra fixa, sem IA. <b>Não indicado</b>: título em aberto vencido há mais de
+            dia da extração. É uma regra fixa, sem IA, que conta por título, pelo vencimento da última parcela (a tabela
+            e os cartões contam por parcela). <b>Não indicado</b>: título em aberto vencido há mais de
             ${r.tolerancia} dias, pontualidade abaixo de ${pct(r.pontual_min)} ou limite pedido acima de ${r.folga_max}× o
             maior saldo em aberto. <b>Indicado com ressalvas</b>: vencido há até ${r.tolerancia} dias; pontualidade abaixo
             de ${pct(r.pontual_ok)} ou menos de ${r.min_quitados} títulos quitados; cliente há menos de ${r.meses_cliente}
@@ -1476,7 +1512,7 @@ function comoParecer(r) {
             para cima em ${fmt.moeda(r.arredondar)}); já deve mais que o limite pedido; ou
             nenhuma compra há mais de ${r.dias_sem_compra} dias. Senão, <b>Indicado</b>. Um limite igual ou menor que o de
             hoje não conta como aumento. <b>Maior saldo em aberto</b>: o máximo que o cliente deveu ao mesmo tempo nos 12
-            meses, pelo valor dos títulos (sem descontar as parcelas: não temos a data de cada uma). <b>Limite
+            meses, pelo valor dos títulos (sem descontar as parcelas já pagas). <b>Limite
             sugerido</b>: o que o histórico sustenta (${r.folga_ok}× esse saldo, arredondado); não aparece
             com inadimplência nem com pontualidade abaixo de ${pct(r.pontual_min)}.</li>`;
 }
@@ -1495,11 +1531,20 @@ function comoCalcula(d, i) {
             cancelados, desde o primeiro. Mês e ano filtram pela <b>data de emissão</b>; mês sem ano vale para aquele mês em
             todos os anos. O vendedor é o <b>vendedor do título</b>, não o da carteira do cliente.</li>
           <li><b>Compras:</b> valor total e quantidade de títulos; ticket médio = valor ÷ quantidade.</li>
-          <li><b>Pontualidade:</b> títulos quitados até 7 dias depois do vencimento ÷ títulos quitados. No Power BI o
-            cartão mostrava só 0 ou 1; aqui sai em %.</li>
-          <li><b>Inadimplência:</b> soma dos títulos em aberto vencidos há mais de 7 dias, pelo valor do título.</li>
-          <li><b>Valor já pago:</b> nos boletos divididos (7, 14, 21 dias…), o valor das parcelas já quitadas mais o que
-            entrou numa parcela paga em parte. Juros e abatimento não contam. O vencimento do título é o da última parcela.</li>
+          ${d.por_parcela === false
+            ? `<li><b>Por título, por enquanto:</b> as parcelas uma a uma ainda não chegaram do computador da empresa. Até
+              lá, o atraso, a pontualidade e a inadimplência contam por título, pelo vencimento da última parcela.</li>`
+            : `<li><b>Parcela a parcela:</b> nos boletos divididos (7, 14, 21 dias…), cada parcela conta pelo próprio
+              vencimento, como na página Inadimplência. Num boleto de 3 parcelas com a 1ª vencida há 8 dias e a última
+              ainda a vencer, a 1ª já é inadimplente: não espera a última vencer.</li>`}
+          <li><b>Pontualidade:</b> ${d.por_parcela === false ? "títulos quitados" : "parcelas quitadas"} até 7 dias depois do
+            vencimento ÷ ${d.por_parcela === false ? "títulos quitados" : "parcelas quitadas"}. No Power BI o cartão mostrava
+            só 0 ou 1 (e contava o título inteiro); aqui sai em %.</li>
+          <li><b>Inadimplência:</b> o que falta pagar ${d.por_parcela === false ? "dos títulos em aberto vencidos" : "das parcelas em aberto vencidas"}
+            há mais de 7 dias (a mesma conta da página Inadimplência). O parecer de um limite novo continua por título:
+            lá, o boleto só conta quando a última parcela passa dos 7 dias, e pelo valor cheio.</li>
+          <li><b>Valor já pago:</b> na parcela quitada, o valor dela; na parcela paga em parte, o que entrou nela. O do
+            boleto é a soma das parcelas. Juros e abatimento não contam.</li>
           <li><b>Limite já utilizado:</b> tudo o que o cliente ainda tem em aberto: <b>todos</b> os títulos em aberto dele,
             de qualquer emissão e vendedor, menos as parcelas já pagas. Não depende do mês, do ano nem do vendedor.</li>
           <li><b>Limite restante:</b> limite do cadastro − limite já utilizado (no Power BI, com mês e ano escolhidos, só os
@@ -1541,11 +1586,16 @@ function comoCalcula(d, i) {
             aberto com o limite, o atraso com ${TOLERANCIA} dias, a idade do Serasa com a validade, o lucro bruto e a
             margem com zero (negativo: vendeu abaixo do custo). O que bate exato fica verde; o que não tem com o que
             comparar (compras, ticket, limite, score, o lucro positivo) fica cinza.</li>
-          <li><b>Dias de atraso:</b> quitado = quitação − vencimento; em aberto = ${fmt.data(d.hoje)} (o dia da extração dos
-            dados) − vencimento. Negativo = antes do vencimento.</li>
-          <li><b>Tabela:</b> clique no nome de uma coluna para ordenar; de novo, para inverter. As colunas clicadas antes
-            continuam valendo para desempatar (até 3: o número ao lado da seta diz a vez de cada uma). A ordem vale para
-            todos os títulos do filtro, não só para os que aparecem.</li>
+          <li><b>Dias de atraso${d.por_parcela === false ? "" : " (de cada parcela)"}:</b> quitado = quitação − vencimento;
+            em aberto = ${fmt.data(d.hoje)} (o dia da extração dos dados) − vencimento. Negativo = antes do vencimento.</li>
+          <li><b>Tabela:</b> ${d.por_parcela === false ? "um título por linha." : `uma linha por parcela. O boleto de várias
+            parcelas aparece agrupado: a linha do boleto, com a nota, o prazo, o valor total e o já pago, e as parcelas logo
+            abaixo, ligadas pelo fio laranja.`} Clique no nome de uma coluna para ordenar; de novo, para inverter. As
+            colunas clicadas antes continuam valendo para desempatar (até 3: o número ao lado da seta diz a vez de cada
+            uma). A ordem vale para todos os títulos do filtro, não só para os que aparecem.${d.por_parcela === false ? "" : `
+            Valor e valor já pago ordenam pelo boleto inteiro; vencimento, quitação, atraso e situação ordenam pelas
+            parcelas, e o boleto vem inteiro onde cai a primeira parcela dele (pelo atraso, do maior para o menor, primeiro
+            o boleto da parcela mais atrasada). Aparecem até 500 boletos.`}</li>
         </ol>
       </div>
     </details>

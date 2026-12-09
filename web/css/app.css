@@ -1539,6 +1539,21 @@ table.dados.cr-titulos tbody tr:nth-child(n+21) { animation: none; }
 .cr-titulos td:last-child, .cr-titulos th:last-child { text-align: left; }
 .cr-titulos td .status { padding: 3px 9px 3px 6px; font-size: 12px; }
 .cr-dias.atraso { color: var(--cr-ruim); font-weight: 700; }
+/* Boleto em várias parcelas: a linha do boleto (nota, prazo, valor total e já pago) e as parcelas logo abaixo, com o
+   fundo levemente tingido e um fio à esquerda que liga cada parcela ao boleto; entre as parcelas, linha tracejada, e
+   no fim do boleto, a linha cheia. A primeira coluna fica presa na rolagem: o fundo vai nela também. */
+.cr-titulos td.cr-nota { text-align: left; }
+.cr-titulos td.cr-nota small, .cr-titulos td.cr-total small { display: block; color: var(--tinta-3); font-weight: 500; font-size: 11.5px; }
+.cr-titulos td.cr-nota small { white-space: normal; max-width: 150px; line-height: 1.3; }  /* o prazo quebra: a coluna não alarga a tabela */
+table.dados.cr-titulos tr.cr-boleto td, table.dados.cr-titulos tr.cr-parcela td { background: color-mix(in srgb, var(--acento) 5%, var(--surface)); }
+table.dados.cr-titulos tr.cr-boleto:hover td, table.dados.cr-titulos tr.cr-parcela:hover td { background: color-mix(in srgb, var(--acento) 10%, var(--surface)); }
+table.dados.cr-titulos tr.cr-boleto td { border-bottom-color: transparent; }
+table.dados.cr-titulos tr.cr-parcela td { border-bottom: 1px dashed var(--linha); padding-top: 6px; padding-bottom: 6px; }
+table.dados.cr-titulos tr.cr-parcela.fim td { border-bottom: 1px solid var(--linha-forte); }
+.cr-titulos tr.cr-parcela td.cr-nota { position: relative; padding-left: 30px; color: var(--tinta-2); }
+.cr-titulos tr.cr-parcela td.cr-nota::before { content: ""; position: absolute; left: 14px; top: 0; bottom: -1px; border-left: 2px solid var(--acento); }
+.cr-titulos tr.cr-parcela.fim td.cr-nota::before { bottom: 50%; }
+.cr-titulos tr.cr-parcela td.cr-nota::after { content: ""; position: absolute; left: 14px; top: 50%; width: 9px; border-top: 2px solid var(--acento); }
 /* parecer de um limite novo */
 .cr-analise .cartao-cab { margin-bottom: 12px; }
 .cr-analise-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
