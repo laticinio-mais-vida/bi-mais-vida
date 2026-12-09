@@ -7,7 +7,7 @@
 //   linhas de um vendedor ou da equipe (o seletor da janela troca).
 // A tabela entra em lotes de 100 linhas, sem a animação das linhas (centenas de linhas animando travam o navegador), e
 // ordena em até 3 níveis, como no CRM.
-import { api, esc, fmt, icone, clicarOrdem, ordenarPorNiveis, marcaOrdem, linhaOrdem } from "./util.js";
+import { api, esc, fmt, icone, clicarOrdem, ordenarPorNiveis, marcaOrdem, linhaOrdem, SENTIDOS, irParaLogin } from "./util.js";
 
 const LOTE = 100, FOLGA = 25;
 const semAcento = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -200,6 +200,7 @@ function criar() {
     carregar();
   });
   dlg.addEventListener("close", () => {
+    if (dlg.open) return; // o aviso de fechar chega depois: se a janela já abriu de novo, ele é de antes
     estado.pedido += 1;
     vigia?.disconnect();
     vigia = null;
@@ -216,6 +217,7 @@ function aoClicar(e) {
   const b = e.target.closest("button");
   if (!b) return;
   if ("fechar" in b.dataset) return dlg.close();
+  if (b.dataset.exportar) return exportar(b.dataset.exportar, b);
   if ("expandir" in b.dataset) {
     b.parentElement.classList.remove("recolhido");
     return b.remove();
@@ -374,8 +376,13 @@ function desenhar() {
       <div class="mc-filtros">${seletorVendedor(d)}
         <label class="campo sem-seta mc-busca"><span class="ic-campo">${icone("busca")}</span>
           <input type="search" id="mc-busca" placeholder="${esc(L.busca)}" autocomplete="off" spellcheck="false" aria-label="${esc(L.busca)}"></label></div>
-      <span class="mc-contagem" id="mc-contagem"></span>
+      <div class="mc-direita"><span class="mc-contagem" id="mc-contagem"></span>
+        <div class="acoes-relatorio">
+          <button type="button" class="btn" data-exportar="excel" title="Baixar em Excel os clientes da lista, com a busca e a ordem da tela">${icone("abaixo")}<span>Excel</span></button>
+          <button type="button" class="btn" data-exportar="pdf" title="Baixar em PDF os clientes da lista, com a busca e a ordem da tela">${icone("arquivo")}<span>PDF</span></button>
+        </div></div>
     </div>
+    <p class="mc-arquivo" id="mc-arquivo" role="status" hidden></p>
     <div id="mc-tabela" class="mc-area"></div>
   </div>`;
   desenharTabela();
@@ -423,6 +430,7 @@ function desenharTabela() {
   const total = d.itens.length;
   document.getElementById("mc-contagem").textContent = lista.length === total
     ? plural(total, "cliente", "clientes") : `${fmt.num(lista.length)} de ${plural(total, "cliente", "clientes")}`;
+  dlg.querySelectorAll("[data-exportar]").forEach((b) => { if (!b.classList.contains("girando")) b.disabled = !lista.length; });
   if (!total) {
     area.innerHTML = `<div class="vazio">${icone("certo")}<p>${vazio(d)}</p></div>`;
     return;
@@ -471,4 +479,75 @@ function maisLinhas(cols) {
   tbody.insertAdjacentHTML("beforeend", listaAtual.slice(de, desenhadas).map((c) => linha(c, cols)).join(""));
   avisoMais();
   vigiar(cols);
+}
+
+// ---------- o Excel e o PDF da lista ----------
+// A chave de cada linha (o servidor acha a linha por ela): o cliente; nos atendimentos, o cliente e o dia esperado.
+const chave = (c) => (c.dia ? `${c.id}|${c.dia}` : String(c.id));
+
+// A busca e a ordem da tela por extenso, para o cabeçalho do arquivo (o período e o vendedor o servidor já põe).
+function textoFiltros() {
+  const partes = [];
+  if (estado.busca.trim()) partes.push(`Busca: “${estado.busca.trim()}”`);
+  const cols = colunas(estado.dados);
+  const ordem = estado.ordens.map((n) => {
+    const c = cols.find((x) => x.id === n.campo);
+    if (!c) return null;
+    const s = c.sentidos || SENTIDOS[c.tipo] || SENTIDOS.numero;
+    return `${c.rotulo} (${s[n.desc ? 1 : 0]})`;
+  }).filter(Boolean);
+  if (ordem.length) partes.push(`Ordem: ${ordem.join(" › ")}`);
+  return partes.join(" · ");
+}
+
+function avisoArquivo(texto, erro = false) {
+  const p = dlg.querySelector("#mc-arquivo");
+  if (!p) return;
+  p.hidden = !texto;
+  p.textContent = texto || "";
+  p.classList.toggle("erro", erro);
+}
+
+// Pede ao servidor o Excel ou o PDF de todas as linhas da lista como estão na tela (com a busca e a ordem, e não só as
+// já desenhadas) e baixa. O recado fica na própria janela: o aviso da página ficaria atrás do fundo escuro.
+async function exportar(formato, botao) {
+  const d = estado.dados;
+  if (!d || !listaAtual.length) return avisoArquivo("Nenhum cliente na lista para baixar.", true);
+  const nome = formato === "pdf" ? "PDF" : "Excel", pedido = estado.pedido;
+  botao.disabled = true;
+  botao.classList.add("girando");
+  avisoArquivo(`Montando o ${nome}…`);
+  try {
+    const r = await fetch(`${estado.op.url}/exportar`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...estado.op.params, formato, itens: listaAtual.map(chave), filtros: textoFiltros() }),
+    });
+    if (r.status === 401) { irParaLogin(); return; }
+    if (!r.ok) {
+      let msg = `erro ${r.status}`;
+      try { msg = (await r.json()).erro || msg; } catch { /* sem corpo */ }
+      throw new Error(msg);
+    }
+    const blob = await r.blob();
+    if (pedido !== estado.pedido || !dlg.open) return; // a janela fechou ou trocou de lista enquanto o arquivo vinha
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = nomeDoArquivo(r.headers.get("Content-Disposition")) || `Lista de clientes.${formato === "pdf" ? "pdf" : "xlsx"}`;
+    dlg.appendChild(link); // dentro da janela: com ela aberta, o resto da página não recebe cliques
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    avisoArquivo(`${nome} salvo em Downloads.`);
+  } catch (err) {
+    if (pedido === estado.pedido && dlg.open) avisoArquivo(`Não foi possível baixar o ${nome}: ${err.message}`, true);
+  } finally {
+    botao.classList.remove("girando");
+    botao.disabled = !listaAtual.length;
+  }
+}
+
+function nomeDoArquivo(cabecalho) {
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(cabecalho || "");
+  if (utf8) { try { return decodeURIComponent(utf8[1]); } catch { /* usa o outro */ } }
+  return /filename="([^"]+)"/i.exec(cabecalho || "")?.[1];
 }

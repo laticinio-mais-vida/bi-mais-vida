@@ -191,7 +191,11 @@ def _pdf(s) -> str:
     return str(s).translate(_TROCAS).encode("cp1252", "ignore").decode("cp1252")
 
 
-def pdf(titulo: str, descricao: str, info: str, resposta: str, colunas: list[str], linhas: list) -> bytes:
+def pdf(titulo: str, descricao: str, info: str, resposta: str, colunas: list[str], linhas: list,
+        max_linhas: int = 6, larga: str | None = None) -> bytes:
+    """max_linhas: as linhas de texto de uma célula da tabela; o que passar delas termina em "…". larga: a coluna (pelo
+    nome) que pode passar da largura máxima das outras. As duas servem às listas de clientes com os itens que faltaram
+    do mix (bi/metas_clientes.py), que têm um texto longo numa coluna só."""
     fpdf = _importar(PDF)
 
     class Documento(fpdf.FPDF):
@@ -215,7 +219,7 @@ def pdf(titulo: str, descricao: str, info: str, resposta: str, colunas: list[str
     cabecalho = [_pdf(c) for c in colunas]
     corpo = [[_pdf(texto(v, f)) for v, f in zip(ln, fmts)] for ln in linhas]
     tamanho = 8 if len(colunas) <= 8 else 7 if len(colunas) <= 12 else 6
-    larguras = _larguras_pdf(doc, cabecalho, corpo, tamanho)
+    larguras = _larguras_pdf(doc, cabecalho, corpo, tamanho, _pdf(larga) if larga else None)
     doc.add_page(orientation="L" if sum(larguras) > 210 - 24 else "P")
 
     doc.set_font("helvetica", "B", 8)
@@ -246,7 +250,7 @@ def pdf(titulo: str, descricao: str, info: str, resposta: str, colunas: list[str
         doc.ln(1)
     if corpo:
         alinhar = tuple("RIGHT" if f in NUMERICOS else "LEFT" for f in fmts)
-        _tabela(doc, cabecalho, corpo, alinhar, tamanho, larguras)
+        _tabela(doc, cabecalho, corpo, alinhar, tamanho, larguras, max_linhas)
     else:
         doc.set_font("helvetica", size=10)
         doc.set_text_color(*TINTA)
@@ -254,15 +258,16 @@ def pdf(titulo: str, descricao: str, info: str, resposta: str, colunas: list[str
     return bytes(doc.output())
 
 
-def _larguras_pdf(doc, cabecalho, corpo, tamanho) -> list[float]:
-    """Largura natural de cada coluna (mm): o maior conteúdo das primeiras linhas; o cabeçalho quebra em linhas."""
+def _larguras_pdf(doc, cabecalho, corpo, tamanho, larga: str | None = None) -> list[float]:
+    """Largura natural de cada coluna (mm): o maior conteúdo das primeiras linhas, até 70 mm (a coluna larga, até 160);
+    o cabeçalho quebra em linhas."""
     doc.set_font("helvetica", "B", tamanho)
     cab = [doc.get_string_width(c) for c in cabecalho]
     doc.set_font("helvetica", "", tamanho)
     larguras = []
     for j in range(len(cabecalho)):
         conteudo = max((doc.get_string_width(ln[j]) for ln in corpo[:300] if j < len(ln)), default=0)
-        larguras.append(min(max(conteudo, min(cab[j], 28), 8), 70) + 4)
+        larguras.append(min(max(conteudo, min(cab[j], 28), 8), 160 if cabecalho[j] == larga else 70) + 4)
     return larguras
 
 
@@ -312,7 +317,7 @@ def _encaixar(doc, cabecalho, corpo, tamanho, larguras, folga) -> list[float]:
     return [w - s * excesso / sum(sobra) for w, s in zip(larguras, sobra)]
 
 
-def _tabela(doc, cabecalho, corpo, alinhar, tamanho, larguras=None) -> None:
+def _tabela(doc, cabecalho, corpo, alinhar, tamanho, larguras=None, max_linhas: int = 6) -> None:
     """Tabela desenhada direto (a do fpdf2 mede cada célula duas vezes e leva segundos em milhares de linhas): cabeçalho
     repetido em cada página, linhas zebradas e o texto quebrado dentro da coluna."""
     altura, folga = tamanho * 0.42, 1.2  # mm por linha de texto; espaço em volta do texto
@@ -321,7 +326,7 @@ def _tabela(doc, cabecalho, corpo, alinhar, tamanho, larguras=None) -> None:
 
     def linha(celulas, negrito: bool, fundo) -> None:
         doc.set_font("helvetica", "B" if negrito else "", tamanho)
-        partes = [_quebrar(doc, c, w - 2 * folga) for c, w in zip(celulas, larguras)]
+        partes = [_quebrar(doc, c, w - 2 * folga, max_linhas) for c, w in zip(celulas, larguras)]
         h = max(len(p) for p in partes) * altura + 2 * folga
         if doc.get_y() + h > doc.page_break_trigger and not negrito:
             doc.add_page(same=True)

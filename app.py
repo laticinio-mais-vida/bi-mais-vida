@@ -1596,6 +1596,24 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "config": cfg, "ativo": self.app.vps})
             if url.path in ("/api/manejo/justificar", "/api/manejo/veredito"):
                 return self._mudar_manejo(usuario, url.path, self._corpo_json())
+            if url.path == "/api/metas/clientes/exportar":  # a lista da janela da página Metas, em Excel ou PDF (só lê)
+                if "metas" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página de Metas", HTTPStatus.FORBIDDEN)
+                corpo = self._corpo_json()
+                if str(corpo.get("visao") or "es") not in self._visoes_do_acesso(usuario):
+                    return self._erro("seu acesso não inclui esta visão", HTTPStatus.FORBIDDEN)
+                conteudo, nome, formato = self.app.metas_clientes.exportar_metas(usuario, corpo, self._ids(usuario))
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path == "/api/gestao/desempenho/clientes/exportar":  # a lista do painel de desempenho (só lê)
+                if not self._pode_gestao(usuario):
+                    return
+                corpo = self._corpo_json()
+                d = self.app.gestao.desempenho_clientes(usuario, escopo_vendedores(usuario), corpo.get("regiao"),
+                                                        corpo.get("periodo"), corpo.get("lista"), corpo.get("vendedor"))
+                conteudo, nome, formato = self.app.gestao.listas_clientes.exportar_painel(usuario, corpo, d)
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
             if url.path == "/api/manejo/exportar":  # a tabela como está na tela, em Excel ou PDF (só lê)
                 if not self._pode_manejo(usuario):
                     return

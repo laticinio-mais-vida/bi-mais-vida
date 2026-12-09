@@ -61,6 +61,7 @@ from collections import defaultdict
 from .crm import LINHA_MUSSARELA, normalizar
 from .indicadores import _PEDIDO_VALIDO
 from .manejo import nome_erp
+from .configuracao import VISOES
 from .metas import MESES, _fim_do_mes
 
 MESES_DA_MEDIA = 6  # a compra média por mês da lista de não atendidos: os meses fechados antes do período
@@ -405,3 +406,227 @@ class ClientesDaMeta:
         resumo = {"esperados": len(visitas), "atendidos": len(visitas) - len(sem), "nao_atendidos": len(sem),
                   "fora_do_dia": fora_do_dia}
         return itens, resumo
+
+    # ---------- o Excel e o PDF das listas ----------
+    def exportar_metas(self, usuario: dict, corpo: dict, permitidos: set[int] | None) -> tuple[bytes, str, str]:
+        """O arquivo de uma lista da página Metas, como está na janela: corpo = {lista (nao_atendidos|mix), visao,
+        meses ("2026-10,2026-11"), vendedores ("124,141"; vazio = todos), formato (excel|pdf), itens (as chaves das
+        linhas, na ordem da janela), filtros (a busca e a ordem por extenso)}. A lista é lida de novo com o acesso de quem
+        baixa. Devolve (conteúdo, nome do arquivo, formato)."""
+        corpo = corpo if isinstance(corpo, dict) else {}
+        lista = corpo.get("lista")
+        if lista not in ("nao_atendidos", "mix"):
+            raise ValueError("lista desconhecida")
+        visao = str(corpo.get("visao") or "es")
+        try:
+            meses = [tuple(int(p) for p in m.split("-")) for m in str(corpo.get("meses") or "").split(",") if m.strip()]
+            vendedores = [int(x) for x in str(corpo.get("vendedores") or "").split(",") if x.strip()] or None
+        except ValueError:
+            raise ValueError("meses ou vendedores inválidos") from None
+        _formato(corpo)  # antes da conta: o pedido errado volta logo
+        d = (self.nao_atendidos if lista == "nao_atendidos" else self.fora_do_mix)(visao, meses, vendedores, permitidos)
+        aba = VISOES[visao]["titulo"]
+        titulo = f"{aba} · {TITULOS_ARQUIVO[lista]} · {d['periodo']['rotulo']}"
+        nome = f"{aba} - {TITULOS_ARQUIVO[lista]} - {d['periodo']['rotulo']}"
+        vend = f"Vendedores: {', '.join(v['nome'] for v in d['vendedores'])}" if vendedores else ""
+        ref = f"vendas até {dt.date.fromisoformat(d['data_ref']):%d/%m/%Y}" if d.get("data_ref") else ""
+        return self._arquivo(lista, d, corpo, usuario, titulo, nome, vend, ref)
+
+    def exportar_painel(self, usuario: dict, corpo: dict, d: dict) -> tuple[bytes, str, str]:
+        """O arquivo de uma lista do painel de desempenho, como está na janela. d: a lista já lida com o acesso de quem
+        baixa (Gestao.desempenho_clientes); corpo: formato, itens e filtros, como em exportar_metas."""
+        corpo = corpo if isinstance(corpo, dict) else {}
+        _formato(corpo)
+        lista, p = d["lista"], d["periodo"]
+        ini, fim = dt.date.fromisoformat(p["inicio"]), dt.date.fromisoformat(p["fim"])
+        if lista == "positivacao":
+            quando = f"de {dt.date.fromisoformat(d['mes']):%d/%m} a {fim:%d/%m/%Y}"
+        elif ini == fim:
+            quando = f"{fim:%d/%m/%Y}"
+        else:
+            quando = f"semana de {ini:%d/%m} a {fim:%d/%m/%Y}"
+        quem = d["vendedores"][0]["nome"] if len(d["vendedores"]) == 1 else f"equipe {d['regiao']}"
+        titulo = f"Desempenho da equipe {d['regiao']} · {TITULOS_ARQUIVO[lista]} · {quando} · {quem}"
+        nome = f"Desempenho {d['regiao']} - {TITULOS_ARQUIVO[lista]} - {quando.replace('/', '-')} - {quem}"
+        copia = d.get("copia")
+        ref = (f"cópia do banco de {dt.datetime.fromisoformat(copia):%d/%m/%Y às %H:%M}" if copia else "")
+        return self._arquivo(lista, d, corpo, usuario, titulo, nome, "", ref)
+
+    def _arquivo(self, lista: str, d: dict, corpo: dict, usuario: dict, titulo: str, nome: str, vendedores: str,
+                 ref: str) -> tuple[bytes, str, str]:
+        from . import arquivos
+        formato = _formato(corpo)
+        pedidos = corpo.get("itens")
+        if not isinstance(pedidos, list) or not pedidos:
+            raise ValueError("nenhum cliente na lista para baixar")
+        maximo = arquivos.MAX_LINHAS[formato]
+        if len(pedidos) > maximo:
+            raise ValueError(f"o {'PDF' if formato == arquivos.PDF else 'Excel'} vai até {maximo} clientes: use a busca "
+                             f"para diminuir a lista{' ou baixe o Excel' if formato == arquivos.PDF else ''}")
+        por_chave = {chave_da_linha(c): c for c in d["itens"]}
+        itens = [por_chave[k] for k in dict.fromkeys(str(x) for x in pedidos) if k in por_chave]
+        if not itens:
+            raise ValueError("os clientes da lista mudaram: feche a janela e abra a lista de novo")
+        filtros = " ".join(str(corpo.get("filtros") or "").split())[:600]
+        excel = formato == arquivos.EXCEL
+        colunas, linhas = _tabela_arquivo(lista, d, itens, excel)
+        agora = dt.datetime.now()
+        info = " · ".join(x for x in (
+            _resumo_arquivo(lista, d["resumo"]), vendedores, filtros or "Todos os clientes da lista",
+            f"{len(itens)} {'cliente' if len(itens) == 1 else 'clientes'}", ref,
+            f"baixado em {agora:%d/%m/%Y às %H:%M} por {usuario.get('nome') or usuario.get('login') or ''}".strip())
+            if x)
+        regra = REGRAS_ARQUIVO[lista]
+        if excel:
+            conteudo = arquivos.excel(titulo, regra, info, colunas, linhas)
+        else:  # a coluna dos itens que faltaram do mix pode ter 20 itens: mais linhas por célula
+            mix = lista in ("mix", "outras")
+            conteudo = arquivos.pdf(titulo, regra, info, "", colunas, linhas, max_linhas=30 if mix else 6,
+                                    larga="Faltou" if mix else None)
+        return conteudo, arquivos.nome_arquivo(nome, formato, dt.date.today()), formato
+
+
+# --- o arquivo das listas -------------------------------------------------------------------------
+TITULOS_ARQUIVO = {
+    "nao_atendidos": "Clientes não atendidos", "mix": "Clientes que não compraram produtos indicados",
+    "positivacao": "Positivação", "atendimentos": "Atendimentos", "mussarela": "Mussarela", "outras": "Outras linhas"}
+_POTENCIAL = ("Potencial do mês: a média do que o cliente comprou nos 2 meses fechados antes do mês, com qualquer "
+              "vendedor (a conta da meta do dia).")
+REGRAS_ARQUIVO = {
+    "nao_atendidos": ("Clientes da carteira de hoje (ativos, sem “PEDIDO BLOQUEADO” no nome) que não compraram com o "
+                      "próprio vendedor no mês (com vários meses, em pelo menos um deles). Compra média por mês: o que o "
+                      "cliente comprou nos 6 meses antes do período, com qualquer vendedor, ÷ 6."),
+    "mix": ("Clientes da carteira de hoje que compraram com o próprio vendedor no período e deixaram de levar algum item "
+            "do mix ideal do segmento (CRM › Configurar › Mix ideal). O que levaram vale com qualquer vendedor; "
+            "devolução não tira o item."),
+    "positivacao": ("Clientes da carteira de hoje (ativos, sem “PEDIDO BLOQUEADO” no nome) que não compraram com o "
+                    "próprio vendedor do dia 1º do mês até o fim do período. " + _POTENCIAL),
+    "atendimentos": ("Clientes esperados na rota do período sem pedido de venda no dia da rota (a conta da linha "
+                     "Atendimentos do painel). O pedido feito em outro dia da semana não conta como atendimento. "
+                     + _POTENCIAL),
+    "mussarela": ("Clientes da carteira de hoje que compraram com o vendedor no período ou eram esperados na rota, de "
+                  "segmento com “Qualquer mussarela” no mix ideal, que não levaram mussarela (o grupo mussarela da "
+                  "página Metas, com qualquer vendedor). " + _POTENCIAL),
+    "outras": ("Os mesmos clientes da lista Mussarela, comparados com o mix ideal do segmento sem o item da mussarela; "
+               "devolução não tira o item. " + _POTENCIAL),
+}
+
+
+def chave_da_linha(c: dict) -> str:
+    """A chave de uma linha da lista (a janela manda as da tela): o cliente; nos atendimentos, o cliente e o dia."""
+    return f"{c['id']}|{c['dia']}" if c.get("dia") else str(c["id"])
+
+
+def _formato(corpo: dict) -> str:
+    from . import arquivos
+    formato = corpo.get("formato")
+    if formato not in (arquivos.EXCEL, arquivos.PDF):
+        raise ValueError("escolha o formato: Excel ou PDF")
+    return formato
+
+
+def _n(x) -> str:
+    return f"{int(x or 0):,}".replace(",", ".")
+
+
+def _resumo_arquivo(lista: str, r: dict | None) -> str:
+    if not r:
+        return ""
+    if lista in ("nao_atendidos", "positivacao"):
+        outro = f" ({_n(r['com_outro'])} com outro vendedor)" if r.get("com_outro") else ""
+        return (f"Carteira de hoje: {_n(r['carteira'])} · compraram com o vendedor: {_n(r['atendidos'])} · "
+                f"não compraram: {_n(r['nao_atendidos'])}{outro}")
+    if lista == "atendimentos":
+        fora = f" ({_n(r['fora_do_dia'])} com pedido fora do dia da rota)" if r.get("fora_do_dia") else ""
+        return (f"Esperados: {_n(r['esperados'])} · atendidos: {_n(r['atendidos'])} · "
+                f"não atendidos: {_n(r['nao_atendidos'])}{fora}")
+    if lista == "mix":
+        return (f"Compraram com o vendedor: {_n(r['atendidos'])} · levaram todo o mix: {_n(r['completos'])} · "
+                f"deixaram de levar algum item: {_n(r['com_falta'])}")
+    levaram = "levaram mussarela" if lista == "mussarela" else "levaram todo o mix (sem a mussarela)"
+    return (f"Clientes do período: {_n(r['base'])} ({_n(r['atendidos'])} compraram com o vendedor, "
+            f"{_n(r['esperados_sem_compra'])} esperados na rota sem compra) · {levaram}: {_n(r['completos'])} · "
+            f"na lista: {_n(r['com_falta'])}")
+
+
+def _data(iso):
+    return dt.date.fromisoformat(iso) if iso else None
+
+
+def _cidade(c: dict) -> str | None:
+    return "/".join(p for p in (c.get("cidade"), c.get("uf")) if p) or None
+
+
+def _situacao(c: dict) -> str:
+    """O que a janela marca embaixo do cliente nas listas de mix do painel."""
+    if c.get("outros"):
+        return f"comprou com {', '.join(c['outros'])}"
+    if c.get("pedido_sem_nota"):
+        return "fez pedido no período, ainda sem nota"
+    if c.get("comprou") is False:
+        return "não comprou no período"
+    return "comprou com o vendedor"
+
+
+def _tabela_arquivo(lista: str, d: dict, itens: list[dict], excel: bool) -> tuple[list[str], list[list]]:
+    """As colunas e as linhas do arquivo, na ordem dos itens. O Excel traz o código do cliente (para achar no ERP) e cada
+    informação numa coluna (para filtrar e somar). O PDF fica como a janela: o que ela marca embaixo do cliente (quem
+    comprou com outro vendedor, quem não comprou no período) vai junto do nome, e o vendedor só aparece quando a lista
+    tem mais de um (o título já diz qual é)."""
+    cols: list[tuple[str, object]] = []
+
+    def col(rotulo, valor, onde="ambos"):
+        if onde == "ambos" or (onde == "excel") == excel:
+            cols.append((rotulo, valor))
+
+    def marca(c) -> str | None:  # o que a janela mostra embaixo do nome do cliente
+        if lista in ("nao_atendidos", "positivacao") and c.get("outros"):
+            return f"comprou com {', '.join(c['outros'])}"
+        if lista in ("mussarela", "outras"):
+            s = _situacao(c)
+            return None if s == "comprou com o vendedor" else s
+        return None
+
+    col("Cliente", lambda c: c["nome"], "excel")
+    col("Cliente", lambda c: c["nome"] + (f" · {marca(c)}" if marca(c) else ""), "pdf")
+    col("Código do cliente", lambda c: c["id"], "excel")
+    if excel or len({c["vendedor"]["id"] for c in itens}) > 1:
+        col("Vendedor", lambda c: c["vendedor"]["nome"])
+    if lista in ("nao_atendidos", "positivacao"):
+        col("Área", lambda c: c.get("area"))
+        col("Cidade", _cidade)
+        col("Segmento", lambda c: c.get("segmento"))
+        col("Última compra", lambda c: _data(c.get("ultima")))
+        col("Dias sem comprar", lambda c: c.get("dias"), "excel")
+        if lista == "nao_atendidos":
+            col("Compra média por mês (R$)", lambda c: c["media"])
+            if len(d["periodo"]["meses"]) > 1:
+                col("Meses sem compra", lambda c: ", ".join(c["meses_sem"]))
+        else:
+            col("Potencial do mês (R$)", lambda c: c["potencial"])
+        col("Comprou com outro vendedor", lambda c: ", ".join(c["outros"]) or None, "excel")
+    elif lista == "atendimentos":
+        col("Área", lambda c: c.get("area"))
+        col("Cidade", _cidade, "excel")
+        col("Dia esperado", lambda c: _data(c["dia"]))
+        col("Frequência", lambda c: c.get("frequencia") or "semanal (sem frequência no cadastro)")
+        col("Último pedido", lambda c: _data(c.get("ultimo_pedido")))
+        col("Pedido fora do dia da rota",
+            lambda c: ", ".join(f"{_data(x):%d/%m}" for x in c["fora_do_dia"]) or None)
+        col("Potencial do mês (R$)", lambda c: c["potencial"])
+    else:  # mix, mussarela e outras
+        if lista == "mussarela":
+            col("Área", lambda c: c.get("area"))
+        col("Segmento", lambda c: c.get("segmento"))
+        col("Cidade", _cidade, "excel")
+        if lista != "mix":
+            col("Situação no período", _situacao, "excel")
+        col("Comprado no período (R$)", lambda c: c["comprado"])
+        if lista != "mussarela":
+            col("Itens do mix", lambda c: c["itens"], "excel")
+            col("Itens levados", lambda c: c["levados"], "excel")
+            col("Mix levado", lambda c: f"{c['levados']} de {c['itens']}", "pdf")
+            col("Faltou", lambda c: "; ".join(c["faltou"]))
+        if lista != "mix":
+            col("Potencial do mês (R$)", lambda c: c["potencial"])
+    return [r for r, _ in cols], [[f(c) for _, f in cols] for c in itens]

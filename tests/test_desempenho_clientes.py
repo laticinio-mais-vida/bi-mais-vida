@@ -10,6 +10,7 @@ import http.client
 import json
 import logging
 import threading
+import unittest
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -18,7 +19,8 @@ from bi.gestao import Gestao
 from bi.metas_clientes import ClientesDaMeta
 from tests.apoio import BA, EDIR, ES, BaseBanco
 from tests.test_gestao import ComCache
-from tests.test_metas_clientes import MIX, ConfigCrmFixa, UsuariosFalsos
+from tests.test_arquivos import TEM_PDF, TEM_XLSX, ler_excel
+from tests.test_metas_clientes import MIX, ConfigCrmFixa, UsuariosFalsos, pypdf, texto_pdf
 
 D = dt.date
 AREAS = {1: [3], 2: [4], 3: [5]}
@@ -165,6 +167,43 @@ class TestAcesso(Base):
             self.lista("positivacao", vendedor="abc")
 
 
+@unittest.skipUnless(TEM_XLSX and TEM_PDF and pypdf, "sem os pacotes XlsxWriter, fpdf2 e pypdf")
+class TestArquivo(Base):
+    """O Excel e o PDF das listas do painel (ClientesDaMeta.exportar_painel), na ordem da janela."""
+
+    def test_excel_dos_atendimentos(self):
+        # semana de 21 a 27/9: o 1 pede na terça 22/9, fora do dia da rota (quarta 23/9)
+        self.montar(pedidos_extras=[(D(2026, 9, 22), ES, 1, "CLIENTE", "PEDIDOVENDA", 0, 1, 90.0)])
+        d = self.lista("atendimentos", periodo="semana")
+        corpo = {"formato": "excel", "itens": ["1|2026-09-23", "10|2026-09-25", "1|2026-09-30"]}
+        conteudo, nome, formato = self.gestao.listas_clientes.exportar_painel(self.chefe, corpo, d)
+        self.assertRegex(nome, r"^Desempenho ES - Atendimentos - semana de 21-09 a 27-09-2026 - .+ - \d{4}-\d{2}-\d{2}\.xlsx$")
+        linhas = ler_excel(conteudo, {"codigo": "Código do cliente", "fora": "Pedido fora do dia da rota",
+                                      "frequencia": "Frequência", "potencial": "Potencial do mês (R$)"})
+        self.assertEqual([(int(float(x["codigo"])), x["fora"], x["frequencia"]) for x in linhas],
+                         [(1, "22/09", "semanal"), (10, None, "semanal")])  # o 1|30/09 não está na lista
+        self.assertAlmostEqual(float(linhas[1]["potencial"]), 335.0)
+
+    def test_pdf_da_mussarela_e_das_outras_linhas(self):
+        self.montar()
+        d = self.lista("mussarela")
+        conteudo, nome, _ = self.gestao.listas_clientes.exportar_painel(
+            self.chefe, {"formato": "pdf", "itens": [str(c["id"]) for c in d["itens"]]}, d)
+        self.assertTrue(nome.startswith("Desempenho ES - Mussarela - 30-09-2026 - ") and nome.endswith(".pdf"))
+        texto = texto_pdf(conteudo)
+        # como na janela: a marca vai junto do nome; o vendedor só com mais de um (o título já diz qual é)
+        for trecho in ("Desempenho da equipe ES · Mussarela · 30/09/2026", "MERCADO DO JOAO · não comprou no período"):
+            self.assertIn(trecho, texto)
+        for fora in ("Código do cliente", "Situação no período", "Cliente Vendedor"):
+            self.assertNotIn(fora, texto)
+        d = self.lista("outras", periodo="semana")
+        conteudo, _, _ = self.gestao.listas_clientes.exportar_painel(
+            self.chefe, {"formato": "pdf", "itens": [str(c["id"]) for c in d["itens"]]}, d)
+        self.assertIn("Faltou", texto_pdf(conteudo))
+        with self.assertRaises(ValueError):
+            self.gestao.listas_clientes.exportar_painel(self.chefe, {"formato": "pdf", "itens": ["999"]}, d)
+
+
 class TestRota(Base):
     def test_rota(self):
         self.montar()
@@ -202,7 +241,25 @@ class TestRota(Base):
         self.assertEqual(pedir(f"{rota}?lista=nada&regiao=BA", "ba")[0], 400)
         self.assertEqual(pedir(f"{rota}?lista=positivacao&regiao=BA", "ninguem")[0], 401)
 
+        def baixar(corpo, quem):
+            con = http.client.HTTPConnection("127.0.0.1", servidor.server_address[1], timeout=60)
+            try:
+                con.request("POST", f"{rota}/exportar", headers={"Cookie": f"{app.COOKIE}={quem}"}, body=json.dumps(corpo))
+                r = con.getresponse()
+                return r.status, r.getheader("Content-Type"), r.read()
+            finally:
+                con.close()
+
+        if TEM_PDF:
+            corpo = {"lista": "atendimentos", "regiao": "ES", "periodo": "ultimo_dia", "formato": "pdf",
+                     "itens": ["1|2026-09-30", "3|2026-09-30"]}
+            status, tipo, conteudo = baixar(corpo, "chefe")
+            self.assertEqual((status, tipo, conteudo[:4]), (200, "application/pdf", b"%PDF"))
+            self.assertEqual(baixar(corpo, "ba")[0], 403)                          # região fora do acesso
+            self.assertEqual(baixar({**corpo, "regiao": "BA"}, "metas")[0], 403)   # sem a página Gestão
+            self.assertEqual(baixar({**corpo, "formato": "csv"}, "chefe")[0], 400)
+            self.assertEqual(baixar(corpo, "ninguem")[0], 401)
+
 
 if __name__ == "__main__":
-    import unittest
     unittest.main()

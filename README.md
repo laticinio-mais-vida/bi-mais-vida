@@ -254,6 +254,14 @@ Em cada aba:
     - Clientes de segmento sem mix ideal ou sem segmento ficam fora, contados no topo da janela.
     - A busca também acha pelo produto: "manteiga" mostra só quem não levou manteiga.
     - Precisa das vendas por cliente no cache.
+  - **Excel e PDF** (as seis listas, desta página e do painel de desempenho): os botões da janela baixam todos os
+    clientes da lista, e não só as linhas já desenhadas, com a busca e a ordem da tela.
+    - A rota é `POST /api/metas/clientes/exportar` (no painel, `/api/gestao/desempenho/clientes/exportar`). Ela lê a
+      lista de novo com o acesso de quem baixa.
+    - O arquivo traz em cima o título, a regra, o resumo da lista, a busca, a ordem, a data dos dados e quem baixou.
+    - O Excel traz o código do cliente e cada informação numa coluna, para filtrar e somar.
+    - O PDF fica como a janela: a marca do cliente ("comprou com …", "não comprou no período") vai junto do nome, e o
+      vendedor só aparece com mais de um. Nas listas de mix, a coluna "Faltou" é mais larga e não corta os itens.
 - **Tela cheia:** todo cartão tem um botão de tela cheia no canto superior direito (aparece ao passar o
   mouse), como no Power BI web. Indicadores e tabelas são ampliados para caber na tela, o gráfico da corrida
   é redesenhado maior e as animações rodam de novo. Esc ou o mesmo botão voltam.
@@ -1198,6 +1206,7 @@ navegador.
     - Nas duas listas de mix, quem não comprou nada aparece marcado. Quem fez pedido, mas ainda não tem nota, também.
     - Cada cliente traz o **potencial do mês** (a média dos 2 meses fechados antes, a conta da meta do dia). A lista
       começa pelo maior.
+  - **Excel e PDF:** os mesmos botões das listas da página Metas (veja lá), com o período e o vendedor da janela.
 - **Sem avisos de cadastro** (decisão de 11/11/2026): o painel não mostra os avisos de clientes em área sem dia de
   atendimento nem de clientes sem frequência de compra no cadastro. As campanhas continuam avisando.
 - **Cores**: verde a partir de 100% da meta, amarelo de 90% a 99%, vermelho abaixo de 90%. No % de troca, quanto menor

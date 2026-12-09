@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import http.client
+import io
 import json
 import logging
 import tempfile
@@ -12,12 +13,19 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import zipfile
 from types import SimpleNamespace
+
+try:
+    import pypdf
+except ImportError:
+    pypdf = None
 
 import app
 from bi.crm import PADRAO, _valida
 from bi.metas_clientes import ClientesDaMeta, nome_item
 from tests.apoio import BA, D, EDIR, ES, criar_calc
+from tests.test_arquivos import TEM_PDF, TEM_XLSX, ler_excel
 
 SET = [(2026, 9)]
 # Mix ideal de teste: o mercado (cliente 1) leva manteiga e mussarela e não leva a bebida láctea; o açougue (3) leva a
@@ -145,6 +153,62 @@ class TestAcesso(Base):
             m.nao_atendidos("es", [])
 
 
+USUARIO = {"id": 1, "login": "chefe", "nome": "Chefe", "papel": "admin"}
+
+
+def texto_pdf(conteudo: bytes) -> str:
+    return " ".join(" ".join(p.extract_text().split()) for p in pypdf.PdfReader(io.BytesIO(conteudo)).pages)
+
+
+@unittest.skipUnless(TEM_XLSX and TEM_PDF and pypdf, "sem os pacotes XlsxWriter, fpdf2 e pypdf")
+class TestArquivo(Base):
+    """O Excel e o PDF da janela (ClientesDaMeta.exportar_metas): a lista lida de novo, na ordem da janela."""
+
+    def test_excel_dos_nao_atendidos_na_ordem_da_janela(self):
+        m = self.listas()
+        corpo = {"lista": "nao_atendidos", "visao": "es", "meses": "2026-9", "formato": "excel",
+                 "itens": ["11", "1", "10", "11", "999"], "filtros": "Ordem: Cliente (A a Z)"}
+        conteudo, nome, formato = m.exportar_metas(USUARIO, corpo, None)
+        self.assertEqual(formato, "excel")
+        self.assertRegex(nome, r"^Metas ES - Clientes não atendidos - Setembro de 2026 - \d{4}-\d{2}-\d{2}\.xlsx$")
+        linhas = ler_excel(conteudo, {"cliente": "Cliente", "codigo": "Código do cliente", "dias": "Dias sem comprar",
+                                      "media": "Compra média por mês (R$)"})
+        # a ordem da janela, sem repetir; o 1 (atendido) e o 999 (fora da lista) ficam de fora
+        self.assertEqual([(int(float(x["codigo"])), x["cliente"]) for x in linhas], [(11, "HOTEL MAR"), (10, "POUSADA DO SOL")])
+        self.assertAlmostEqual(float(linhas[1]["media"]), 670 / 6, places=2)
+        self.assertEqual(int(float(linhas[1]["dias"])), 85)  # 08/07 até a cópia do banco, 01/10
+        with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+            folha = z.read("xl/worksheets/sheet1.xml").decode()
+            textos = z.read("xl/sharedStrings.xml").decode() if "xl/sharedStrings.xml" in z.namelist() else folha
+        self.assertIn("Metas ES · Clientes não atendidos · Setembro de 2026", textos)
+        self.assertIn("Carteira de hoje: 4 · compraram com o vendedor: 2 · não compraram: 2", textos)
+        self.assertIn("Ordem: Cliente (A a Z) · 2 clientes", textos)
+
+    def test_pdf_do_mix_com_o_que_faltou(self):
+        m = self.listas()
+        corpo = {"lista": "mix", "visao": "es", "meses": "2026-9", "formato": "pdf", "itens": ["3", "1"]}
+        conteudo, nome, _ = m.exportar_metas(USUARIO, corpo, None)
+        self.assertTrue(conteudo.startswith(b"%PDF") and nome.endswith(".pdf"))
+        texto = texto_pdf(conteudo)
+        self.assertIn("Clientes que não compraram produtos indicados", texto)
+        self.assertLess(texto.index("ACOUGUE SAO JOSE"), texto.index("MERCADO DO JOAO"))
+        for trecho in ("MANTEIGA 200G", "BEBIDA LACTEA 500G", "1 de 2", "2 de 3"):
+            self.assertIn(trecho, texto)
+        self.assertNotIn("Código do cliente", texto)  # o código só vai no Excel
+
+    def test_pedidos_errados(self):
+        m = self.listas()
+        certo = {"lista": "nao_atendidos", "visao": "es", "meses": "2026-9", "formato": "excel", "itens": ["10"]}
+        self.assertTrue(m.exportar_metas(USUARIO, certo, None)[0].startswith(b"PK"))
+        for errado in ({"formato": "csv"}, {"itens": []}, {"itens": ["1"]}, {"lista": "nada"}, {"meses": "set"},
+                       {"meses": ""}, {"vendedores": "141"}, {"visao": "produtos_ba"},
+                       {"formato": "pdf", "itens": ["10"] * 2001}):
+            with self.subTest(errado=errado), self.assertRaises(ValueError):
+                m.exportar_metas(USUARIO, {**certo, **errado}, None)
+        with self.assertRaises(ValueError):  # o vendedor fora do acesso não entra na lista
+            m.exportar_metas(USUARIO, certo, {BA})
+
+
 class UsuariosFalsos:
     def __init__(self, pessoas):
         self.pessoas = pessoas
@@ -197,6 +261,28 @@ class TestRota(Base):
         self.assertEqual(self.pedir("/api/metas/clientes?lista=nada&visao=ba&meses=2026-9", "ba")[0], 400)
         self.assertEqual(self.pedir("/api/metas/clientes?lista=mix&visao=produtos_ba&meses=2026-9", "chefe")[0], 400)
         self.assertEqual(self.pedir("/api/metas/clientes?lista=mix&visao=ba&meses=2026-9", "ninguem")[0], 401)
+
+    def baixar(self, quem: str, corpo: dict):
+        con = http.client.HTTPConnection("127.0.0.1", self.servidor.server_address[1], timeout=30)
+        try:
+            con.request("POST", "/api/metas/clientes/exportar", headers={"Cookie": f"{app.COOKIE}={quem}"},
+                        body=json.dumps(corpo))
+            r = con.getresponse()
+            return r.status, r.getheader("Content-Type"), r.getheader("Content-Disposition") or "", r.read()
+        finally:
+            con.close()
+
+    @unittest.skipUnless(TEM_XLSX, "sem o pacote XlsxWriter")
+    def test_baixar(self):
+        corpo = {"lista": "nao_atendidos", "visao": "ba", "meses": "2026-9", "formato": "excel", "itens": ["12", "7"]}
+        status, tipo, disp, conteudo = self.baixar("ba", corpo)
+        self.assertEqual((status, tipo), (200, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        self.assertIn("filename*=UTF-8''Metas%20BA%20-%20Clientes%20n%C3%A3o%20atendidos", disp)
+        self.assertTrue(conteudo.startswith(b"PK"))
+        self.assertEqual(self.baixar("ba", {**corpo, "visao": "es"})[0], 403)   # aba fora do acesso
+        self.assertEqual(self.baixar("crm", corpo)[0], 403)                      # sem a página Metas
+        self.assertEqual(self.baixar("ba", {**corpo, "formato": "csv"})[0], 400)
+        self.assertEqual(self.baixar("ninguem", corpo)[0], 401)
 
 
 if __name__ == "__main__":
