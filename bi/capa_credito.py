@@ -84,9 +84,14 @@ menor número entre as da faixa e as do porte (Faixas 4 e 5 com porte Média = 3
 do 1º bloco, em vez de R$ 1.000.
 
 Prazo indicado: cada parcela tem uma janela de dias: a 1ª de 5 a 7, a 2ª de 12 a 14, a 3ª de 19 a 21 e a 4ª de 26 a
-29. O prazo sugerido usa os dias mais baixos (5, 12, 19, 26) e o máximo, os mais altos (7, 14, 21, 29). Com 1 parcela:
-sugerido "05 DIAS" e máximo "07 DIAS". Com 2: "05 E 12 DIAS" e "07 E 14 DIAS". Com 3: "05, 12 E 19 DIAS" e "07, 14 E
-21 DIAS". Com 4: "05, 12, 19 E 26 DIAS" e "07, 14, 21 E 29 DIAS".
+29. A faixa dá até que dia o prazo vai (o fim da janela da última parcela dela: Faixa 1 até o dia 7, Faixa 2 até o 14,
+Faixa 3 até o 21, Faixas 4 e 5 até o 29), e o porte dá até quantas parcelas (decisão do usuário, 2026-12-15). Exemplo,
+Faixa 3 com porte Pequena para média (até 2 parcelas): "19 DIAS", "21 DIAS", "12 E 19 DIAS" e "14 E 21 DIAS" estão
+dentro; "05, 12 E 19 DIAS" e "07, 14 E 21 DIAS" não (3 parcelas). O sugerido usa as primeiras parcelas, nos dias mais
+baixos (5, 12, 19, 26); o máximo, as últimas parcelas da faixa, nos dias mais altos (7, 14, 21, 29). Com 1 parcela:
+sugerido "05 DIAS" e máximo "07 DIAS". Faixa 2: "05 E 12 DIAS" e "07 E 14 DIAS". Faixa 3: "05, 12 E 19 DIAS" e "07, 14
+E 21 DIAS"; com porte de até 2 parcelas, "05 E 12 DIAS" e "14 E 21 DIAS". Faixas 4 e 5: "05, 12, 19 E 26 DIAS" e "07,
+14, 21 E 29 DIAS"; até 3 parcelas, "05, 12 E 19 DIAS" e "14, 21 E 29 DIAS"; até 2, "05 E 12 DIAS" e "21 E 29 DIAS".
 
 Quadro de limites: o limite sugerido é o menor valor da coluna da faixa no bloco do porte, e o máximo ("pode chegar
 a") é o maior. Abaixo, as casas de cada coluna, em R$; com uma casa só, o sugerido e o máximo são iguais.
@@ -104,8 +109,9 @@ Avisos: o analista registra o limite e o prazo concedidos (o prazo, um dos prazo
 do indicado, mas não impede o registro.
 - "limite acima do máximo indicado": o limite concedido é maior que o máximo. Não aparece na Grande (acima do máximo é
   negociação com a diretoria) nem na venda antecipada. Limite abaixo do sugerido não gera aviso.
-- "prazo além do indicado": o prazo concedido está dentro do indicado quando não tem mais parcelas que ele e o último
-  dia não passa do último dia do máximo: com "07 E 14 DIAS", 12 ou 14 dias (e "10 E 14 DIAS") estão dentro e 15 não.
+- "prazo além do indicado": o prazo concedido está dentro do indicado quando não tem mais parcelas que as indicadas e
+  o último dia não passa do último dia da faixa: na Faixa 2, 12 ou 14 dias (e "10 E 14 DIAS") estão dentro e 15 não; na
+  Faixa 3 com até 2 parcelas, 19 e 21 dias estão dentro, e 22 não.
 - Venda antecipada: à vista ou 01 dia (o cliente paga antes de o pedido ser faturado). Nela qualquer limite vale, e o
   prazo está sempre dentro, mesmo sem faixa (decisão do usuário, 2026-11-25).
 - Sem faixa (menos de 40 pontos): só a venda antecipada está dentro; com outro prazo, qualquer limite maior que R$ 0
@@ -147,7 +153,8 @@ from .credito import dias_prazo
 from .reanalise import TRAVA, texto_bloqueio
 from .serasa import CAMPOS as CAMPOS_SERASA
 
-REGRA_VERSAO = 2  # 2 (2026-11-25): o limite sai só do bloco do porte; prazo pelo último dia; venda antecipada
+REGRA_VERSAO = 3  # 2 (2026-11-25): o limite sai só do bloco do porte; prazo pelo último dia; venda antecipada
+#                   3 (2026-12-15): o último dia vem da faixa, mesmo quando o porte corta as parcelas
 AVISO_PC = ("As capas de análise de crédito ficam no site (bi.maisvida.cloud), junto com as reanálises: faça e consulte "
             "por lá.")
 DADOS_NOVOS = ("os dados do ERP foram atualizados enquanto você analisava: confira a capa de novo antes de registrar")
@@ -442,8 +449,9 @@ def nome_prazo(dias: list[int]) -> str:
 def indicar(numero_faixa: int, porte: str) -> dict:
     """O prazo e o limite do quadro para a faixa e o porte: o sugerido (o menor) e até onde pode chegar (o maior).
     O limite sai da coluna da faixa no bloco do porte (bloco: 1 a 4; a Grande usa o 4º, com a diretoria acima dele);
-    casa vazia nessa coluna do bloco (Pequena com 75+) -> vale a coluna da faixa anterior (faixa_vazia). Porte que não
-    existe -> ValueError."""
+    casa vazia nessa coluna do bloco (Pequena com 75+) -> vale a coluna da faixa anterior (faixa_vazia). As parcelas
+    são as da faixa até as do porte; os dias máximos são os das últimas parcelas da faixa (Faixa 3 com 2 parcelas: 14 e
+    21), e o último deles é o dia até onde o prazo vai (prazo_dentro). Porte que não existe -> ValueError."""
     if porte not in PORTES:
         raise ValueError("escolha o porte da empresa")
     p, f = PORTES[porte], FAIXAS[numero_faixa]
@@ -462,7 +470,8 @@ def indicar(numero_faixa: int, porte: str) -> dict:
             break
         coluna -= 1
     n = min(f["parcelas"], p["parcelas"])
-    sugeridos, maximos = [j[0] for j in JANELAS[:n]], [j[1] for j in JANELAS[:n]]
+    sugeridos = [j[0] for j in JANELAS[:n]]
+    maximos = [j[1] for j in JANELAS[f["parcelas"] - n:f["parcelas"]]]  # o porte corta as parcelas, não os dias
     return {**base, "sem_prazo": False, "parcelas": n, "coluna": coluna, "bloco": len(com_valores),
             "faixa_vazia": coluna != numero_faixa, "diretoria": p["blocos"] > len(com_valores),
             "limite_sugerido": float(min(valores)), "limite_maximo": float(max(valores)),
@@ -478,9 +487,10 @@ def antecipada(nome: str | None) -> bool:
 
 
 def prazo_dentro(nome: str | None, ind: dict) -> bool:
-    """Um prazo do ERP cabe no indicado: não tem mais parcelas que ele e o último dia não passa do último dia do máximo
-    (com "07 E 14 DIAS", "12 DIAS" e "10 E 14 DIAS" cabem; "15 DIAS" não). Venda antecipada (à vista ou 01 dia)
-    sempre cabe; sem faixa, só ela. Prazo sem número -> False."""
+    """Um prazo do ERP cabe no indicado: não tem mais parcelas que ele e o último dia não passa do último dia do máximo,
+    que é o fim da faixa (Faixa 2: "12 DIAS" e "10 E 14 DIAS" cabem, "15 DIAS" não; Faixa 3 com até 2 parcelas: "19
+    DIAS" e "14 E 21 DIAS" cabem, "05, 12 E 19 DIAS" não). Venda antecipada (à vista ou 01 dia) sempre cabe; sem
+    faixa, só ela. Prazo sem número -> False."""
     dias = dias_prazo(nome)
     if dias is None:
         return False

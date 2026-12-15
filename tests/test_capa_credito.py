@@ -131,7 +131,18 @@ class TestRegra(unittest.TestCase):
         self.assertEqual((i["prazo_sugerido"], i["prazo_maximo"], i["dias_maximos"]),
                          ("05, 12, 19 E 26 DIAS", "07, 14, 21 E 29 DIAS", [7, 14, 21, 29]))
         self.assertEqual(indicar(3, "C")["prazo_sugerido"], "05, 12 E 19 DIAS")
-        self.assertEqual(indicar(3, "D")["prazo_maximo"], "07 E 14 DIAS")  # a faixa daria 3, mas o porte vai até 2
+        # o porte corta as parcelas, não os dias: a faixa 3 vai até o dia 21 (decisão do usuário, 2026-12-15)
+        i = indicar(3, "D")
+        self.assertEqual((i["parcelas"], i["prazo_sugerido"], i["prazo_maximo"], i["dias_maximos"]),
+                         (2, "05 E 12 DIAS", "14 E 21 DIAS", [14, 21]))
+        ultimo_dia = {1: 7, 2: 14, 3: 21, 4: 29}  # o fim da faixa, em qualquer porte
+        for porte in PORTES:
+            for f in range(1, 5):
+                i = indicar(f, porte)
+                self.assertEqual((len(i["dias_maximos"]), len(i["dias_sugeridos"]), i["dias_maximos"][-1]),
+                                 (parcelas[porte][f - 1], parcelas[porte][f - 1], ultimo_dia[f]), (porte, f))
+        self.assertEqual(indicar(4, "C")["prazo_maximo"], "14, 21 E 29 DIAS")
+        self.assertEqual(indicar(4, "E")["prazo_maximo"], "21 E 29 DIAS")  # a casa vazia é do limite, não do prazo
         sem = indicar(0, "A")
         self.assertEqual((sem["sem_prazo"], sem["limite_maximo"], sem["prazo_sugerido"], sem["diretoria"]),
                          (True, 0.0, "A VISTA", False))
@@ -152,6 +163,16 @@ class TestRegra(unittest.TestCase):
         dois = indicar(2, "D")
         self.assertEqual([prazo_dentro(x, dois) for x in ("12 DIAS", "14 DIAS", "10 E 14 DIAS", "15 DIAS",
                                                           "05, 07 E 14 DIAS")], [True, True, True, False, False])
+        # a capa da MARIA ADRIANA (15/12): 66 pontos, Pequena para média -> até 2 parcelas, até o dia 21
+        maria = indicar(faixa(66)["faixa"], "D")
+        dentro = ["05 DIAS", "12 DIAS", "14 DIAS", "19 DIAS", "21 DIAS", "05 E 12 DIAS", "07 E 14 DIAS", "12 E 19 DIAS",
+                  "14 E 21 DIAS", "A VISTA", "01 DIA"]
+        fora = ["22 DIAS", "28 DIAS", "14 E 28 DIAS", "05, 12 E 19 DIAS", "07, 14 E 21 DIAS"]
+        self.assertEqual([prazo_dentro(x, maria) for x in dentro], [True] * len(dentro))
+        self.assertEqual([prazo_dentro(x, maria) for x in fora], [False] * len(fora))
+        quatro = indicar(4, "D")  # 75+ com até 2 parcelas: até o dia 29
+        self.assertEqual([prazo_dentro(x, quatro) for x in ("19 DIAS", "14 E 21 DIAS", "21 E 28 DIAS", "30 DIAS",
+                                                            "14, 21 E 28 DIAS")], [True, True, True, False, False])
         sem = indicar(0, "C")  # sem faixa: só a venda antecipada (à vista ou 01 dia)
         self.assertEqual([prazo_dentro(x, sem) for x in ("A VISTA", "01 DIA", "01 DIAS", "02 DIAS", "07 DIAS")],
                          [True, True, True, False, False])
@@ -325,7 +346,7 @@ class TestRegistrar(Base):
                 "dados_ate, regra_versao, feita_por_nome, respostas, indicacao FROM credito_capas").fetchone()
         self.assertEqual(linha[:18], ("62237700000151", "MERCADO NOVO", "JOAO COMERCIO LTDA EPP", ES, "Rubens",
                                       r["serasa"]["id"], "C", 50, 1, Decimal("3000.00"), Decimal("3000.00"),
-                                      Decimal("400.00"), "07 DIAS", "Visitado em 29/09.", None, None, 2, "Ana"))
+                                      Decimal("400.00"), "07 DIAS", "Visitado em 29/09.", None, None, 3, "Ana"))
         self.assertEqual(len(linha[18]), 14)
         self.assertEqual(linha[18][3], {"chave": "fundacao", "grupo": "Serasa", "eixo": "Ano de fundação", "peso": 9,
                                         "opcao": "jovem", "rotulo": "Jovem: 1 a 3 anos", "pontos": 3, "auto": True,

@@ -506,8 +506,11 @@ function desenharIndicacao() {
     corpo = `<div class="cr-parecer ruim"><div class="cr-parecer-cab"><span class="status ruim">${icone("x")}Sem prazo</span>
       <span class="cr-parecer-pedido">Menos de 40 pontos: <b>venda à vista</b> ou em 01 dia (venda antecipada), e aí qualquer limite vale.</span></div></div>`;
   } else {
-    const porque = [`${esc(i.faixa_rotulo)}: até ${parcelas(i.parcelas_da_faixa)}`,
-      `porte ${esc(i.porte_nome)}: até ${parcelas(i.parcelas_do_porte)}`].join("; ");
+    // a faixa dá até que dia; o porte, até quantas parcelas (o último dia dos máximos é o fim da faixa)
+    const ultimo = i.dias_maximos[i.dias_maximos.length - 1];
+    const porque = [`${esc(i.faixa_rotulo)}: até ${parcelas(i.parcelas_da_faixa)}, até o dia ${ultimo}`,
+      `porte ${esc(i.porte_nome)}: até ${parcelas(i.parcelas_do_porte)}`].join("; ")
+      + `. Dentro do indicado: até ${parcelas(i.parcelas)}, com a última até o dia ${ultimo}`;
     corpo = `
       <div class="cc-indica">
         <div class="cc-indica-caixa sugerido"><span>Sugerido</span><b>${fmt.moeda(i.limite_sugerido)}</b>
