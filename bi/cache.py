@@ -25,6 +25,17 @@ SENHA_EXEMPLO = "COLOQUE_A_SENHA_AQUI"  # a de config.exemplo.ini
 class SemSenhaDoBanco(RuntimeError):
     pass
 
+
+# As tabelas do ERP que a extração lê (Cache._extrair). No banco de produção, o usuário do Firebird do coletor recebe
+# GRANT SELECT só nelas, e o teste de conexão confere uma a uma (bi/coletor.py). tests/test_cache.py garante que a lista
+# acompanha o SQL da extração: consulta em tabela nova sem pôr o nome aqui faz o teste falhar.
+TABELAS_ERP = (
+    "AREASCOMERCIAIS", "BRINDES", "CLIENTES", "CONFIGCOMISSAOVENDEDOR", "CONTASRECEBER", "DEVOLUCOESVENDA",
+    "LINHASPRODUCAO", "LISTABRINDE", "LISTADEVOLUCAOVENDA", "LISTAPEDIDOVENDA", "LISTAVENDA", "MOTIVODEVOLUCAO",
+    "OPCAOPAGAMENTO", "PARCELASCONTASRECEBER", "PEDIDOVENDAS", "PRODUTOS", "PROMOTORES", "REDES", "SEGMENTO",
+    "STATUSPEDIDO", "SUPERVISOR", "VENDAS", "VENDEDORES",
+)
+
 TABELAS = {
     "vendas_itens": "data DATE, id_vendedor INTEGER, id_produto INTEGER, valor DOUBLE, quantidade DOUBLE",
     "vendas_clientes": "data DATE, id_vendedor INTEGER, id_cliente INTEGER, tipocliente VARCHAR, vendas INTEGER",
@@ -184,6 +195,42 @@ TABELAS_PARCELAS_DETALHE = {
 }
 ORDEM.update({"parcelas_receber": "vencimento, id", "titulos_detalhes": "id"})
 MAX_OBSERVACAO = 2000  # caracteres da observação do bloqueio (no ERP, a maior tem menos de 300)
+# Todas as tabelas do cache, com as colunas.
+TODAS = {**TABELAS, **TABELAS_DETALHE, **TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE, **TABELAS_CREDITO,
+         **TABELAS_PARCELAS, **TABELAS_CARTEIRA, **TABELAS_BRINDES, **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_COMISSAO,
+         **TABELAS_COMISSAO_PROMOTORES, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ, **TABELAS_PARCELAS_DETALHE}
+# As que ficam na memória até o fim da extração, porque o resto dela usa: o último dia com venda sai de vendas_itens, a
+# carteira sai do cadastro, e info só fica pronta no fim. As outras vão para o cache novo assim que são lidas: as
+# ~5 milhões de linhas da extração inteira, juntas na memória, passavam de 1,8 GB.
+NA_MEMORIA = frozenset({"info", "vendas_itens", "clientes", "clientes_detalhes"})
+GRAVADA = object()  # no lugar das linhas de uma tabela que já está no cache novo
+
+
+class _FalhaAoGravar(BaseException):
+    """O cache novo não aceitou uma tabela. Não é Exception de propósito: os grupos opcionais da extração toleram uma
+    leitura do ERP que falha (o cache sai sem aquela tabela), mas uma gravação que falha para a extração inteira."""
+
+
+class _Dados(dict):
+    """Os dados da extração, tabela -> linhas. A tabela que não é de NA_MEMORIA vai para o cache novo na hora em que é
+    posta aqui (`gravar`), e no lugar das linhas fica GRAVADA."""
+
+    def __init__(self, gravar):
+        super().__init__()
+        self._gravar = gravar
+
+    def __setitem__(self, nome, linhas):
+        if nome in TODAS and nome not in NA_MEMORIA and linhas is not GRAVADA:
+            try:
+                self._gravar(nome, linhas)
+            except Exception as e:
+                raise _FalhaAoGravar(f"não deu para gravar {nome} no cache novo: {e}") from e
+            linhas = GRAVADA
+        super().__setitem__(nome, linhas)
+
+    def update(self, *outros, **nomes):  # o dict.update não passa pelo __setitem__
+        for nome, linhas in dict(*outros, **nomes).items():
+            self[nome] = linhas
 
 
 def _data(v):
@@ -276,6 +323,9 @@ class Cache:
         # banco): (ativos, cadastro, data, tabelas do cache anterior) -> as tabelas para o cache novo. None: leva as do
         # cache anterior.
         self.carteira = None
+        # O coletor (bi/coletor.py) lê o banco de produção, em uso, e não uma cópia: os dados são da hora da leitura (a
+        # data do arquivo .GDB muda o tempo todo, e de outra máquina nem dá para ver).
+        self.ao_vivo = False
         if self.arquivo.exists():
             try:
                 self._abrir()
@@ -447,14 +497,17 @@ class Cache:
         t0 = time.time()
         self.estado.update(atualizando=True, etapa="Conectando ao banco", erro=None, inicio=dt.datetime.now().isoformat(timespec="seconds"))
         novo = self.arquivo.with_name(self.arquivo.stem + ".novo.duckdb")
+        restos = (novo, novo.with_name(novo.name + ".wal"))  # o que sobra de uma extração interrompida à força
+        con = None
         try:
-            dados = self._extrair()
+            for resto in restos:
+                resto.unlink(missing_ok=True)
+            con = duckdb.connect(str(novo))
+            # Cada tabela vai para o cache novo assim que é lida (veja NA_MEMORIA), e não todas juntas no fim.
+            dados = self._extrair(_Dados(lambda nome, linhas: self._gravar(con, nome, linhas)))
             self.estado["etapa"] = "Registrando a carteira"
             self._carteira(dados)
             self.estado["etapa"] = "Gravando cache local"
-            if novo.exists():
-                novo.unlink()
-            con = duckdb.connect(str(novo))
             # pedidos, rede, crédito, parcelas, carteira, brindes, comissão (das vendas e de promotor), notas de
             # devolução, bloqueio, CNPJ e parcelas uma a uma: a leitura (ou o registro) pode ter falhado
             opcionais = {k: v for k, v in {**TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE,
@@ -464,17 +517,11 @@ class Cache:
                                            **TABELAS_PARCELAS_DETALHE}.items()
                          if k in dados}
             pedidos = "pedidos_venda" in opcionais
-            for nome, colunas in {**TABELAS, **TABELAS_DETALHE, **opcionais}.items():
-                con.execute(f"CREATE TABLE {nome} ({colunas})")
-                linhas = dados.pop(nome)  # solta a lista assim que gravar (o detalhe tem ~1 milhão de linhas)
-                if linhas:
-                    df = pd.DataFrame(linhas, columns=_colunas(colunas))
-                    del linhas
-                    con.register("df_tmp", df)
-                    ordem = f" ORDER BY {ORDEM[nome]}" if nome in ORDEM else ""
-                    con.execute(f"INSERT INTO {nome} SELECT * FROM df_tmp{ordem}")
-                    con.unregister("df_tmp")
-                    del df
+            for nome in {**TABELAS, **TABELAS_DETALHE, **opcionais}:
+                linhas = dados.pop(nome)
+                if linhas is not GRAVADA:  # as que ficaram na memória até aqui
+                    self._gravar(con, nome, linhas)
+                del linhas
             con.execute("CREATE INDEX ix_vi ON vendas_itens (data)")
             con.execute("CREATE INDEX ix_vc ON vendas_clientes (data)")
             con.execute("CREATE INDEX ix_di ON devolucoes_itens (data)")
@@ -494,10 +541,11 @@ class Cache:
                 con.execute("CREATE INDEX ix_cp ON comissoes_promotores (data)")
             self._conferir_detalhe(con)
             con.close()
+            con = None
             self.trocar(novo)
             self.estado["duracao"] = round(time.time() - t0, 1)
             log.info("cache atualizado em %.1f s (dados até %s)", time.time() - t0, self.info.get("data_ref"))
-        except Exception as e:
+        except (Exception, _FalhaAoGravar) as e:
             if isinstance(e, SemSenhaDoBanco):
                 log.warning("%s", e)
             else:
@@ -509,8 +557,29 @@ class Cache:
                 except Exception:
                     pass
         finally:
+            if con is not None:  # a extração parou no meio: o cache novo, pela metade, não fica na pasta
+                try:
+                    con.close()
+                    for resto in restos:
+                        resto.unlink(missing_ok=True)
+                except Exception:
+                    pass
             self.estado.update(atualizando=False, etapa=None)
             self._trava_extracao.release()
+
+    @staticmethod
+    def _gravar(con: duckdb.DuckDBPyConnection, nome: str, linhas: list) -> None:
+        """Cria a tabela `nome` no cache novo, com as linhas (na ordem de ORDEM, para as que têm)."""
+        colunas = TODAS[nome]
+        con.execute(f"CREATE TABLE {nome} ({colunas})")
+        if linhas:
+            df = pd.DataFrame(linhas, columns=_colunas(colunas))
+            del linhas
+            con.register("df_tmp", df)
+            ordem = f" ORDER BY {ORDEM[nome]}" if nome in ORDEM else ""
+            con.execute(f"INSERT INTO {nome} SELECT * FROM df_tmp{ordem}")
+            con.unregister("df_tmp")
+            del df
 
     def _carteira_anterior(self) -> dict[str, list] | None:
         """As tabelas da carteira do cache em uso (None se ele não tem)."""
@@ -554,7 +623,8 @@ class Cache:
             if abs(a - b) > 1:
                 log.warning("o total de %s (%.2f) não bate com o de %s (%.2f)", detalhe, a, base, b)
 
-    def _extrair(self) -> dict[str, list]:
+    def _extrair(self, dados: dict[str, list] | None = None) -> dict[str, list]:
+        """Lê o ERP e põe as linhas de cada tabela em `dados` (o de atualizar() grava cada uma no cache novo na hora)."""
         from .fb import BancoSomenteLeitura  # só aqui: o VPS não tem Firebird (nem Windows)
 
         b = self.ini["banco"]
@@ -564,10 +634,12 @@ class Cache:
         hoje = dt.date.today()
         de = dt.datetime.combine(self.inicio, dt.time())
         ate = dt.datetime.combine(hoje + dt.timedelta(days=1), dt.time())  # descarta datas digitadas erradas no futuro
-        copia_mtime = self.banco.stat().st_mtime  # quando a cópia chegou (antes do Firebird mexer no arquivo)
-        dados: dict[str, list] = {}
+        # Quando a cópia chegou (antes do Firebird mexer no arquivo); ao vivo, a hora em que a leitura começa.
+        copia_mtime = time.time() if self.ao_vivo else self.banco.stat().st_mtime
+        dados = {} if dados is None else dados
         with BancoSomenteLeitura(b["arquivo"], b["usuario"], b["senha"], b.get("host", "localhost"),
-                                 b.get("fbclient"), b.get("codificacao", "cp1252")) as bd:
+                                 b.get("fbclient"), b.get("codificacao", "cp1252"),
+                                 isolamento=b.get("isolamento", "snapshot").strip().lower()) as bd:
             self.estado["etapa"] = "Lendo itens vendidos"
             dados["vendas_itens"] = [
                 (_data(d), v, p, float(val or 0), float(q or 0)) for d, v, p, val, q in bd.consulta(
@@ -672,6 +744,7 @@ class Cache:
                         "JOIN PEDIDOVENDAS p ON p.ID_PEDIDOVENDA = l.ID_PEDIDOVENDA "
                         "WHERE p.DATA >= ? AND p.DATA < ?", (de, ate_pedidos))]
                 dados["pedidos_venda_detalhe"], dados["pedidos_venda_itens"] = cabecalhos, itens
+                del cabecalhos, itens  # já estão no cache novo: solta as listas (os itens têm ~1 milhão de linhas)
             except Exception as e:
                 log.warning("não deu para ler os pedidos um a um: %s", e)
                 pedidos_detalhe_erro = str(e)[:300]
@@ -699,6 +772,7 @@ class Cache:
                     "SELECT c.ID_CLIENTE, c.LIMITECREDITO, o.NOME FROM CLIENTES c "
                     "LEFT JOIN OPCAOPAGAMENTO o ON o.ID_OPCAO = c.ID_OPCAOPAGAMENTO")]
                 dados["titulos_receber"], dados["clientes_credito"] = titulos, limites
+                del titulos, limites
             except Exception as e:
                 log.warning("não deu para ler os títulos a receber (a Reavaliação de Crédito fica sem dados): %s", e)
                 credito_erro = str(e)[:300]
@@ -743,6 +817,7 @@ class Cache:
                     detalhes.append((i, venda, (str(nota).strip() or None) if nota is not None else None,
                                      prazos.setdefault(prazo, prazo) if prazo else None))
                 dados["parcelas_receber"], dados["titulos_detalhes"] = parcelas, detalhes
+                del parcelas, detalhes
             except Exception as e:
                 log.warning("não deu para ler as parcelas uma a uma (a página Inadimplência conta por título): %s", e)
                 parcelas_detalhe_erro = str(e)[:300]
@@ -779,6 +854,7 @@ class Cache:
                     "SELECT ID_VENDEDOR, ID_PRODUTO, COMISSAO FROM CONFIGCOMISSAOVENDEDOR "
                     "WHERE VENDEDOR = 1 AND ID_VENDEDOR IS NOT NULL AND ID_PRODUTO IS NOT NULL")]
                 dados["comissoes_vendas"], dados["comissoes_percentuais"] = vendas_comissao, percentuais
+                del vendas_comissao, percentuais
             except Exception as e:
                 log.warning("não deu para ler as comissões (a aba Comissão das Premiações fica sem dados): %s", e)
                 comissao_erro = str(e)[:300]
@@ -831,6 +907,7 @@ class Cache:
                     "SELECT ID_PROMOTOR, NOME, COALESCE(INATIVO, 0) FROM PROMOTORES")]
                 dados.update(comissoes_promotores=linhas, comissoes_percentuais_promotores=percentuais_promotores,
                              promotores=promotores)
+                del linhas, percentuais_promotores, promotores
             except Exception as e:
                 log.warning("não deu para ler a comissão dos promotores (a aba Comissão fica só com a das vendas): %s", e)
                 comissao_promotores_erro = str(e)[:300]
@@ -879,7 +956,7 @@ class Cache:
                 cnpj_erro = str(e)[:300]
         # Conectar regrava o cabeçalho do .GDB e muda a data do arquivo. Guardar a data de antes fazia cada
         # extração parecer uma cópia nova (e o painel extraía de novo a cada minuto); a de depois fica parada.
-        banco_mtime = self.banco.stat().st_mtime
+        banco_mtime = copia_mtime if self.ao_vivo else self.banco.stat().st_mtime
         datas =[r[0] for r in dados["vendas_itens"] if r[0] <= hoje]
         dados["info"] = [
             ("data_ref", max(datas).isoformat() if datas else hoje.isoformat()),
@@ -887,6 +964,7 @@ class Cache:
             ("banco_mtime", str(banco_mtime)),
             ("banco_copia", dt.datetime.fromtimestamp(copia_mtime).isoformat(timespec="minutes")),
             ("inicio", self.inicio.isoformat()),
+            *([("origem", "coletor")] if self.ao_vivo else []),
             *([("pedidos_erro", pedidos_erro)] if pedidos_erro else []),
             *([("pedidos_detalhe_erro", pedidos_detalhe_erro)] if pedidos_detalhe_erro else []),
             *([("rede_erro", rede_erro)] if rede_erro else []),

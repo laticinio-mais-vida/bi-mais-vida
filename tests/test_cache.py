@@ -3,10 +3,14 @@ o código anterior) continua valendo; com ela, tem de estar no formato atual. O 
 os pedidos, mas não fica tentando a cada minuto se a leitura deles falhou."""
 from __future__ import annotations
 
+import ast
 import configparser
 import datetime as dt
+import inspect
 import os
+import re
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -14,7 +18,7 @@ from unittest import mock
 
 import duckdb
 
-from bi.cache import Cache
+from bi.cache import GRAVADA, NA_MEMORIA, TABELAS_ERP, Cache, _Dados
 from tests.apoio import criar_calc
 
 
@@ -645,6 +649,136 @@ class TestPedidosUmAUm(unittest.TestCase):
         self.assertIn("clientes_detalhes", nomes)  # o resto da extração segue
         self.assertFalse(c.desatualizado())  # espera a próxima cópia
         c._con.close()
+
+
+class TestGravaConformeLe(unittest.TestCase):
+    """Cada tabela vai para o cache novo assim que é lida, e não todas juntas no fim (a extração inteira na memória
+    passava de 1,8 GB). O resultado é o mesmo; o que muda é o que acontece quando algo falha no meio."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self._tmp.name)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        self.ini = configparser.ConfigParser()
+        self.ini.read_dict({"cache": {"arquivo": "cache.duckdb", "inicio": "2024-01-01"},
+                            "banco": {"arquivo": str(banco), "usuario": "SYSDBA", "senha": "x"}})
+        _ErpFalso.falhar_itens = _ErpFalso.falhar_notas = _ErpFalso.falhar_bloqueio = False
+        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = False
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_so_o_que_o_resto_da_extracao_usa_fica_na_memoria(self):
+        gravadas = []
+        d = _Dados(lambda nome, linhas: gravadas.append((nome, linhas)))
+        d["vendas_itens"] = [(dt.date(2026, 11, 5), 1, 2, 3.0, 4.0)]  # o último dia com venda sai daqui
+        d["clientes"], d["produtos"] = [(1, "A", 2)], [(9, "QUEIJO", 1, "FRIOS", "KG", 0)]
+        d.update(motivos=[(1, "VENCIDO")], info=[("data_ref", "2026-11-05")])  # o update também passa pela gravação
+        self.assertEqual(gravadas, [("produtos", [(9, "QUEIJO", 1, "FRIOS", "KG", 0)]), ("motivos", [(1, "VENCIDO")])])
+        self.assertIs(d["produtos"], GRAVADA)
+        self.assertIs(d["motivos"], GRAVADA)
+        self.assertEqual((d["clientes"], d["info"]), ([(1, "A", 2)], [("data_ref", "2026-11-05")]))
+        self.assertEqual(len(d["vendas_itens"]), 1)
+        self.assertEqual(NA_MEMORIA, {"info", "vendas_itens", "clientes", "clientes_detalhes"})
+
+    def test_falha_de_gravacao_para_a_extracao_inteira(self):
+        # numa tabela de um grupo opcional: a leitura do ERP que falha deixa o cache sem ela, mas a gravação que falha
+        # não pode deixar um cache com a tabela pela metade
+        boa = Cache._gravar
+
+        def gravar(con, nome, linhas):
+            if nome == "pedidos_venda_itens":
+                raise duckdb.ConversionException("Could not convert string 'x' to INT32")
+            boa(con, nome, linhas)
+        c = Cache(self.ini, self.pasta)
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso), mock.patch.object(Cache, "_gravar", staticmethod(gravar)), \
+                self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertIn("não deu para gravar pedidos_venda_itens", c.estado["erro"])
+        self.assertFalse(c.pronto())
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["copia.gdb"])  # nem o cache novo pela metade
+
+    def test_restos_de_uma_extracao_interrompida_sao_limpos(self):
+        # o processo foi encerrado à força no meio (docker stop, tempo máximo): sobram o cache novo pela metade e o
+        # registro de gravação dele, que não podem atrapalhar nem entrar na extração seguinte
+        (self.pasta / "cache.novo.duckdb").write_bytes(b"pela metade")
+        (self.pasta / "cache.novo.duckdb.wal").write_bytes(b"lixo de outra extracao")
+        c = Cache(self.ini, self.pasta)
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso):
+            c.atualizar()
+        self.assertIsNone(c.estado["erro"])
+        self.assertTrue(c.pronto())
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["cache.duckdb", "copia.gdb"])
+        c._con.close()
+
+    def test_erp_fora_do_ar_nao_deixa_arquivo(self):
+        class ForaDoAr(_ErpFalso):
+            def __init__(self, *a, **k):
+                raise RuntimeError("Unable to complete network request to host")
+        c = Cache(self.ini, self.pasta)
+        with mock.patch("bi.fb.BancoSomenteLeitura", ForaDoAr), self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertIn("Unable to complete", c.estado["erro"])
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["copia.gdb"])
+        # e, com um cache bom em uso, ele continua valendo depois da falha
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso):
+            c.atualizar()
+        self.assertTrue(c.pronto())
+        with mock.patch("bi.fb.BancoSomenteLeitura", ForaDoAr), self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertTrue(c.pronto())
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["cache.duckdb", "copia.gdb"])
+        c._con.close()
+
+
+class TestTabelasDoErp(unittest.TestCase):
+    """TABELAS_ERP é a lista das tabelas que a extração lê: o coletor dá GRANT SELECT só nelas e confere uma a uma."""
+
+    def test_acompanha_o_sql_da_extracao(self):
+        # os textos do método (o Python já junta os pedaços de cada SQL) e, neles, o nome depois de FROM e de JOIN;
+        # o "FROM v.DATA" do EXTRACT não é tabela
+        arvore = ast.parse(textwrap.dedent(inspect.getsource(Cache._extrair)))
+        textos = [n.value for n in ast.walk(arvore) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        lidas = {t for texto in textos if texto.lstrip().upper().startswith("SELECT")
+                 for t in re.findall(r"\b(?:FROM|JOIN)\s+([A-Z][A-Z0-9_$]+)\b(?!\.)", texto)}
+        self.assertEqual(lidas, set(TABELAS_ERP))
+        self.assertEqual(list(TABELAS_ERP), sorted(set(TABELAS_ERP)))  # sem repetir, em ordem
+
+
+class TestLeituraAoVivo(unittest.TestCase):
+    """O coletor lê o banco em uso, de outra máquina: não há arquivo para olhar a data."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self._tmp.name)
+        self.ini = configparser.ConfigParser()
+        self.ini.read_dict({"cache": {"arquivo": "cache.duckdb", "inicio": "2024-01-01"},
+                            "banco": {"arquivo": r"D:\Dados\NAO-EXISTE-AQUI.GDB", "usuario": "BI_LEITURA", "senha": "x",
+                                      "host": "10.0.0.5", "isolamento": "read_committed"}})
+        _ErpFalso.falhar_itens = _ErpFalso.falhar_notas = _ErpFalso.falhar_bloqueio = False
+        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = False
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_a_data_dos_dados_e_a_hora_da_leitura(self):
+        c = Cache(self.ini, self.pasta)
+        c.ao_vivo = True
+        antes = dt.datetime.now().replace(second=0, microsecond=0)
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso):
+            c.atualizar()
+        self.assertIsNone(c.estado["erro"])
+        self.assertGreaterEqual(dt.datetime.fromisoformat(c.info["banco_copia"]), antes)
+        self.assertEqual(c.info["origem"], "coletor")
+        self.assertEqual(c.dia_da_copia(), dt.date.today())
+        c._con.close()
+
+    def test_copia_no_pc_continua_pela_data_do_arquivo(self):
+        c = Cache(self.ini, self.pasta)  # sem ao_vivo, e o arquivo não existe: a extração falha como antes
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso), self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertIsNotNone(c.estado["erro"])
 
 
 if __name__ == "__main__":

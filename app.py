@@ -10,7 +10,8 @@ Uso:
 
 O painel fica em http://127.0.0.1:<porta>. Por padrão só aceita conexões desta máquina; com
 `endereco = 0.0.0.0` no config.ini, outros computadores da rede entram com login e senha.
-Com `modo = vps` em [publicacao], não lê o banco do ERP: recebe os dados do computador da empresa (bi/publicacao.py).
+Com `modo = vps` em [publicacao], não lê o banco do ERP: recebe os dados do computador da empresa (bi/publicacao.py)
+ou do coletor, que lê o ERP de produção e não tem painel (coletor.py, `modo = coletor`).
 Usuários, regras, conversas, o uso do Assistente, as campanhas da Gestão e a Agenda ficam no PostgreSQL de [postgres]
 (bi/banco.py), no PC e no VPS; as reanálises de crédito, as listas do Manejo da Base e as agendas do Google, só no do
 VPS.
@@ -144,6 +145,9 @@ class Aplicacao:
     def __init__(self, ini: configparser.ConfigParser):
         self.ini = ini
         self.modo = ini.get("publicacao", "modo", fallback="local").strip().lower()
+        if self.modo == "coletor":  # o config.ini é o do coletor, que não tem painel (bi/coletor.py)
+            raise SystemExit("[publicacao] modo = coletor no config.ini: este é o config do coletor, que lê o ERP e "
+                             "manda ao site sem o painel. Rode: python coletor.py")
         if self.modo not in ("local", "vps"):
             raise SystemExit(f"[publicacao] modo = {self.modo!r} no config.ini: use local ou vps")
         self.vps = self.modo == "vps"

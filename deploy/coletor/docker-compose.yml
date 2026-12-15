@@ -1,0 +1,31 @@
+# Coletor do BI Mais Vida, na máquina Linux da rede do servidor do ERP. Veja docs/publicacao_vps.md ("Coletor").
+#   subir:   docker compose up -d --build        parar:  docker stop bi_coletor      religar:  docker start bi_coletor
+#   testar:  docker compose run --rm coletor python coletor.py --testar
+#   log:     docker logs --tail 50 bi_coletor    (e a pasta logs/)
+# Nenhuma porta é publicada: o coletor só faz conexões de saída (o Firebird do servidor, porta 3050, e o site, HTTPS).
+# Não divide rede, volume nem nome com os outros contêineres da máquina.
+name: bi-coletor
+services:
+  coletor:
+    build: .
+    image: bi-coletor-mais-vida
+    container_name: bi_coletor
+    restart: unless-stopped  # sobe com a máquina e volta se cair; "docker stop" deixa parado até o "docker start"
+    user: "10001:10001"
+    environment:
+      TZ: America/Sao_Paulo  # a agenda e a data dos dados seguem o horário de Brasília
+    volumes:
+      - ./config.ini:/app/config.ini:ro  # com as senhas: fora da imagem, só para leitura (chmod 600, dono 10001)
+      - ./dados:/app/dados                # o cache e o estado do coletor (o histórico da carteira vive no cache)
+      - ./logs:/app/logs
+    read_only: true            # o programa só grava em dados/, logs/ e /tmp
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1500m           # o pico medido da extração é de 1 GB (docs/publicacao_vps.md)
+    cpus: 1.0                  # no máximo um processador
+    cpu_shares: 256            # e, na disputa, a vez é dos outros contêineres da máquina (o padrão deles é 1024)
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}

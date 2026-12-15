@@ -74,7 +74,10 @@ Inadimplência, guarda as parcelas uma a uma (ver abaixo). Também guarda os ped
 cada pedido (ver abaixo).
 
 - **Cópia do banco nova:** o painel percebe sozinho em até 1 minuto, mesmo sem nenhuma página aberta, e
-  atualiza o cache em segundo plano (cerca de um minuto e meio). O botão **Atualizar dados** força a leitura na hora.
+  atualiza o cache em segundo plano (cerca de dois minutos). O botão **Atualizar dados** força a leitura na hora.
+- **Sem a cópia (o coletor):** `python coletor.py` é o mesmo trabalho sem o painel e sem a cópia: numa máquina da
+  rede do servidor do ERP, ele lê o banco de produção direto, só para leitura, nos horários marcados, e manda o cache
+  ao site. Desde 15/12/2026 é ele quem alimenta o site. Veja [O coletor](#o-coletor).
 - **Planilhas de metas:** são relidas sempre que o arquivo muda. Se estiverem abertas e bloqueadas, vale a
   última leitura boa e aparece um aviso no painel. A meta **aprovada no painel** (Sugestão de Metas › Configurar ›
   Aprovação de metas) vale no lugar das linhas das duas planilhas daquele vendedor e mês.
@@ -2284,8 +2287,42 @@ O painel usa HTTP sem criptografia. Na rede interna da empresa isso basta.
 ### Publicar na internet (VPS)
 
 O painel roda num VPS com HTTPS, e o banco do ERP continua na empresa. Este computador extrai o cache e manda ao
-VPS só ele e as planilhas (uns 10 MB compactados), sozinho, depois de cada cópia nova do banco. O passo a passo
+VPS só ele e as planilhas (uns 40 MB compactados), sozinho, depois de cada cópia nova do banco. O passo a passo
 está em [docs/publicacao_vps.md](docs/publicacao_vps.md).
+
+### O coletor
+
+O coletor faz o que o painel deste computador faz para o site, sem depender da cópia do banco nem da janela aberta.
+É um contêiner Docker (`bi_coletor`) numa máquina Linux da rede do servidor do ERP: nos horários de `[coletor]` no
+`config.ini` dele, conecta no Firebird de produção, monta o mesmo cache e manda pelo mesmo caminho (a mesma chave, a
+mesma rota). O site não muda e não sabe de onde veio o pacote.
+
+- **Só lê.** A transação é somente leitura (o próprio Firebird recusa gravar nela, seja qual for o usuário) e a
+  conexão recusa o que não for `SELECT` (`bi/fb.py`); as 32 consultas da extração estão escritas no código e os testes
+  conferem uma a uma (`tests/test_coletor.py`, `TestSoSelect`). O mais seguro é um usuário do Firebird só com
+  `GRANT SELECT` nas 23 tabelas da extração (`--permissoes`); em 15/12/2026 decidiu-se usar o `SYSDBA`, e o teste de
+  conexão avisa.
+- **Não fica conectado.** Conecta, lê por uns 6 minutos (medido no banco de produção) e desconecta. Com o banco fora
+  do ar, anota no log e tenta de novo sozinho. `docker stop bi_coletor` encerra na hora; `docker start bi_coletor`
+  religa.
+- **Sem planilhas e sem PostgreSQL.** O site fica com as planilhas de metas que tem (as metas novas vêm da Aprovação
+  de metas), e o histórico da carteira segue no próprio cache (`bi/carteira.py`).
+- **Um só envia.** Com o coletor no ar, o `enviar_para` do `config.ini` deste computador fica vazio: o site troca os
+  dados pelo pacote que chegar por último, sem olhar a data.
+
+```bash
+python coletor.py --testar      # confere o banco (um SELECT em cada tabela), as permissões, o histórico e o site
+python coletor.py --medir       # uma leitura medida, sem enviar: tempo de cada consulta, memória e transações
+python coletor.py --agora       # lê e envia agora, fora da agenda
+python coletor.py --permissoes  # o SQL das permissões de leitura no Firebird, para rodar com o SYSDBA
+python coletor.py               # fica no ar e lê nos horários marcados (é o que o contêiner roda)
+```
+
+A instalação, a medição no banco de produção e o que fazer quando ele para estão em
+[docs/publicacao_vps.md](docs/publicacao_vps.md#o-coletor-ler-o-erp-sem-a-cópia). O coletor está ligado desde
+15/12/2026 no servidor Linux da rede do ERP (leituras às 06:30, 12:30 e 19:00, de segunda a sábado; cada uma leva uns 6
+minutos), e o `enviar_para` do `config.ini` deste computador ficou vazio: a cópia do banco e o painel daqui são a
+reserva.
 
 ### Outros aplicativos (API pública)
 
@@ -2367,7 +2404,9 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | Arquivo | O que faz |
 |---|---|
 | `app.py` | servidor local e rotas da API |
-| `bi/cache.py` | leitura do Firebird e cache DuckDB (os pedidos de venda e a rede dos clientes, para a efetividade, os títulos a receber, as parcelas e os limites, para o crédito, as parcelas uma a uma, para a inadimplência, os brindes e a comissão, para as premiações, vêm em grupos à parte: se a leitura falhar, o resto segue) |
+| `bi/cache.py` | leitura do Firebird e cache DuckDB (os pedidos de venda e a rede dos clientes, para a efetividade, os títulos a receber, as parcelas e os limites, para o crédito, as parcelas uma a uma, para a inadimplência, os brindes e a comissão, para as premiações, vêm em grupos à parte: se a leitura falhar, o resto segue). Cada tabela vai para o cache novo assim que é lida. `TABELAS_ERP` é a lista das tabelas do ERP que a extração lê |
+| `coletor.py`, `bi/coletor.py` | o coletor: lê o ERP de produção e manda o cache ao site, sem o painel (a agenda, a batida de cada minuto, o teste de conexão, a medição e o SQL das permissões) |
+| `deploy/coletor/` | o contêiner do coletor (`Dockerfile`, `docker-compose.yml`), o modelo do `config.ini` dele, o diagnóstico da máquina (`diagnostico.sh`, só leitura), o `LEIA-ME.txt` para o TI e o `montar_pacote.ps1`, que junta o `.zip` de instalação |
 | `bi/metas.py` | cálculo das visões |
 | `bi/projecoes.py` | projeção do faturamento bruto (modelo, faixa e filtros da página Projeções) |
 | `bi/sugestao.py` | página Sugestão de Metas: a conta das páginas de sugestão do Power BI, os faturamentos das áreas, as regras da página (tabela regras), o resumo dos vendedores, a ferramenta do Assistente e a aba de aprovação das metas |
@@ -2400,7 +2439,7 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `bi/notificacoes.py` | as notificações do sino: gravar (na transação de quem avisa), listar, contar as não lidas, marcar como lidas e excluir (no PostgreSQL) |
 | `bi/google_agenda.py` | o Google Agenda, só leitura: o login com o Google (state, PKCE e a autorização cifrada), a lista de agendas de cada conta, a leitura dos eventos pela API do Google Agenda, de tempos em tempos, o que a agenda mostra e os eventos ocupados que o horário ocupado confere (no PostgreSQL) |
 | `bi/indicadores.py` | os indicadores das ações (positivação, com a % da base, mix médio, efetividade, frequência, preço médio, Personalizada) e a conta do andamento |
-| `bi/carteira.py` | o histórico da carteira: a cada extração, os trechos de cada cliente ativo (vendedor, área, segmento), gravados só quando algo muda, no PostgreSQL e no cache |
+| `bi/carteira.py` | o histórico da carteira: a cada extração, os trechos de cada cliente ativo (vendedor, área, segmento), gravados só quando algo muda, no PostgreSQL e no cache (no coletor, que não tem PostgreSQL, só no cache, com a mesma regra) |
 | `bi/uso.py` | registro de uso do Assistente, a tela "Uso e custo" e os limites (gasto total; perguntas e gasto de cada pessoa), no PostgreSQL |
 | `bi/banco.py` | conexão com o PostgreSQL e as migrações |
 | `bi/migracoes/` | tabelas do PostgreSQL, em ordem (`001_conversas.sql`, …), aplicadas sozinhas quando o painel sobe |
@@ -2408,8 +2447,8 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `bi/configuracao.py` | regras editáveis, padrões do Power BI e as versões das regras no banco |
 | `bi/acesso.py` | usuários (no PostgreSQL), senhas (PBKDF2), sessões assinadas e permissões |
 | `bi/planilhas.py` | leitura das planilhas de metas |
-| `bi/fb.py` | conexão somente leitura com o Firebird 2.1 (a mesma do Painel Comercial ES) |
-| `bi/publicacao.py` | envio do cache e das planilhas ao VPS (no PC) e recebimento com conferência (no VPS) |
+| `bi/fb.py` | conexão somente leitura com o Firebird 2.1 (a mesma do Painel Comercial ES): transação de leitura, em snapshot ou read committed, e recusa de todo comando que não seja `SELECT` |
+| `bi/publicacao.py` | envio do cache e das planilhas ao VPS (no PC; o coletor manda só o cache) e recebimento com conferência (no VPS) |
 | `web/` | página: HTML, CSS (identidade do Guia da Marca 2026) e JavaScript |
 | `logs/bi.log` | registro de atualizações e erros |
 | `tests/` | testes automáticos: `python -m unittest discover -s tests -t .` (os do PostgreSQL rodam só com `BI_TESTE_POSTGRES`; veja `tests/apoio.py`) |

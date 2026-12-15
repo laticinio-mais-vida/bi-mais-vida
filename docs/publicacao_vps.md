@@ -6,22 +6,30 @@ dia. A primeira parte é para quem cuida dos dados no dia a dia e não exige sab
 
 ## Em resumo
 
-- O site **não lê o banco do ERP sozinho**. Ele mostra os números que o **computador da empresa** manda.
-- O computador da empresa manda números novos quando **chega uma cópia nova do banco** e **o painel está
-  aberto nele**.
-- Com essas duas coisas, o site se atualiza sozinho em uns 2 minutos. Não existe botão para apertar no site.
+- O site **não lê o banco do ERP sozinho**. Ele mostra os números que recebe.
+- **Desde 15/12/2026 quem manda os números é o coletor:** um programa na rede do servidor do ERP que lê o banco direto
+  (só leitura) e manda ao site às 06:30, 12:30 e 19:00, de segunda a sábado. Ninguém precisa copiar o banco nem deixar
+  o painel aberto. Veja [O coletor](#o-coletor-ler-o-erp-sem-a-cópia).
+- O jeito de antes ficou de **reserva**: o computador da empresa manda números novos quando **chega uma cópia nova do
+  banco** e **o painel está aberto nele**. Esse envio está desligado (`enviar_para =` vazio no `config.ini` desse
+  computador); para religar, veja [Voltar para a cópia](#voltar-para-a-cópia-a-reserva).
+- Não existe botão para apertar no site.
 
 ## Como funciona
+
+> As seções daqui até [O coletor](#o-coletor-ler-o-erp-sem-a-cópia) descrevem o jeito de reserva (a cópia do banco e o
+> painel aberto no computador da empresa). Valem se o envio desse computador for religado.
 
 ```
   1. Cópia do banco do ERP        2. Painel aberto no PC              3. Site
      (arquivo de ~7 GB)     ──►      lê o banco e resume       ──►     bi.maisvida.cloud
-                                     os números (~10 MB)               troca os números
+                                     os números (~40 MB)               troca os números
                                      e manda pela internet
 ```
 
 O banco inteiro não vai para o site: são 7 GB, e o painel só precisa do resumo de vendas, clientes e
-devoluções, que tem uns 10 MB compactado (com o detalhe por cliente do Assistente). Isso também é mais seguro, porque o banco do ERP nunca sai da empresa.
+devoluções, que tem uns 40 MB compactado (com o detalhe por cliente, os pedidos e as parcelas uma a uma; medido em
+14/12/2026). Isso também é mais seguro, porque o banco do ERP nunca sai da empresa.
 
 | Termo | O que é |
 |---|---|
@@ -45,7 +53,7 @@ devoluções, que tem uns 10 MB compactado (com o detalhe por cliente do Assiste
    Ele também abre o painel no navegador, que você pode fechar. A janela preta precisa ficar aberta, mas pode
    ser minimizada.
 
-3. **Espere uns 2 minutos.** O painel percebe a cópia nova sozinho, lê o banco (uns 40 segundos) e manda os
+3. **Espere uns 4 minutos.** O painel percebe a cópia nova sozinho, lê o banco (uns 2 minutos) e manda os
    números para o site.
 
 4. **Confira no site**, como explicado em [Conferir se o site está em dia](#conferir-se-o-site-está-em-dia).
@@ -97,7 +105,7 @@ ou `Envio ao servidor falhou: ...` com o motivo.
 Siga na ordem e pare quando resolver:
 
 1. **O painel do PC está aberto?** Se a janela preta foi fechada, nada é enviado. Abra o `iniciar.bat` e espere
-   2 minutos.
+   uns 4 minutos.
 2. **A cópia foi para o lugar certo?** Confira o nome e a pasta do passo 1 de
    [Atualizar os dados de vendas](#atualizar-os-dados-de-vendas-todo-dia). Uma cópia com outro nome, como
    "LATICINIOMAISVIDALTDA (2).GDB", não é lida.
@@ -132,6 +140,93 @@ Assim ninguém precisa lembrar de abrir o painel:
 3. Em "Procurar", escolha `C:\Users\Micro\Desktop\BI MAIS VIDA\bi-mais-vida\iniciar.bat` e conclua.
 
 Da próxima vez que o Windows ligar, o painel abre sozinho.
+
+## O coletor: ler o ERP sem a cópia
+
+> **Situação: ligado desde 15/12/2026, às 17h45.** O coletor está no servidor Linux, em `/opt/bi-coletor`, e lê o ERP
+> às 06:30, 12:30 e 19:00, de segunda a sábado. A primeira leitura com envio foi às 17h46 do mesmo dia (5 min 29 s de
+> leitura, 37,5 MB enviados, aceitos pelo site às 17h51). O envio do computador da empresa foi desligado em seguida.
+
+O coletor é um programa pequeno que fica numa máquina da rede do servidor do ERP (o servidor Linux, em Docker, ao lado
+do cliente do Força de Vendas e separado dele). Nos horários marcados ele conecta no banco do ERP, lê o que o painel
+usa e manda ao site. É o mesmo pacote que o PC mandava: o site não mudou.
+
+```
+  Servidor do ERP                 Coletor (na mesma rede)              Site
+  banco em uso        ◄── lê ──   contêiner bi_coletor        ──►      bi.maisvida.cloud
+  (nada é copiado)                resume e manda (~40 MB)              troca os números
+```
+
+O que muda no dia a dia:
+
+| Antes, com a cópia | Desde 15/12/2026, com o coletor |
+|---|---|
+| Alguém traz a cópia do banco (7 GB) todo dia | Ninguém copia nada |
+| O painel do PC precisa ficar aberto | O PC pode ficar desligado |
+| O site mostra as vendas até a cópia da manhã | O site mostra as vendas até a última leitura do dia, inclusive as de hoje, ainda parciais |
+| As planilhas de metas vão junto | O coletor não manda planilhas: o site fica com as que tem, e as metas novas vêm da **Aprovação de metas**, no próprio site |
+
+**O coletor só lê.** O que garante isso:
+
+1. **A conexão é aberta em modo somente leitura.** O próprio banco recusa qualquer gravação nela, seja qual for o
+   usuário. Conferido em 15/12/2026 numa cópia do banco: como `SYSDBA`, e pulando o item 2 de propósito, incluir,
+   alterar, apagar, criar tabela e apagar tabela foram todos recusados pelo Firebird
+   (`attempted update during read-only transaction`).
+2. **O programa só manda consultas (`SELECT`).** As 32 consultas da extração estão escritas no código, nada vem de
+   fora, e os testes automáticos conferem uma a uma. Qualquer outro comando é recusado antes de chegar ao banco.
+3. **Usuário só de leitura (o mais seguro; hoje não está em uso).** Com um usuário que só tem permissão de ler as
+   23 tabelas do painel, o banco recusa a gravação também pela permissão. Em 15/12/2026 o TI e o responsável pelo BI
+   decidiram usar o `SYSDBA`, o administrador do banco: com ele valem os itens 1 e 2. Para trocar depois, veja
+   [Usuário de leitura no Firebird](#usuário-de-leitura-no-firebird).
+
+Ele também não abre o arquivo do banco pela pasta compartilhada (conecta no Firebird do servidor), não abre porta
+nenhuma na rede (só faz conexões de saída) e não fica conectado: conecta, lê por uns 2 a 3 minutos e desconecta.
+
+### Conferir se o coletor está funcionando
+
+No site, do mesmo jeito de sempre (veja [Conferir se o site está em dia](#conferir-se-o-site-está-em-dia)). A linha
+`Fonte: cópia do ERP de ...` do rodapé passa a mostrar a **hora da leitura** do coletor, e deve ser a do último horário
+marcado. Os horários ficam no `config.ini` do coletor (`horarios = 06:30, 12:30, 19:00`, por exemplo).
+
+### O site não atualizou (com o coletor)
+
+Quem tem acesso à máquina do coletor confere, nela:
+
+```bash
+docker ps --filter name=bi_coletor     # está no ar?
+docker logs --tail 50 bi_coletor       # o que ele fez por último
+```
+
+| O que aparece | O que quer dizer e o que fazer |
+|---|---|
+| O `docker ps` não mostra o `bi_coletor` | Alguém parou o coletor (o TI para as conexões com o banco para atualizar o ERP) e não religou. `docker start bi_coletor`. |
+| `a leitura do ERP falhou (nova tentativa em 10 min)` | O banco estava fora do ar ou recusou a conexão. Ele tenta de novo sozinho (10, 20, 40 e depois a cada 60 minutos). Se continuar com o banco no ar, rode o teste de conexão (abaixo). |
+| `no permission for read/select access to TABLE ...` | O usuário de leitura perdeu a permissão numa tabela (costuma acontecer quando uma atualização do ERP recria a tabela). Rode de novo as permissões (veja [Usuário de leitura no Firebird](#usuário-de-leitura-no-firebird)). |
+| `não foi possível enviar ao VPS: sem conexão` | A máquina ficou sem internet ou o site está fora do ar. Ele guarda o que leu e manda sozinho quando a conexão voltar. |
+| `o relógio do computador que envia está mais de 15 min diferente do VPS` | Acerte a hora da máquina do coletor. |
+| `assinatura inválida` | A chave do coletor e a do site ficaram diferentes (veja [Trocar a chave de envio](#trocar-a-chave-de-envio)). |
+| `coletor parado até o config.ini ser corrigido` | O `config.ini` tem um valor errado; a mensagem diz qual. Corrigiu, ele volta sozinho em até 1 minuto. |
+| `a batida passou de 30 min e foi encerrada` | A leitura travou e o coletor a encerrou (o banco desfaz a conexão). Ele tenta de novo; se repetir, chame quem instalou. |
+
+O teste de conexão confere tudo de uma vez e não manda nada ao site:
+
+```bash
+cd /opt/bi-coletor && docker compose run --rm coletor python coletor.py --testar
+```
+
+Para ler o ERP e enviar na hora, fora do horário marcado: `docker exec bi_coletor python coletor.py --agora`.
+
+### Voltar para a cópia (a reserva)
+
+Se o coletor ficar parado por muito tempo, o jeito antigo continua funcionando:
+
+1. Pare o coletor: `docker stop bi_coletor`.
+2. No `config.ini` do PC, em `[publicacao]`, ponha de volta `enviar_para = https://bi.maisvida.cloud`.
+3. Siga [Atualizar os dados de vendas](#atualizar-os-dados-de-vendas-todo-dia).
+
+**Nunca os dois ao mesmo tempo.** O site troca os números pelo pacote que chegar por último, sem olhar a data: com o
+coletor no ar, um envio do PC com a cópia de ontem poria os números de ontem por cima dos de hoje. Por isso, com o
+coletor ligado, a linha `enviar_para` do PC fica vazia.
 
 ## Usuários e configurações do site
 
@@ -1058,17 +1153,255 @@ Para voltar o banco do PC para uma cópia (perde o que foi gravado depois dela),
 & "C:\Program Files\PostgreSQL\18\bin\pg_restore.exe" -U bi -h localhost -d bi --clean --if-exists "$env:USERPROFILE\Documents\backups-bi-banco\bi-AAAA-MM-DD.dump"
 ```
 
+### Coletor: instalar, medir e manter
+
+O coletor é o mesmo código do painel, sem a parte da página: a extração (`bi/cache.py`), a conexão somente leitura
+(`bi/fb.py`) e o envio (`bi/publicacao.py`), chamados por `bi/coletor.py`. Roda num contêiner Docker (`bi_coletor`)
+numa máquina Linux da rede do servidor do ERP. O que ele faz e por quê está no começo de
+[bi/coletor.py](../bi/coletor.py).
+
+| O quê | Onde |
+|---|---|
+| A máquina Linux (Ubuntu 22.04, 4 processadores, 8 GB de memória; em 15/12/2026 o disco tinha 4 GB livres, 86% cheio) | na rede do servidor do ERP; entra-se por SSH (o `docker` pede `sudo`). O endereço, a porta e o usuário estão com o TI |
+| O servidor do banco (Firebird 2.1 Classic, porta 3050) | o endereço na rede e o caminho do banco estão em `[banco]` do `config.ini` do coletor |
+| Pasta do coletor (o que o `.zip` leva: código, `Dockerfile`, `docker-compose.yml`, `LEIA-ME.txt`) | `/opt/bi-coletor`, na máquina Linux |
+| `config.ini` do coletor: endereço do banco, usuário de leitura, chave de envio e horários. **Tem senhas** | `/opt/bi-coletor/config.ini`, dono `10001`, modo `600`; nunca no git |
+| O que ele guarda: o último cache (com o histórico da carteira), o estado e a trava | `/opt/bi-coletor/dados/` |
+| Registro de cada leitura e envio (5 arquivos de 5 MB) e os relatórios das medições | `/opt/bi-coletor/logs/` |
+| Contêiner `bi_coletor` (Python 3.11, usuário 10001, sem privilégios, sistema de arquivos só para leitura, até 1,5 GB e 1 processador, horário de Brasília, nenhuma porta publicada) | `/opt/bi-coletor/docker-compose.yml` |
+
+Ele não divide rede, volume nem nome com os outros contêineres da máquina.
+
+**Este repositório é público.** Endereços, portas, usuários e senhas dos servidores da empresa não entram aqui nem em
+nenhum arquivo do git: ficam no `config.ini` do coletor e com o TI.
+
+**Cuidados nessa máquina.** Ela não tem só o cliente do Força de Vendas: tem o sistema inteiro em produção (API, banco
+PostgreSQL, fila), em outros projetos do Docker Compose. E o disco é lento e está cheio:
+
+- **Nada pesado em horário comercial.** Em 15/12/2026, um simples `docker system df` (que só lê) levou a espera de
+  disco de 5% para 40% por alguns minutos. Montar a imagem do coletor do zero grava algumas centenas de MB: faça fora
+  do horário de uso do Força de Vendas. Na montagem de 15/12/2026 (às 17h25, por decisão do usuário, com um vigia que
+  abortaria sozinho) foram 2 min 19 s: a espera de disco ficou entre 20% e 46% no primeiro minuto e meio e passou de
+  50% por uns 25 segundos (pico de 69%), e os contêineres do Força de Vendas seguiram saudáveis, sem reinício.
+  Atualizar só o código é leve (muda uma camada pequena).
+- **Não use `docker system df`, `docker system prune` nem `docker builder prune`** ali: os dois últimos apagam também o
+  que é do Força de Vendas.
+- **Confira o disco antes e depois** (`df -h /`): com menos de 3 GB livres, não monte a imagem.
+- **Só mexa no que é do coletor:** a pasta `/opt/bi-coletor`, o contêiner `bi_coletor` e a imagem `bi-coletor-mais-vida`.
+
+#### Antes de instalar
+
+1. **Do TI:** o acesso SSH à máquina Linux, o endereço (IP) do servidor do banco na rede e o caminho do banco **como o
+   servidor o enxerga** (uma pasta do próprio servidor, como `C:\pasta\BANCO.GDB`; não é o da pasta compartilhada da
+   rede). Esses valores vão para o `config.ini` do coletor, e não para este guia.
+2. **Diagnóstico da máquina** (só lê, não muda nada). Copie `deploy/coletor/diagnostico.sh` para ela e rode
+   `sh diagnostico.sh IP_DO_SERVIDOR_DO_BANCO`. Ele mostra a memória e o disco livres, o Docker, os outros contêineres,
+   se a porta 3050 do banco responde e se há saída para o site. O coletor precisa de 1,5 GB de memória livre durante a
+   leitura e de 1 GB de disco.
+3. **O usuário do banco.** Hoje é o `SYSDBA` (decisão de 15/12/2026). O mais seguro é um usuário só de leitura
+   (abaixo), que pode ser criado e trocado a qualquer momento.
+
+#### Usuário de leitura no Firebird
+
+Com o `SYSDBA` o coletor funciona, e o teste de conexão avisa: a permissão deixa de proteger, e ficam a conexão em modo
+somente leitura e o programa, que só manda `SELECT`. O risco que sobra é o da senha: ela fica no `config.ini` da máquina
+Linux, e quem a pegar pode tudo no banco. Com um usuário só de leitura, quem pegar a senha só consegue ler 23 tabelas.
+
+Para criar esse usuário, quem tem a senha do `SYSDBA` roda, no servidor do banco, na pasta `bin` do Firebird, de
+preferência fora do horário comercial (o Firebird 2.1 não tem `CREATE USER` em SQL: é pelo `gsec` mesmo):
+
+```
+gsec -user SYSDBA -password SENHA_DO_SYSDBA -add BI_LEITURA -pw SENHA_NOVA
+isql -user SYSDBA -password SENHA_DO_SYSDBA "localhost:CAMINHO_DO_BANCO.GDB" -i permissoes_bi_leitura.sql
+```
+
+- O arquivo `permissoes_bi_leitura.sql` sai do próprio programa, para nunca ficar atrás do código: no PC, na pasta do
+  projeto, `python coletor.py --permissoes > permissoes_bi_leitura.sql`. São 23 linhas `GRANT SELECT ON ... TO
+  BI_LEITURA;` e um `COMMIT;`.
+- O Firebird 2.1 só considera os **8 primeiros caracteres** da senha.
+- Os dois comandos foram ensaiados no Firebird 2.1.7 do PC, numa cópia do banco: rodam sem erro e não mexem em dado
+  nenhum (gravam só a permissão).
+- Para desfazer: o mesmo arquivo com `REVOKE SELECT ON ... FROM BI_LEITURA;` no lugar de cada `GRANT`, e
+  `gsec -user SYSDBA -password SENHA_DO_SYSDBA -delete BI_LEITURA`.
+- Quando uma versão nova do painel passar a ler outra tabela do ERP, o teste de conexão do coletor acusa a tabela sem
+  permissão pelo nome: gere o arquivo de novo e rode o `isql` outra vez.
+
+Depois, no `config.ini` do coletor, troque `usuario` e `senha` em `[banco]` e rode o teste de conexão. O usuário também
+pode ser criado pela rede, sem abrir o prompt no servidor (o "gerenciador de serviços" do Firebird, que o `gsec` usa por
+baixo; conferido no Firebird 2.1.7 do PC com `fdb.services`).
+
+O que essa permissão garante e o que não garante: o usuário não consegue incluir, alterar nem apagar nada nas tabelas
+do ERP. No Firebird 2.1, porém, qualquer usuário pode criar uma tabela nova e avançar um gerador (as sequências de
+numeração); quem impede isso é o coletor, que abre a conexão em modo somente leitura e recusa qualquer comando que não
+seja `SELECT` (inclusive `SELECT` com `GEN_ID`). O SQL do coletor é fixo no código: nada do que ele executa vem de fora.
+
+**O gerador é o único ponto que o banco não segura sozinho**, com qualquer usuário: um `SELECT GEN_ID(...)` avança a
+numeração mesmo numa conexão somente leitura. Nenhuma consulta do coletor usa isso, o programa recusa se usar, e os
+testes (`tests/test_coletor.py`, `TestSoSelect`) falham se alguém escrever uma.
+
+#### Instalar
+
+1. **No PC, montar o pacote com a semente.** A semente é o `dados\cache.duckdb` do PC: ele traz o histórico da carteira
+   até hoje, de onde o coletor continua (veja [O histórico da carteira no coletor](#o-histórico-da-carteira-no-coletor)).
+   Abra o painel do PC uma última vez com a cópia mais nova do banco, espere a extração e rode, na pasta do projeto:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\coletor\montar_pacote.ps1 -ComSemente
+   ```
+
+   Sai o arquivo `dados\bi-coletor.zip` (uns 40 MB). Ele não leva `config.ini` nem senha nenhuma.
+2. **Desligar o envio do PC.** No `config.ini` do PC, em `[publicacao]`, deixe `enviar_para =` vazio e feche o painel.
+   A partir daqui só o coletor manda (veja [Voltar para a cópia](#voltar-para-a-cópia-a-reserva)).
+3. **Levar o pacote para a máquina Linux** (`scp -P PORTA dados\bi-coletor.zip USUARIO@ENDERECO:~/`, com os dados do
+   acesso que o TI passou) e abrir em `/opt`. A máquina não tem `unzip`; o Python dela abre o pacote:
+
+   ```bash
+   sudo install -d -o "$USER" -g "$USER" -m 755 /opt/bi-coletor
+   python3 -m zipfile -e ~/bi-coletor.zip /opt && rm ~/bi-coletor.zip && cd /opt/bi-coletor
+   ```
+
+   (Feito em 15/12/2026, sem a semente: ela vai no dia da virada, para levar o histórico mais novo.)
+4. **Preencher o `config.ini`:** `sudo cp config.modelo.ini config.ini && sudo nano config.ini`. Faltam o `host` e o
+   `arquivo` do banco, o `usuario` e a `senha` do banco e a `chave` de envio (a mesma de `[publicacao]` do `config.ini`
+   do site). Os comentários do arquivo explicam cada linha.
+5. **Deixar o arquivo só para o coletor:**
+
+   ```bash
+   sudo chown -R 10001:10001 config.ini dados logs && sudo chmod 600 config.ini
+   ```
+
+6. **Montar a imagem, fora do horário de uso do Força de Vendas:** `sudo docker compose build`. Grava algumas centenas
+   de MB no disco (veja os cuidados acima). A montagem já confere que o driver do Firebird carrega; sem ele, a imagem
+   nem chega a existir. (Feito em 15/12/2026: 2 min 19 s.)
+7. **Teste de conexão:** `sudo docker compose run --rm coletor python coletor.py --testar`. Ele abre o banco, pergunta
+   ao próprio banco se a conexão está em modo somente leitura, faz um `SELECT` em cada uma das 23 tabelas, confere as
+   permissões do usuário (com o `SYSDBA`, avisa), o histórico da carteira, a saída para o site e o relógio. Não manda
+   nada. Só siga com `Tudo certo.` no fim. (Feito em 15/12/2026: 7 segundos, `Tudo certo.`, Firebird 2.1.7, conexão
+   somente leitura confirmada pelo banco, as 23 tabelas lidas.)
+8. **Medir** (abaixo) e acertar os horários em `[coletor]`. (Feito em 15/12/2026.)
+9. **A virada.** (Feita em 15/12/2026, das 17h44 às 17h52.) Nesta ordem:
+   - a semente: rode `montar_pacote.ps1 -ComSemente` no PC logo depois da última extração do painel e leve o
+     `cache.duckdb` para `/opt/bi-coletor/dados`, por cima do que a medição deixou lá (`sudo chown 10001:10001`). O
+     cache da medição **não** traz o histórico da carteira: ligar sem a semente manda ao site um cache sem ele;
+   - `tempo_maximo_min = 30` no `config.ini` do coletor (a leitura medida levou 6 min 31 s);
+   - `sudo docker compose run --rm coletor python coletor.py --testar` de novo: o item 3 tem de mostrar o histórico;
+   - `sudo docker compose up -d`. Ele espera o próximo horário marcado. Para a primeira leitura sair na hora:
+     `sudo docker exec bi_coletor python coletor.py --agora`;
+   - `enviar_para =` vazio no `config.ini` do PC, e conferir o rodapé do site.
+
+#### Medir a leitura no banco de produção
+
+Antes de ligar, e sempre que a leitura parecer pesada:
+
+```bash
+sudo docker compose run --rm coletor python coletor.py --medir
+```
+
+Faz uma leitura de verdade e **não envia** (com `--enviar`, manda no fim). O relatório vai para a tela e para
+`logs/medicao-AAAA-MM-DD-HHMM.txt`: o tempo e as linhas de cada consulta, a memória do coletor e os contadores de
+transação do banco antes e depois. Enquanto ela roda, o TI olha o processador do servidor do banco.
+
+O ensaio no PC, em 14/12/2026, com a cópia do banco e o Firebird 2.1.7 local:
+
+| | No Windows | No contêiner (1 processador) |
+|---|---|---|
+| Tempo da leitura | 125 s (112 s de consultas) | 168 s (155 s de consultas) |
+| Linhas lidas | 5,3 milhões, em 32 consultas | as mesmas |
+| Memória do coletor (pico) | 979 MB | 984 MB |
+| Pacote enviado | 37 MB | 37 MB |
+
+**A medição no banco de produção**, em 15/12/2026 às 17h29 (terça-feira, ERP e Força de Vendas em uso), pelo contêiner
+do servidor Linux. O relatório inteiro está em `/opt/bi-coletor/logs/medicao-2026-12-15-1735.txt` (cópia no PC, em
+`logs\medicao-producao-2026-12-15-1735.txt`):
+
+| | Produção (contêiner, 1 processador) |
+|---|---|
+| Tempo da leitura | 391 s, ou 6 min 31 s (332 s de consultas) |
+| Linhas lidas | 5.303.547, em 32 consultas |
+| Consulta mais demorada | 54 s (as vendas por cliente e item, 867 mil linhas); a segunda, 44 s (os itens dos pedidos, 975 mil) |
+| Memória do coletor (pico) | 976 MB |
+| Transações do ERP durante a leitura | 4.081 (umas 10 por segundo: o ERP estava em pleno uso) |
+| No servidor Linux | um processador ocupado pelo coletor; espera de disco perto de 0%, com uns 10 segundos de disco ocupado no fim, ao gravar o cache (90 MB); Força de Vendas saudável, sem reinício |
+
+O cache lido foi comparado com o do painel do PC (cópia do banco da manhã do mesmo dia): nos meses fechados, as linhas
+e as somas de vendas, devoluções, pedidos, comissões e brindes são iguais. Diferem só o que muda todo dia (parcelas
+pagas, cadastro de clientes) e o que entrou depois da cópia.
+
+Na virada, às 17h46 do mesmo dia, a primeira leitura com envio levou 329 s (5 min 29 s), registrou a carteira do dia
+sobre o histórico trazido do PC e mandou 37,5 MB ao site em 12 segundos.
+
+A leitura levou 2,3 vezes o tempo do ensaio: o servidor é outro, os dados vêm pela rede e havia gente usando o ERP.
+O uso do processador e do disco do servidor do ERP não aparece para o coletor: quem vê é o TI, no próprio servidor.
+
+- **Horários.** Ficam `06:30, 12:30, 19:00`, de segunda a sábado: fora dos picos, e cada leitura ocupa o servidor do
+  ERP por 6 a 7 minutos. O Firebird de lá é Classic (um processo por conexão): a leitura usa um processador do
+  servidor, e não trava quem está gravando.
+- **`isolamento`: fica `snapshot`.** O coletor vê o banco como estava no começo da leitura: as tabelas batem entre si
+  (com 4 mil transações do ERP no meio da leitura, em `read_committed` uma venda poderia entrar numa tabela e faltar
+  na outra). O custo do `snapshot` é o Firebird não recolher as versões antigas dos registros enquanto a leitura dura.
+  Na medição isso não pesou: antes de o coletor começar, a transação ativa mais antiga do banco já estava 276 mil
+  transações atrás (168.603.842, com a próxima em 168.880.235), isto é, outro sistema já mantinha uma transação
+  aberta havia horas. Só troque para `read_committed` se o TI notar o banco crescendo ou ficando lento por causa da
+  leitura.
+- **`tempo_maximo_min`.** Uma leitura que passar disso é encerrada (o Firebird desfaz a transação quando a conexão
+  cai). Deixe umas 4 vezes o tempo medido: 30 minutos (é o que está no `config.ini` de lá desde a virada).
+- **Memória.** O limite do contêiner (`mem_limit: 1500m` no `docker-compose.yml`) tem folga sobre o pico medido. Cada
+  tabela vai para o cache assim que é lida; antes disso, a extração inteira ficava na memória (1,9 GB).
+
+#### Atualizar o código do coletor
+
+Quando o painel ganhar uma tabela nova no cache, o coletor precisa do código novo para mandá-la:
+
+1. No PC: `powershell -ExecutionPolicy Bypass -File deploy\coletor\montar_pacote.ps1` (**sem** `-ComSemente`: o cache
+   de lá já é o mais novo).
+2. Na máquina Linux: `python3 -m zipfile -e ~/bi-coletor.zip /opt && cd /opt/bi-coletor && sudo docker compose up -d --build`.
+   O `config.ini`, `dados/` e `logs/` não estão no pacote e ficam como estavam.
+3. `sudo docker compose run --rm coletor python coletor.py --testar`. Se ele acusar uma tabela sem permissão, rode de
+   novo as [permissões](#usuário-de-leitura-no-firebird).
+
+O site aceita o cache com uma tabela a mais ou a menos, então a ordem entre atualizar o site e o coletor não importa:
+a página que depende da tabela nova avisa que os dados ainda não chegaram até o coletor mandar.
+
+#### O histórico da carteira no coletor
+
+O histórico da carteira (quem estava ativo, e com que vendedor, em cada dia) não existe no ERP: nasce da comparação de
+uma leitura com a anterior (`bi/carteira.py`). No PC ele fica no PostgreSQL. O coletor não tem PostgreSQL: lá o
+histórico vive no próprio cache. Cada leitura parte das duas tabelas do cache anterior (`dados/cache.duckdb`) e grava
+as novas, com a mesma regra do PC (a mesma função).
+
+- **A semente.** A primeira leitura do coletor precisa do cache do PC na pasta `dados` (o `-ComSemente` do pacote).
+  Sem ela o coletor **não** começa um histórico do zero: manda o cache sem as duas tabelas, o site mostra a cobertura
+  da positivação como "aguardando" e o teste de conexão avisa.
+- **Não apague `dados/cache.duckdb`.** Se a máquina se perder, o cache mais novo está no site: copie
+  `/opt/bi-mais-vida/dados/cache.duckdb` do servidor do site para a pasta `dados` do coletor novo, antes da primeira
+  leitura.
+- **O PC deixa de registrar.** O PostgreSQL do PC fica com o histórico até o dia da virada. Se o PC voltar a enviar
+  (a reserva), as mudanças dos dias em que só o coletor rodou entram no histórico do PC com a data do dia da volta.
+
+#### Para o TI: parar e religar
+
+Está também no `LEIA-ME.txt` da pasta do coletor.
+
+```bash
+docker stop bi_coletor      # encerra na hora, mesmo no meio de uma leitura (o Firebird desfaz a transação)
+docker start bi_coletor     # religa
+```
+
+Se o banco for parado com o coletor no ar, não há problema: ele anota a falha no log e tenta de novo sozinho. Se
+ninguém religar depois de um `docker stop`, o site fica com os números da última leitura.
+
 ### Trocar a chave de envio
 
-A chave é o que garante que só o PC da empresa consegue mandar dados para o site. Ela precisa ser **igual** nos
-dois lados.
+A chave é o que garante que só o PC da empresa (ou o coletor) consegue mandar dados para o site. Ela precisa ser
+**igual** em todos os lados.
 
 1. No PC, na pasta do projeto: `python app.py --gerar-chave`. Copie a linha `chave = ...` que aparecer.
-2. Troque a linha `chave = ...` em `[publicacao]` nos dois arquivos:
+2. Troque a linha `chave = ...` em `[publicacao]` nos arquivos:
    - no PC: `config.ini`, na pasta do projeto;
-   - no servidor: `/opt/bi-mais-vida/config.ini` (`nano /opt/bi-mais-vida/config.ini`).
-3. Reinicie os dois: no servidor, `cd /opt/bi-mais-vida/deploy && docker compose restart`. No PC, feche e abra
-   o painel.
+   - no servidor: `/opt/bi-mais-vida/config.ini` (`nano /opt/bi-mais-vida/config.ini`);
+   - no coletor, se estiver instalado: `/opt/bi-coletor/config.ini`.
+3. Reinicie: no servidor, `cd /opt/bi-mais-vida/deploy && docker compose restart`. No PC, feche e abra
+   o painel. O coletor lê a chave nova na leitura seguinte, sem reiniciar.
 
 ### HTTPS (Caddy)
 
@@ -1114,3 +1447,8 @@ não trafega.
 O servidor confere a assinatura e a hora do envio, abre o cache e as planilhas recebidas e só então troca os
 arquivos em uso. Se qualquer coisa falhar, ele mantém os dados anteriores e devolve o motivo, que aparece no
 rodapé do painel do PC. O código está em [bi/publicacao.py](../bi/publicacao.py).
+
+O coletor manda pelo mesmo caminho, com a mesma chave, só que o `.zip` leva apenas o `cache.duckdb`: um pacote sem
+planilhas é aceito, e o servidor fica com as que tem. Um pacote sem o cache é recusado. O servidor não compara a data
+do cache que chega com a do que está em uso: vale o último que chegar, e por isso só um dos dois (o PC ou o coletor)
+envia.
