@@ -965,7 +965,8 @@ class TestRotas(Base):
 class TestDepoisDeReceber(unittest.TestCase):
     """Aplicacao.depois_de_receber: a atualização da lista roda à parte e nenhum erro dela chega ao recebimento."""
 
-    def rodar(self, sincronizar) -> None:
+    def rodar(self, sincronizar, registrar=None) -> None:
+        """registrar: o registro da chegada dos dados (página Sincronização), que roda antes, na mesma thread."""
         feito = threading.Event()
 
         def chamada():
@@ -974,7 +975,8 @@ class TestDepoisDeReceber(unittest.TestCase):
             finally:
                 feito.set()
 
-        falso = SimpleNamespace(manejo=SimpleNamespace(sincronizar=chamada))
+        falso = SimpleNamespace(manejo=SimpleNamespace(sincronizar=chamada), cache=SimpleNamespace(info={}),
+                                sincronizacao=SimpleNamespace(recebido=registrar or (lambda info, tamanho: None)))
         nulo = logging.NullHandler()
         logging.getLogger("bi").addHandler(nulo)
         self.addCleanup(logging.getLogger("bi").removeHandler, nulo)
@@ -993,6 +995,8 @@ class TestDepoisDeReceber(unittest.TestCase):
 
         for sincronizar in (lambda: None, banco_fora, quebrou):
             self.rodar(sincronizar)
+        for registrar in (banco_fora, quebrou):  # a falha no registro da sincronização não segura a lista do Manejo
+            self.rodar(lambda: None, lambda info, tamanho, r=registrar: r())
 
 
 if __name__ == "__main__":

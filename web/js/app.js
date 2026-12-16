@@ -24,6 +24,7 @@ import { montarConfigManejo, configManejoTemAlteracoes } from "./configmanejo.js
 import { montarCrm, recarregarCrm } from "./crm.js";
 import { montarConfigCrm, configCrmTemAlteracoes } from "./configcrm.js";
 import { montarInadimplencia, recarregarInadimplencia } from "./inadimplencia.js";
+import { montarSincronizacao } from "./sincronizacao.js";
 import { montarUsuarios, usuariosTemAlteracoes } from "./usuarios.js";
 import { ligarMenuUsuario, mostrarUsuario } from "./conta.js";
 import { aplicarOrdem, ligarLateral, marcarPagina, mostrarPaginas, primeiraPagina } from "./lateral.js";
@@ -222,6 +223,13 @@ const PAGINAS = {
     montar: (el) => montarInadimplencia(el, { admin: ehAdmin(), subtitulo: (d) => subtitulo("inadimplencia", d) }),
     recarregar: recarregarInadimplencia,
   },
+  sincronizacao: {
+    nome: "Sincronização",
+    titulo: "Sincronização",
+    fixo: "Quando o site recebeu os dados do ERP, o que o coletor está fazendo e o pedido de uma leitura na hora",
+    sempreMonta: true, // ao voltar para a página, ela volta a perguntar ao site (parou ao sair)
+    montar: (el) => montarSincronizacao(el, { aoReceber: conferirDados }),
+  },
   usuarios: {
     titulo: "Usuários e acessos",
     fixo: "Quem entra no painel, quais páginas e quais vendedores cada pessoa vê",
@@ -274,8 +282,10 @@ function rodape() {
   const envio = e.envio && app.usuario?.papel === "admin"
     ? `<span>${e.envio.erro ? `Envio ao servidor falhou: ${esc(e.envio.erro)}` : `Enviado ao servidor em ${fmt.dataHora(e.envio.enviado_em)}`}</span>`
     : "";
+  // O coletor lê o ERP em uso, e não uma cópia: a hora é a da leitura.
+  const fonte = e.origem === "coletor" ? "ERP lido em" : "cópia do ERP de";
   document.getElementById("rodape").innerHTML = `
-    <span>Fonte: cópia do ERP de ${fmt.dataHora(e.banco_copia)}</span>
+    <span>Fonte: ${fonte} ${fmt.dataHora(e.banco_copia)}</span>
     ${origem}${envio}
     <span>Metas: aprovadas no painel, METAS.xlsx e METAS PRODUTOS.xlsx</span>
     <span>Laticínio Mais Vida</span>`;
@@ -389,16 +399,19 @@ async function aoTrocarDados() {
   });
 }
 
+// Confere se chegaram dados novos (a cada minuto, e na hora em que a página Sincronização vê uma leitura terminar).
+async function conferirDados() {
+  try {
+    const antes = app.estado?.extraido_em;
+    const e = await api("/api/estado");
+    app.estado = e;
+    if (!e.atualizacao.atualizando && e.extraido_em && e.extraido_em !== antes) aoTrocarDados();
+    else rodape(); // situação do envio ao VPS
+  } catch { /* servidor fora do ar: tenta de novo no próximo ciclo */ }
+}
+
 function vigiar() {
-  setInterval(async () => {
-    try {
-      const antes = app.estado?.extraido_em;
-      const e = await api("/api/estado");
-      app.estado = e;
-      if (!e.atualizacao.atualizando && e.extraido_em && e.extraido_em !== antes) aoTrocarDados();
-      else rodape(); // situação do envio ao VPS
-    } catch { /* servidor fora do ar: tenta de novo no próximo ciclo */ }
-  }, 60000);
+  setInterval(conferirDados, 60000);
 }
 
 async function iniciar() {

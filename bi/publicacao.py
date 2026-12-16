@@ -50,6 +50,21 @@ def assinar(chave: str, data: str, hash_corpo: str) -> str:
     return hmac.new(chave.encode(), f"{data}\n{hash_corpo}".encode(), hashlib.sha256).hexdigest()
 
 
+def conferir_assinatura(chave: str, data: str | None, assinatura: str | None, hash_corpo: str) -> None:
+    """Levanta Recusado se o pedido não veio de quem tem a chave (o pacote dos dados e o sinal do coletor)."""
+    if not chave:
+        raise Recusado("o VPS está sem a chave em [publicacao] no config.ini")
+    try:
+        diferenca = abs(time.time() - int(data or ""))
+    except ValueError:
+        raise Recusado("pedido sem data") from None
+    if diferenca > TOLERANCIA_RELOGIO:
+        raise Recusado("o relógio do computador que envia está mais de 15 min diferente do VPS")
+    if not hmac.compare_digest(assinar(chave, data, hash_corpo), assinatura or ""):
+        raise Recusado("assinatura inválida: a chave em [publicacao] não é a mesma nos dois config.ini "
+                       "(ou o pacote foi alterado no caminho)")
+
+
 class Envio:
     """No computador da empresa: manda o pacote ao VPS sempre que o cache ou uma planilha muda."""
 
@@ -106,7 +121,8 @@ class Envio:
             finally:
                 self.estado["enviando"] = False
             self._enviado, self._falhas, self._proxima = versao, 0, 0.0
-            self.estado.update(enviado_em=dt.datetime.now().isoformat(timespec="seconds"), erro=None)
+            self.estado.update(enviado_em=dt.datetime.now().isoformat(timespec="seconds"), erro=None,
+                               tamanho=len(corpo))
             log.info("dados enviados ao VPS (%.1f MB, dados até %s)", len(corpo) / 1e6, resposta.get("data_ref"))
             return resposta
 
@@ -173,15 +189,7 @@ class Recebimento:
                         f.write(bloco)
                         tamanho -= len(bloco)
                 # O corpo é lido inteiro antes de recusar, para a resposta chegar a quem enviou.
-                try:
-                    diferenca = abs(time.time() - int(data or ""))
-                except ValueError:
-                    raise Recusado("pedido sem data") from None
-                if diferenca > TOLERANCIA_RELOGIO:
-                    raise Recusado("o relógio do computador que envia está mais de 15 min diferente do VPS")
-                if not hmac.compare_digest(assinar(self.chave, data, h.hexdigest()), assinatura or ""):
-                    raise Recusado("assinatura inválida: a chave em [publicacao] não é a mesma nos dois config.ini "
-                                   "(ou o pacote foi alterado no caminho)")
+                conferir_assinatura(self.chave, data, assinatura, h.hexdigest())
                 return self._aplicar(pacote)
             finally:
                 pacote.unlink(missing_ok=True)

@@ -23,6 +23,7 @@ import argparse
 import configparser
 import datetime as dt
 import getpass
+import hashlib
 import json
 import logging
 import math
@@ -73,9 +74,11 @@ from bi.planilhas import PlanilhaMonitorada, ler_metas, ler_metas_produtos  # no
 from bi.premiacoes import ConfigPremiacoes, Premiacoes  # noqa: E402
 from bi.premiacoes_pdf import TIPO as TIPO_PDF  # noqa: E402
 from bi.projecoes import NOME_EQUIPE, ConfigProjecoes, Projetor, SemVendedores  # noqa: E402
-from bi.publicacao import ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, gerar_chave  # noqa: E402
+from bi.publicacao import (ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, conferir_assinatura,  # noqa: E402
+                           gerar_chave)
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
+from bi.sincronizacao import MAX_SINAL, ROTA_SINAL, Sincronizacao  # noqa: E402
 from bi.sugestao import ConfigSugestao, Sugestao  # noqa: E402
 from bi.tabelas_cache import TabelasDoCache  # noqa: E402
 from bi.tabelas_painel import TabelasDoPainel  # noqa: E402
@@ -119,7 +122,8 @@ ROTAS_ADMIN = {"/api/config", "/api/config/padrao", "/api/calendario", "/api/atu
                "/api/usuarios", "/api/usuarios/excluir", "/api/projecoes/config", "/api/sugestao/config",
                "/api/sugestao/aprovacao", "/api/sugestao/ajustes", "/api/premiacoes/config", "/api/assistente/config",
                "/api/gestao/config", "/api/gestao/catalogo", "/api/credito/config", "/api/manejo/config",
-               "/api/manejo/veredito", "/api/crm/config", "/api/crm/custos/importar", *ROTAS_GESTAO_MUDAR}
+               "/api/manejo/veredito", "/api/crm/config", "/api/crm/custos/importar", "/api/sincronizacao/pedir",
+               *ROTAS_GESTAO_MUDAR}
 # API pública da Gestão (docs/api_publica.md): só leitura, para o servidor de outro aplicativo. Entra só com a chave que
 # /api/v1/entrar devolve (Authorization: Bearer), nunca com o cookie; as rotas do site não aceitam a chave.
 PREFIXO_API = "/api/v1/"
@@ -245,6 +249,8 @@ class Aplicacao:
         self.envio = None if self.vps else Envio(ini, self.cache, planilhas)
         self.recebimento = (Recebimento(ini, self.cache, {"metas": self.metas, "metas_produtos": self.metas_produtos})
                             if self.vps else None)
+        # Página Sincronização: o sinal do coletor, o pedido de uma leitura na hora e o histórico (só no site).
+        self.sincronizacao = Sincronizacao(self.banco, self.cache, self.vps)
         self._ultima_verificacao = 0.0
 
     def vigiar_em_segundo_plano(self) -> None:
@@ -265,11 +271,20 @@ class Aplicacao:
 
         threading.Thread(target=laco, name="vigia", daemon=True).start()
 
-    def depois_de_receber(self) -> None:
-        """No site, logo depois de trocar o cache pelo que chegou do computador da empresa: atualiza as listas do
-        Manejo da Base com os dados novos. Em outra thread e sem deixar erro escapar: o recebimento dos dados não pode
-        esperar nem depender do banco (se falhar aqui, a lista é atualizada na próxima leitura da página)."""
+    def depois_de_receber(self, tamanho: int | None = None) -> None:
+        """No site, logo depois de trocar o cache pelo que chegou do coletor ou do computador da empresa: registra a
+        sincronização (página Sincronização) e atualiza as listas do Manejo da Base com os dados novos. Em outra thread
+        e sem deixar erro escapar: o recebimento dos dados não pode esperar nem depender do banco (se falhar aqui, a
+        lista é atualizada na próxima leitura da página)."""
+        info = dict(self.cache.info)
+
         def atualizar():
+            try:
+                self.sincronizacao.recebido(info, tamanho)
+            except BancoForaDoAr as e:
+                log.warning("sincronização: banco fora do ar; esta chegada dos dados fica fora do histórico (%s)", e)
+            except Exception:
+                log.exception("sincronização: falha ao registrar a chegada dos dados")
             try:
                 self.manejo.sincronizar()
             except BancoForaDoAr as e:
@@ -309,6 +324,7 @@ class Aplicacao:
             "data_ref": self.cache.info.get("data_ref"),
             "extraido_em": self.cache.info.get("extraido_em"),
             "banco_copia": self.cache.info.get("banco_copia"),
+            "origem": self.cache.info.get("origem"),  # "coletor": o ERP foi lido direto, e não de uma cópia
             "recebido_em": self.recebido_em() if self.vps else None,
             "envio": self.envio.estado if self.envio and self.envio.ativo else None,
             "avisos": self.calc.avisos() if self.cache.pronto() else [],
@@ -955,17 +971,35 @@ class Manipulador(BaseHTTPRequestHandler):
         return self._json({"ok": True, **self._config_projecoes()})
 
     def _receber(self):
-        """VPS: pacote com o cache e as planilhas, assinado pelo computador da empresa (sem login)."""
+        """VPS: pacote com o cache e as planilhas, assinado pelo coletor ou pelo computador da empresa (sem login)."""
         if not self.app.recebimento:
             return self._erro("rota desconhecida", HTTPStatus.NOT_FOUND)
+        tamanho = int(self.headers.get("Content-Length") or 0)
         try:
-            r = self.app.recebimento.receber(self.rfile, int(self.headers.get("Content-Length") or 0),
-                                             self.headers.get("X-BI-Data"), self.headers.get("X-BI-Assinatura"))
+            r = self.app.recebimento.receber(self.rfile, tamanho, self.headers.get("X-BI-Data"),
+                                             self.headers.get("X-BI-Assinatura"))
         except Recusado as e:
             log.warning("pacote recusado de %s: %s", self._ip(), e)
             return self._erro(str(e), HTTPStatus.FORBIDDEN)
-        self.app.depois_de_receber()  # o cache já foi trocado: o que depende dos dados novos roda à parte
+        self.app.depois_de_receber(tamanho)  # o cache já foi trocado: o que depende dos dados novos roda à parte
         return self._json(r)
+
+    def _sinal(self):
+        """VPS: o sinal do coletor (bi/sincronizacao.py), assinado com a chave do envio dos dados (sem login). A
+        resposta diz se há um pedido de "Sincronizar agora" esperando."""
+        if not self.app.recebimento:
+            return self._erro("rota desconhecida", HTTPStatus.NOT_FOUND)
+        tamanho = int(self.headers.get("Content-Length") or 0)
+        if not 0 < tamanho <= MAX_SINAL:
+            return self._erro("sinal vazio ou grande demais")
+        corpo = self.rfile.read(tamanho)
+        try:
+            conferir_assinatura(self.app.recebimento.chave, self.headers.get("X-BI-Data"),
+                                self.headers.get("X-BI-Assinatura"), hashlib.sha256(corpo).hexdigest())
+        except Recusado as e:
+            log.warning("sinal recusado de %s: %s", self._ip(), e)
+            return self._erro(str(e), HTTPStatus.FORBIDDEN)
+        return self._json(self.app.sincronizacao.sinal(json.loads(corpo)))
 
     def _pagina(self, caminho: str):
         """index.html para quem está conectado, login.html para os outros. Com o banco fora do ar, a tela de login
@@ -1385,6 +1419,10 @@ class Manipulador(BaseHTTPRequestHandler):
                 # Resumo, o mês dos dados, todas as regiões e todos os vendedores)
                 return self._json(self.app.devolucoes.calcular(q.get("aba"), q.get("mes"), q.get("regiao"),
                                                                lista("vendedores"), permitidos, equipes))
+            if url.path == "/api/sincronizacao":
+                if "sincronizacao" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página Sincronização", HTTPStatus.FORBIDDEN)
+                return self._json(self.app.sincronizacao.situacao(usuario))
             if url.path == "/api/inadimplencia":
                 if "inadimplencia" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)
@@ -1530,6 +1568,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json({"ok": True}, cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
             if url.path == ROTA_RECEBER:
                 return self._receber()
+            if url.path == ROTA_SINAL:
+                return self._sinal()
             usuario = self._usuario()
             if not self._autorizado(usuario, url.path):
                 return
@@ -1657,6 +1697,8 @@ class Manipulador(BaseHTTPRequestHandler):
             if url.path == "/api/calendario":
                 corpo = self._corpo_json()
                 return self._json(self.app.calc.calendario_ano(int(corpo["ano"]), corpo.get("config")))
+            if url.path == "/api/sincronizacao/pedir":  # só o administrador (ROTAS_ADMIN)
+                return self._json(self.app.sincronizacao.pedir(usuario))
             if url.path == "/api/atualizar":
                 if self.app.vps:
                     raise ValueError("neste servidor os dados chegam do computador da empresa, depois de cada "
@@ -1779,7 +1821,7 @@ def main() -> None:
     app = Aplicacao(ini)
     Manipulador.app = app
     if app.vps:
-        log.info("modo VPS: os dados chegam do computador da empresa (%s)",
+        log.info("modo VPS: os dados chegam do coletor ou do computador da empresa (%s)",
                  f"dados até {app.cache.info.get('data_ref')}" if app.cache.pronto() else "nenhum envio recebido ainda")
     elif app.cache.desatualizado():
         log.info("preparando os dados a partir da cópia do banco…")

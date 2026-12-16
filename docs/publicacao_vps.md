@@ -184,9 +184,16 @@ nenhuma na rede (só faz conexões de saída) e não fica conectado: conecta, l�
 
 ### Conferir se o coletor está funcionando
 
-No site, do mesmo jeito de sempre (veja [Conferir se o site está em dia](#conferir-se-o-site-está-em-dia)). A linha
-`Fonte: cópia do ERP de ...` do rodapé passa a mostrar a **hora da leitura** do coletor, e deve ser a do último horário
-marcado. Os horários ficam no `config.ini` do coletor (`horarios = 06:30, 12:30, 19:00`, por exemplo).
+No site, na página **Sincronização** (quem a tem marcada em Usuários): ela diz se o site está *Em dia*, quando o ERP
+foi lido, quando os dados chegaram, se o coletor está ligado (ele dá um sinal ao site a cada 20 segundos) e qual é a
+próxima leitura, e lista as últimas sincronizações. O rodapé de todas as páginas também mostra `Fonte: ERP lido em ...`,
+com a **hora da leitura** do coletor, que deve ser a do último horário marcado. Os horários ficam no `config.ini` do
+coletor (`horarios = 06:30, 12:30, 19:00`, por exemplo).
+
+Para não esperar o próximo horário, o administrador clica em **Sincronizar agora** nessa página: o coletor pega o
+pedido em até 20 segundos, lê o ERP e manda os dados (6 a 8 minutos no total, com uma barra de andamento). O botão fica
+desligado, com o motivo escrito, se o coletor está sem sinal, se já há uma leitura em andamento ou se a última terminou
+há menos de 15 minutos.
 
 ### O site não atualizou (com o coletor)
 
@@ -199,14 +206,18 @@ docker logs --tail 50 bi_coletor       # o que ele fez por último
 
 | O que aparece | O que quer dizer e o que fazer |
 |---|---|
+| Na página Sincronização: **Coletor sem sinal** | O coletor está parado ou a máquina dele ficou sem internet. Confira com o `docker ps` (linha de baixo). Os dados do site continuam os da última leitura. |
+| Na página Sincronização: **Falhou, vai tentar de novo** | A página mostra o motivo que o coletor informou e a hora da nova tentativa; as linhas abaixo dizem o que fazer em cada caso. |
+| `o site não respondeu ao sinal` | O site estava fora do ar, sem a versão da página Sincronização ou a internet caiu. É só informação: a leitura do ERP e o envio dos dados seguem iguais, e o aviso `o site voltou a responder ao sinal` aparece quando normaliza. |
 | O `docker ps` não mostra o `bi_coletor` | Alguém parou o coletor (o TI para as conexões com o banco para atualizar o ERP) e não religou. `docker start bi_coletor`. |
 | `a leitura do ERP falhou (nova tentativa em 10 min)` | O banco estava fora do ar ou recusou a conexão. Ele tenta de novo sozinho (10, 20, 40 e depois a cada 60 minutos). Se continuar com o banco no ar, rode o teste de conexão (abaixo). |
 | `no permission for read/select access to TABLE ...` | O usuário de leitura perdeu a permissão numa tabela (costuma acontecer quando uma atualização do ERP recria a tabela). Rode de novo as permissões (veja [Usuário de leitura no Firebird](#usuário-de-leitura-no-firebird)). |
 | `não foi possível enviar ao VPS: sem conexão` | A máquina ficou sem internet ou o site está fora do ar. Ele guarda o que leu e manda sozinho quando a conexão voltar. |
 | `o relógio do computador que envia está mais de 15 min diferente do VPS` | Acerte a hora da máquina do coletor. |
 | `assinatura inválida` | A chave do coletor e a do site ficaram diferentes (veja [Trocar a chave de envio](#trocar-a-chave-de-envio)). |
-| `coletor parado até o config.ini ser corrigido` | O `config.ini` tem um valor errado; a mensagem diz qual. Corrigiu, ele volta sozinho em até 1 minuto. |
-| `a batida passou de 30 min e foi encerrada` | A leitura travou e o coletor a encerrou (o banco desfaz a conexão). Ele tenta de novo; se repetir, chame quem instalou. |
+| `coletor parado até o config.ini ser corrigido` | O `config.ini` tem um valor errado; a mensagem diz qual. Corrigiu, ele volta sozinho em até 20 segundos. |
+| `a batida passou de 30 min e foi encerrada` | A leitura travou e o coletor a encerrou (o banco desfaz a conexão). Ele espera 10 minutos e tenta de novo (20, 40 e depois 60, se repetir); se repetir, chame quem instalou. |
+| `pedido N do site recusado` | Um administrador clicou em Sincronizar agora e a última leitura tinha terminado há menos de `intervalo_pedido_min` minutos. A página mostra o motivo; nada a fazer. |
 
 O teste de conexão confere tudo de uma vez e não manda nada ao site:
 
@@ -214,7 +225,8 @@ O teste de conexão confere tudo de uma vez e não manda nada ao site:
 cd /opt/bi-coletor && docker compose run --rm coletor python coletor.py --testar
 ```
 
-Para ler o ERP e enviar na hora, fora do horário marcado: `docker exec bi_coletor python coletor.py --agora`.
+Para ler o ERP e enviar na hora, fora do horário marcado: o botão **Sincronizar agora** da página Sincronização do
+site (administrador) ou, na máquina do coletor, `docker exec bi_coletor python coletor.py --agora`.
 
 ### Voltar para a cópia (a reserva)
 
@@ -1062,6 +1074,27 @@ parcela, com a visão geral, a lista de cobrança, os vendedores e o comportamen
   anterior não as lê).
 - **PC:** a página funciona lá também, depois de reabrir o `iniciar.bat`.
 
+#### Sincronização (migração 053)
+
+Página nova: quando os dados do ERP chegaram ao site, o que o coletor está fazendo (com barra de andamento) e o botão
+**Sincronizar agora**, só para administradores. O histórico fica na tabela `sincronizacoes`, só no site. O rodapé de
+todas as páginas passa a dizer `Fonte: ERP lido em ...` quando os dados vêm do coletor.
+
+- **São duas publicações, nesta ordem:** primeiro o site (o roteiro de sempre, com a 053), depois o coletor (veja
+  [Atualizar o código do coletor](#atualizar-o-código-do-coletor)). Entre uma e outra tudo continua funcionando: o
+  site novo com o coletor antigo mostra **Coletor sem sinal** (o antigo não manda sinal) e registra as chegadas dos
+  dados no histórico; o coletor novo com o site antigo só anota uma vez `o site não respondeu ao sinal`.
+- **Depois de publicar os dois:** abra a página como administrador. Em até 20 segundos ela mostra o coletor ligado e a
+  próxima leitura. As leituras de antes da versão não aparecem no histórico.
+- **Para os outros:** marque a página em Usuários; quem não é administrador vê tudo, sem o botão.
+- **O número de minutos entre pedidos** é `intervalo_pedido_min` em `[coletor]` do `config.ini` do coletor (15; 0
+  desliga a regra). Não é preciso pôr a linha: sem ela vale 15.
+- **A agenda respeita o mesmo intervalo:** o horário marcado que chega menos de 15 minutos depois do fim de uma
+  leitura (ou no meio dela) é dado como atendido por ela. Um pedido às 12:20 vale pelo horário das 12:30; o log do
+  coletor diz `horário das 12:30 atendido pela leitura que terminou às 12:26`, e a página não mostra atraso.
+- **O coletor passa a conferir a agenda a cada 20 segundos** (era a cada minuto), e a leitura encerrada por passar do
+  tempo máximo agora espera 10 minutos antes de tentar de novo (antes tentava na volta seguinte).
+
 #### Voltar as regras para uma versão anterior
 
 Cada Salvar em Metas › Configurar, em Projeções › Configurar, em Sugestão de Metas › Configurar e em Premiações ›
@@ -1350,7 +1383,9 @@ O uso do processador e do disco do servidor do ERP não aparece para o coletor: 
 
 #### Atualizar o código do coletor
 
-Quando o painel ganhar uma tabela nova no cache, o coletor precisa do código novo para mandá-la:
+Quando o painel ganhar uma tabela nova no cache, ou o próprio coletor mudar (o sinal ao site e o pedido da página
+Sincronização vieram assim), ele precisa do código novo. É leve: a imagem já existe, e só a camada do código é refeita
+(alguns segundos de disco). O contêiner é recriado: se houver uma leitura em andamento, espere ela terminar.
 
 1. No PC: `powershell -ExecutionPolicy Bypass -File deploy\coletor\montar_pacote.ps1` (**sem** `-ComSemente`: o cache
    de lá já é o mais novo).

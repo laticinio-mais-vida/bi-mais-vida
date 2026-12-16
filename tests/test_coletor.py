@@ -12,6 +12,7 @@ import datetime as dt
 import gc
 import hashlib
 import io
+import json
 import logging
 import re
 import shutil
@@ -368,6 +369,203 @@ class TestBatida(Base):
         self.assertEqual(self.site.pacotes, [])
 
 
+class TestHistoricoEAndamento(Base):
+    """O que o sinal conta ao site: as últimas leituras (no estado) e a leitura em curso (num arquivo à parte)."""
+
+    def ultima(self) -> dict:
+        return self.estado()["historico"][0]
+
+    def andamento(self) -> Path:
+        return self.pasta / "dados" / "coletor_andamento.json"
+
+    def test_leitura_da_agenda_entra_no_historico(self):
+        self.batida("06:00")  # a primeira vez só prepara
+        self.assertEqual(self.batida("06:30"), coletor.FEITO)
+        h = self.ultima()
+        self.assertEqual((h["origem"], h["pedido"], h["resultado"], h["erro"], h["data_ref"]),
+                         ("agenda", None, "feito", None, self.estado()["data_ref"]))
+        self.assertEqual(h["extraido_em"], self.estado()["enviado"])
+        self.assertGreater(h["tamanho"], 1000)
+        self.assertLessEqual(h["inicio"], h["fim"])
+        self.assertFalse(self.andamento().exists())  # só existe durante a leitura
+
+    def test_pedido_do_site_e_leitura_a_mao(self):
+        self.assertEqual(self.batida("10:00", pedido=7), coletor.FEITO)  # lê fora da agenda, como o --agora
+        self.assertEqual((self.ultima()["origem"], self.ultima()["pedido"]), ("pedido", 7))
+        self.assertEqual(self.batida("10:20", forcar=True), coletor.FEITO)
+        self.assertEqual([(h["origem"], h["pedido"]) for h in self.estado()["historico"]], [("manual", None), ("pedido", 7)])
+
+    def test_horario_da_agenda_logo_depois_de_um_pedido_nao_le_de_novo(self):
+        """Pedido às 12:20; às 12:30 chega o horário da agenda: a leitura do pedido já vale por ele (menos de 15 min)."""
+        self.batida("06:00")
+        self.assertEqual(self.batida("12:20", pedido=7), coletor.FEITO)
+        leituras = ErpFalso.conexoes
+        with self.assertLogs("bi.coletor", "INFO") as logs:
+            logging.disable(logging.NOTSET)
+            self.assertEqual(self.batida("12:30"), coletor.FEITO)
+        self.assertTrue(any("horário das 12:30 atendido pela leitura que terminou às 12:20" in m for m in logs.output))
+        self.assertEqual(ErpFalso.conexoes, leituras)  # não conectou no ERP
+        self.assertEqual(self.estado()["atendido"], "2026-12-14T12:30:00")
+        self.assertEqual(self.batida("12:31"), coletor.FEITO)
+        self.assertEqual(ErpFalso.conexoes, leituras)
+        self.assertEqual(self.batida("19:00"), coletor.FEITO)  # o horário seguinte lê normalmente
+        self.assertGreater(ErpFalso.conexoes, leituras)
+        self.assertEqual(self.ultima()["origem"], "agenda")
+
+    def test_leitura_antiga_nao_cobre_o_horario(self):
+        self.batida("06:00")
+        self.assertEqual(self.batida("12:10", pedido=7), coletor.FEITO)  # terminou 20 min antes do horário
+        leituras = ErpFalso.conexoes
+        self.assertEqual(self.batida("12:30"), coletor.FEITO)
+        self.assertGreater(ErpFalso.conexoes, leituras)
+        agenda = coletor.Agenda(horarios=(dt.time(12, 30),), intervalo_pedido=0)
+        marco = SEG.replace(hour=12, minute=30)
+        feita = lambda fim: {"historico": [{"fim": fim, "resultado": "feito"}]}  # noqa: E731
+        self.assertIsNone(coletor._leitura_que_cobre(agenda, feita("2026-12-14T12:29:59"), marco))  # sem a regra dos 15 min
+        self.assertEqual(coletor._leitura_que_cobre(agenda, feita("2026-12-14T12:33:00"), marco),  # atravessou o horário
+                         SEG.replace(hour=12, minute=33))
+        self.assertIsNone(coletor._leitura_que_cobre(agenda, {"historico": [{"fim": "2026-12-14T12:33:00",
+                                                                             "resultado": "falhou"}]}, marco))
+
+    def test_leitura_que_falha(self):
+        ErpFalso.falhar = RuntimeError("Error while connecting to database")
+        self.assertEqual(self.batida("10:00", forcar=True), coletor.FALHA_EXTRACAO)
+        h = self.ultima()
+        self.assertEqual(h["resultado"], "falhou")
+        self.assertIn("Error while connecting", h["erro"])
+        self.assertFalse(self.andamento().exists())
+
+    def test_envio_pendente_vira_feito_quando_o_site_volta(self):
+        self.site.fora_do_ar = True
+        self.assertEqual(self.batida("10:00", forcar=True), coletor.FALHA_ENVIO)
+        self.assertEqual(self.ultima()["resultado"], "envio_pendente")
+        self.assertIn("sem conexão", self.ultima()["erro"])
+        self.site.fora_do_ar = False
+        self.assertEqual(self.batida("10:40"), coletor.FEITO)  # só o envio que faltava
+        self.assertEqual(len(self.estado()["historico"]), 1)
+        self.assertEqual((self.ultima()["resultado"], self.ultima()["erro"]), ("feito", None))
+        self.assertGreater(self.ultima()["tamanho"], 1000)
+
+    def test_sem_enviar_fica_fora_do_que_vai_ao_site(self):
+        self.batida("10:00", forcar=True, enviar=False)
+        self.assertEqual(self.ultima()["resultado"], "sem_envio")
+
+    def test_guarda_as_dez_ultimas(self):
+        e = {}
+        for i in range(13):
+            coletor._no_historico(e, {"inicio": f"2026-12-{i + 1:02d}T06:30:00", "resultado": "feito"})
+        coletor._no_historico(e, {"inicio": "2026-12-13T06:30:00", "resultado": "falhou"})  # a mesma leitura: troca
+        self.assertEqual(len(e["historico"]), 10)
+        self.assertEqual((e["historico"][0]["inicio"], e["historico"][0]["resultado"]), ("2026-12-13T06:30:00", "falhou"))
+
+    def test_andamento_durante_a_leitura(self):
+        """A leitura em curso fica num arquivo: quando começou, a etapa, a consulta e quanto levou a anterior."""
+        visto = []
+        extrair = coletor._extrair
+
+        def espiar(*a, **k):
+            logging.getLogger("bi.fb").debug("%.2f s, %d linhas: %s", 0.1, 5, "SELECT 1")  # o que bi/fb.py anota
+            logging.getLogger("bi.fb").debug("%.2f s, %d linhas: %s", 0.1, 5, "SELECT 2")
+            visto.append(json.loads(self.andamento().read_text(encoding="utf-8")))
+            return extrair(*a, **k)
+
+        def espiar_o_log(*a, **k):
+            visto.append(logging.getLogger("bi.fb").propagate)  # as consultas só contam: não vão uma a uma para o log
+            return espiar(*a, **k)
+
+        logging.disable(logging.NOTSET)  # o contador escuta o log de depuração do bi.fb
+        with mock.patch.object(coletor, "_extrair", espiar_o_log):
+            self.assertEqual(self.batida("10:00", pedido=3), coletor.FEITO)
+        self.assertIs(visto.pop(0), False)
+        self.assertTrue(logging.getLogger("bi.fb").propagate)
+        a = visto[0]
+        self.assertEqual((a["origem"], a["pedido"], a["fase"], a["consultas"], a["total"], a["esperado"]),
+                         ("pedido", 3, "lendo", 2, coletor.CONSULTAS_PADRAO, coletor.ESPERADO_PADRAO))
+        self.assertEqual(a["inicio"], self.ultima()["inicio"])
+        self.assertEqual(self.estado()["consultas"], 2)  # o total da próxima barra é o desta leitura
+        self.assertFalse(self.andamento().exists())
+        self.assertEqual(logging.getLogger("bi.fb").level, logging.NOTSET)  # o log do bi.fb volta ao que era
+
+
+class TestSinal(unittest.TestCase):
+    AGENDA = coletor.Agenda(horarios=(dt.time(6, 30), dt.time(12, 30), dt.time(19, 0)), dias=frozenset(range(6)),
+                            tempo_maximo=30)
+
+    def test_o_que_o_sinal_conta(self):
+        estado = {"historico": [{"inicio": f"2026-12-{d:02d}T06:30:00", "resultado": "feito"} for d in range(1, 15)],
+                  "erro": "extração: banco fora do ar", "extracao_proxima": "2026-12-14T10:40:00"}
+        s = coletor.montar_sinal(self.AGENDA, estado, SEG.replace(hour=10, minute=30))
+        self.assertEqual((s["v"], s["agora"], s["proxima"], s["marco"], s["intervalo_pedido_min"], s["tempo_maximo_min"]),
+                         (1, "2026-12-14T10:30:00", "2026-12-14T12:30:00", "2026-12-14T06:30:00", 15, 30))
+        self.assertEqual(s["agenda"], "às 06:30, 12:30, 19:00 (seg, ter, qua, qui, sex, sab)")
+        self.assertEqual((len(s["ultimas"]), s["andamento"], s["recusado"]), (10, None, None))
+        self.assertEqual(s["espera"], {"erro": "extração: banco fora do ar", "proxima": "2026-12-14T10:40:00"})
+        json.dumps(s)  # vai como JSON
+
+    def test_erro_antigo_sem_nova_tentativa_marcada_nao_vai(self):
+        s = coletor.montar_sinal(self.AGENDA, {"erro": "envio: site fora do ar"}, SEG)
+        self.assertEqual(s["espera"], {"erro": None, "proxima": None})
+
+    def test_recusa_o_pedido_logo_depois_de_uma_leitura(self):
+        agora = SEG.replace(hour=10, minute=30)
+        lida = lambda resultado, fim: {"historico": [{"inicio": "2026-12-14T10:00:00", "fim": fim,  # noqa: E731
+                                                     "resultado": resultado}]}
+        self.assertIn("terminou às 10:20; o coletor só atende outro pedido a partir das 10:35",
+                      coletor._recusa(self.AGENDA, lida("feito", "2026-12-14T10:20:00"), agora))
+        self.assertIsNone(coletor._recusa(self.AGENDA, lida("feito", "2026-12-14T10:15:00"), agora))  # 15 min cravados
+        self.assertIsNone(coletor._recusa(self.AGENDA, lida("falhou", "2026-12-14T10:29:00"), agora))  # não leu o ERP
+        self.assertIsNone(coletor._recusa(self.AGENDA, {}, agora))
+        sem_regra = coletor.Agenda(horarios=(dt.time(6, 30),), intervalo_pedido=0)
+        self.assertIsNone(coletor._recusa(sem_regra, lida("feito", "2026-12-14T10:29:00"), agora))
+
+    def test_intervalo_do_pedido_no_config(self):
+        self.assertEqual(coletor.Agenda.do_ini(config()).intervalo_pedido, 15)
+        self.assertEqual(coletor.Agenda.do_ini(config(intervalo_pedido_min="0")).intervalo_pedido, 0)
+        for errado in ("-1", "500", "quinze"):
+            with self.assertRaisesRegex(coletor.ConfigInvalida, "intervalo_pedido_min"):
+                coletor.Agenda.do_ini(config(intervalo_pedido_min=errado))
+
+    def test_site_que_nao_responde_nao_derruba_o_coletor(self):
+        ini = config()
+        ini.set("publicacao", "enviar_para", "http://127.0.0.1:9")  # porta fechada
+        resposta, erro = coletor.enviar_sinal(ini, {"v": 1}, espera=2)
+        self.assertIsNone(resposta)
+        self.assertTrue(erro)
+
+    def test_o_sinal_chega_assinado(self):
+        """Um servidor de verdade nesta máquina: confere a rota, a assinatura (como o site confere) e a resposta."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        from bi.publicacao import conferir_assinatura
+
+        recebidos = []
+
+        class Site(BaseHTTPRequestHandler):
+            def do_POST(self):
+                corpo = self.rfile.read(int(self.headers["Content-Length"]))
+                conferir_assinatura(CHAVE, self.headers["X-BI-Data"], self.headers["X-BI-Assinatura"],
+                                    hashlib.sha256(corpo).hexdigest())
+                recebidos.append((self.path, json.loads(corpo)))
+                resposta = b'{"ok": true, "pedido": 12}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(resposta)))
+                self.end_headers()
+                self.wfile.write(resposta)
+
+            def log_message(self, *a):
+                pass
+
+        servidor = HTTPServer(("127.0.0.1", 0), Site)
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        ini = config()
+        ini.set("publicacao", "enviar_para", f"http://127.0.0.1:{servidor.server_port}/")
+        resposta, erro = coletor.enviar_sinal(ini, {"v": 1, "agenda": "às 06:30"})
+        self.assertEqual((resposta, erro), ({"ok": True, "pedido": 12}, None))
+        self.assertEqual(recebidos, [("/api/coletor/sinal", {"v": 1, "agenda": "às 06:30"})])
+
+
 class TestCarteiraNoColetor(Base):
     """O histórico da carteira sem PostgreSQL: sai do cache anterior e segue no novo."""
 
@@ -611,8 +809,24 @@ class TestLaco(unittest.TestCase):
         self.arquivo = self.pasta / "config.ini"
         self.gravar(config())
         self.parar = threading.Event()
+        self.lacos: list[threading.Thread] = []
+        self.sinais: list[dict] = []  # o que o laço mandou ao site
+        self.respostas: list[dict] = []  # o que o site responde, na ordem (depois: nenhum pedido)
+        troca = mock.patch.object(coletor, "enviar_sinal", self.sinal)
+        troca.start()
+        # Na ordem inversa: primeiro o laço para (ainda com o site falso), depois o site falso sai, depois a pasta.
         self.addCleanup(self._tmp.cleanup)
-        self.addCleanup(self.parar.set)
+        self.addCleanup(troca.stop)
+        self.addCleanup(self.encerrar)
+
+    def encerrar(self):
+        self.parar.set()
+        for t in self.lacos:
+            t.join(15)
+
+    def sinal(self, ini, corpo, espera=10.0):
+        self.sinais.append(corpo)
+        return (self.respostas.pop(0) if self.respostas else {"ok": True, "pedido": None}), None
 
     def gravar(self, ini: configparser.ConfigParser):
         with open(self.arquivo, "w", encoding="utf-8") as f:
@@ -622,6 +836,7 @@ class TestLaco(unittest.TestCase):
         t = threading.Thread(target=coletor.laco, args=(self.arquivo, self.pasta, comando),
                              kwargs={"pausa": 0.05, "parar": self.parar}, daemon=True)
         t.start()
+        self.lacos.append(t)
         return t
 
     def esperar(self, condicao, segundos: float = 15.0) -> bool:
@@ -659,6 +874,110 @@ class TestLaco(unittest.TestCase):
             self.parar.set()
             t.join(15)
         self.assertFalse(t.is_alive())
+
+    def test_manda_o_sinal_a_cada_volta(self):
+        t = self.laco([sys.executable, "-c", "pass"])
+        self.assertTrue(self.esperar(lambda: len(self.sinais) >= 3))
+        self.parar.set()
+        t.join(10)
+        s = self.sinais[0]
+        self.assertEqual((s["v"], s["andamento"], s["recusado"], s["intervalo_pedido_min"]), (1, None, None, 15))
+
+    def test_pedido_do_site_vira_uma_batida_com_o_numero_dele(self):
+        (self.pasta / "dados").mkdir()
+        estado = Estado(self.pasta / "dados" / "coletor_estado.json")
+        estado.dados["atendido"] = dt.datetime.now().isoformat(timespec="seconds")  # nada a fazer pela agenda
+        estado.gravar()
+        marca = self.pasta / "argumentos.txt"
+        self.respostas[:] = [{"ok": True, "pedido": None}, {"ok": True, "pedido": 12}]
+        with self.assertLogs("bi.coletor", "INFO") as logs:
+            t = self.laco([sys.executable, "-c",
+                           f"import sys; open({str(marca)!r}, 'a').write(' '.join(sys.argv[1:]) + '|')", "--uma-vez"])
+            self.assertTrue(self.esperar(lambda: marca.exists() and "--pedido 12" in marca.read_text()))
+            self.parar.set()
+            t.join(10)
+        self.assertTrue(any("pediu uma sincronização agora (pedido 12)" in m for m in logs.output))
+
+    def test_pedido_logo_depois_de_uma_leitura_e_recusado(self):
+        (self.pasta / "dados").mkdir()
+        estado = Estado(self.pasta / "dados" / "coletor_estado.json")
+        agora = dt.datetime.now()
+        estado.dados.update(atendido=agora.isoformat(timespec="seconds"),  # nada a fazer pela agenda
+                            historico=[{"inicio": (agora - dt.timedelta(minutes=8)).isoformat(timespec="seconds"),
+                                        "fim": (agora - dt.timedelta(minutes=2)).isoformat(timespec="seconds"),
+                                        "resultado": "feito"}])
+        estado.gravar()
+        marca = self.pasta / "bateu.txt"
+        self.respostas[:] = [{"ok": True, "pedido": 12}]
+        t = self.laco([sys.executable, "-c", f"open({str(marca)!r}, 'a').write('x')"])
+        self.assertTrue(self.esperar(lambda: any(s["recusado"] for s in self.sinais)))
+        self.parar.set()
+        t.join(10)
+        recusado = next(s["recusado"] for s in self.sinais if s["recusado"])
+        self.assertEqual(recusado["pedido"], 12)
+        self.assertIn("só atende outro pedido a partir das", recusado["motivo"])
+        self.assertFalse(marca.exists())  # nenhuma batida foi chamada
+
+    def test_resposta_do_site_que_nao_e_um_pedido_e_ignorada(self):
+        (self.pasta / "dados").mkdir()
+        estado = Estado(self.pasta / "dados" / "coletor_estado.json")
+        estado.dados["atendido"] = dt.datetime.now().isoformat(timespec="seconds")
+        estado.gravar()
+        marca = self.pasta / "bateu.txt"
+        self.respostas[:] = [{"pedido": "12; rm -rf /"}, {"pedido": True}, {"pedido": -4}, {"comando": "x"}, {"pedido": 2.5}]
+        t = self.laco([sys.executable, "-c", f"open({str(marca)!r}, 'a').write('x')"])
+        self.assertTrue(self.esperar(lambda: len(self.sinais) >= 8))
+        self.parar.set()
+        t.join(10)
+        self.assertFalse(marca.exists())
+
+    def test_conta_o_andamento_durante_a_batida(self):
+        (self.pasta / "dados").mkdir()
+        andamento = self.pasta / "dados" / "coletor_andamento.json"
+        programa = (f"import json, time; open({str(andamento)!r}, 'w').write(json.dumps("
+                    "{'inicio': '2026-12-14T06:30:01', 'origem': 'agenda', 'pedido': None, 'fase': 'lendo', "
+                    "'consultas': 4, 'total': 32, 'esperado': 330})); time.sleep(120)")
+        with mock.patch.object(coletor, "SINAL_NA_LEITURA", 0.2):
+            t = self.laco([sys.executable, "-c", programa])
+            self.assertTrue(self.esperar(lambda: any(s["andamento"] for s in self.sinais)))
+            self.parar.set()
+            t.join(15)
+        a = next(s["andamento"] for s in self.sinais if s["andamento"])
+        self.assertEqual((a["fase"], a["consultas"], a["inicio"]), ("lendo", 4, "2026-12-14T06:30:01"))
+
+    def test_leitura_encerrada_no_tempo_maximo_entra_como_falha_e_espera(self):
+        """A batida que o laço encerra à força deixa o andamento para trás: vira falha no histórico, e a próxima
+        tentativa espera (uma leitura travada não emenda na outra)."""
+        self.gravar(config(tempo_maximo_min="5"))
+        (self.pasta / "dados").mkdir()
+        andamento = self.pasta / "dados" / "coletor_andamento.json"
+        programa = (f"import json, time; open({str(andamento)!r}, 'w').write(json.dumps("
+                    "{'inicio': '2026-12-14T06:30:01', 'origem': 'pedido', 'pedido': 9, 'fase': 'lendo'})); time.sleep(120)")
+        arquivo = self.pasta / "dados" / "coletor_estado.json"
+        with mock.patch.object(coletor, "FOLGA_DO_LACO", -5 * 60 + 1.5), self.assertLogs("bi.coletor", "ERROR"):
+            t = self.laco([sys.executable, "-c", programa])
+            self.assertTrue(self.esperar(lambda: Estado(arquivo).dados.get("historico")))
+            self.parar.set()
+            t.join(15)
+        e = Estado(arquivo).dados
+        h = e["historico"][0]
+        self.assertEqual((h["inicio"], h["origem"], h["pedido"], h["resultado"]), ("2026-12-14T06:30:01", "pedido", 9, "falhou"))
+        self.assertIn("passou de 5 min", h["erro"])
+        self.assertEqual(e["extracao_falhas"], 1)
+        self.assertGreater(e["extracao_proxima"], dt.datetime.now().isoformat())
+        self.assertFalse(andamento.exists())
+
+    def test_andamento_que_sobrou_de_uma_leitura_interrompida_e_apagado(self):
+        (self.pasta / "dados").mkdir()
+        andamento = self.pasta / "dados" / "coletor_andamento.json"
+        andamento.write_text('{"inicio": "2026-12-14T06:30:01", "fase": "lendo"}', encoding="utf-8")
+        self.assertIsNone(coletor._andamento_de_outra_batida(self.pasta))  # ninguém está lendo: sobrou
+        self.assertFalse(andamento.exists())
+        andamento.write_text('{"inicio": "2026-12-14T06:30:01", "fase": "lendo"}', encoding="utf-8")
+        with coletor.trava(self.pasta / "dados" / "coletor.lock") as minha:  # um --agora rodando à mão
+            self.assertTrue(minha)
+            self.assertEqual(coletor._andamento_de_outra_batida(self.pasta)["fase"], "lendo")
+        self.assertTrue(andamento.exists())
 
     def test_config_errada_avisa_e_fica_no_ar(self):
         ini = config()

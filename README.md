@@ -2172,6 +2172,35 @@ emitida até o dia, ainda não paga no dia e vencida há mais de 7 dias naquele 
   parcela e pelo que falta do título, com aviso; o prazo, a nota, os juros e os abatimentos ficam de fora até a próxima
   atualização.
 
+## Página Sincronização
+
+Mostra se o site está em dia com o ERP e deixa o administrador pedir uma leitura na hora. Só funciona no site: neste
+computador a página explica que os dados vêm da cópia do banco. Uma **sincronização** é o coletor ler o ERP e mandar os
+dados ao site (veja [O coletor](#o-coletor)).
+
+- **Situação:** *Em dia*, *Sincronizando*, *Coletor sem sinal* (o último sinal tem mais de 2 minutos), *Falhou, vai
+  tentar de novo* (com o motivo e a hora da nova tentativa) ou *Atrasado* (passou um horário da agenda há mais de 20
+  minutos e os dados do site são de antes dele).
+- **O que a página mostra:** quando os dados do site foram lidos do ERP e quando chegaram, se o coletor está ligado e
+  há quanto tempo deu o último sinal, a próxima leitura da agenda e os horários. Embaixo, as **últimas
+  sincronizações** (30 linhas; ficam guardadas por 90 dias): quando o ERP foi lido, quando os dados chegaram, quanto a
+  leitura levou, o tamanho do pacote, como começou (pela agenda, a pedido de quem, à mão no servidor ou pelo
+  computador da empresa) e o resultado.
+- **Sincronizar agora (só o administrador):** o site guarda o pedido; o coletor o pega em até 20 segundos, lê o ERP e
+  manda os dados. Do clique aos dados novos são 6 a 8 minutos, e as páginas abertas se atualizam sozinhas.
+- **Barra de andamento:** as etapas (pedido, lendo o ERP, enviando ao site, pronto), a barra, em que consulta a leitura
+  está e o tempo gasto sobre o tempo da leitura anterior. Aparece também nas leituras da agenda.
+- **Quando o pedido não é aceito:** com o coletor sem sinal, com uma sincronização em andamento (uma de cada vez) ou
+  quando a última leitura terminou há menos de 15 minutos (cada leitura ocupa o servidor do ERP por uns 6 minutos; o
+  número é o `intervalo_pedido_min` do coletor, que confere a mesma regra do lado dele). A página diz o motivo e a
+  partir de que hora dá. O pedido que o coletor não pega em 5 minutos expira.
+- **O que o site consegue pedir:** só "leia agora". Ele não manda comando nem consulta: o coletor faz a mesma leitura
+  da agenda, só com `SELECT`.
+- **Quem vê:** quem tem a página marcada em Usuários. Quem não é administrador vê tudo, sem o botão.
+
+As regras estão no começo de [bi/sincronizacao.py](bi/sincronizacao.py) (o Assistente também as explica); o histórico
+fica na tabela `sincronizacoes` (migração 053), só no site.
+
 ## Banco de dados
 
 O painel usa dois bancos, cada um para uma coisa:
@@ -2203,6 +2232,7 @@ O painel usa dois bancos, cada um para uma coisa:
 | `credito_serasa` | os dados do Serasa, só no site (migração 038): uma linha por envio, que não muda depois, com o cliente, o CNPJ e a razão social do relatório, a emissão, o hash do arquivo (o mesmo PDF não grava duas vezes), a fundação, o score e o resto em `dados` (veja [Dados do Serasa](#dados-do-serasa)) e quem enviou; o excluído fica com `excluido_em` |
 | `credito_capas` | as capas de análise de crédito, só no site (migração 046): uma linha por capa, que não muda depois, com o tipo (cadastro novo ou reanálise), o cliente da reanálise (`id_cliente`; vazio no cadastro novo, que liga pelo CNPJ), o CNPJ (só os dígitos), o nome, o vendedor, o PDF do Serasa (`serasa_id`), o porte, as respostas da capa com os pontos e de onde vieram (`respostas`), a pontuação, a faixa, a indicação (`indicacao`, com o limite sugerido e o máximo também em colunas), o limite e o prazo de antes (na reanálise), os concedidos, as observações, a justificativa, o código de onde veio o histórico Mais Vida e a extração, a regra do prazo mínimo que o administrador passou (`bloqueio`) e quem registrou; a excluída fica com `excluida_em`. A edição (migração 049) grava uma linha nova com `versao_anterior` (a que ela substitui) e `editada_em/por/por_nome`, repetindo o `feita_em/por` do registro; a de antes fica com `substituida_em`. A 046 também deixa `credito_serasa.id_cliente` vazio para o PDF do cadastro novo |
 | `credito_avalistas` | os contratos de avalista, só no site (migração 050): uma linha por contrato, com o tipo de quem garante (`pj` ou `pf`), tudo o que foi digitado (`dados`), cópias para a lista e a busca (a compradora e quem garante, com o CNPJ ou o CPF sem pontuação, só quando conferem), o cliente do ERP de onde veio a compradora (`id_cliente`, opcional), a `versao` (sobe a cada gravação) e quem fez e quem editou; o excluído fica com `excluido_em`. Os dados da Mais Vida que saem no contrato ficam em `regras`, com o nome `avalista` |
+| `sincronizacoes` | a página Sincronização, só no site (migração 053): uma linha por sincronização (a leitura do ERP feita pelo coletor ou o pacote do computador da empresa), com a origem (agenda, pedido, à mão ou PC), quem pediu, o começo e o fim, quanto levou, o tamanho do pacote, quando chegou e o resultado; as linhas com mais de 90 dias são apagadas |
 | `parametros` | o segredo que assina os cookies de sessão |
 
 O PC e o site têm cada um o seu PostgreSQL, com cadastros separados. No PC é o PostgreSQL instalado no Windows; no
@@ -2231,7 +2261,7 @@ Todo mundo entra com usuário e senha. Há dois papéis:
 
 | Papel | Vê | Pode mexer |
 |---|---|---|
-| **Administrador** | todas as páginas, abas e vendedores | Configurações, Usuários e o botão Atualizar dados |
+| **Administrador** | todas as páginas, abas e vendedores | Configurações, Usuários, o botão Atualizar dados e o Sincronizar agora (no site) |
 | **Visualizador** | só as páginas marcadas e, nelas, só os vendedores do acesso | só a própria senha |
 
 Em Usuários ficam os dados da pessoa (nome, usuário, senha, papel), as páginas que ela vê e os **vendedores que ela vê**,
@@ -2309,6 +2339,13 @@ mesma rota). O site não muda e não sabe de onde veio o pacote.
   de metas), e o histórico da carteira segue no próprio cache (`bi/carteira.py`).
 - **Um só envia.** Com o coletor no ar, o `enviar_para` do `config.ini` deste computador fica vazio: o site troca os
   dados pelo pacote que chegar por último, sem olhar a data.
+- **Conta ao site como está.** A cada 20 segundos (a cada 10 durante uma leitura) manda um sinal assinado com a chave
+  do envio: a agenda, a leitura em andamento e as últimas leituras. É o que a página
+  [Sincronização](#página-sincronização) mostra. A resposta pode trazer o pedido de "Sincronizar agora" de um
+  administrador: o coletor faz então a leitura de sempre, se a última terminou há mais de `intervalo_pedido_min`
+  minutos (15). Pela mesma regra, o horário da agenda que chega menos de 15 minutos depois do fim de uma leitura (um
+  pedido às 12:20, o horário das 12:30) é dado como atendido por ela, sem ler o ERP de novo. Se o site não responde,
+  a leitura do ERP segue igual.
 
 ```bash
 python coletor.py --testar      # confere o banco (um SELECT em cada tabela), as permissões, o histórico e o site
@@ -2422,6 +2459,8 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `web/js/crm.js`, `web/js/configcrm.js` | a página CRM e a configuração dela |
 | `bi/inadimplencia.py` | página Inadimplência: as parcelas em aberto de hoje, o fim de cada mês refeito pelas datas, a lista de cobrança com os alertas, os cortes por supervisor, vendedor, cidade, área e prazo, o comportamento de pagamento e o Excel e o PDF da lista |
 | `web/js/inadimplencia.js` | a página Inadimplência (as quatro abas) |
+| `bi/sincronizacao.py` | página Sincronização: o sinal do coletor, o pedido de uma leitura na hora (quando pode e quando expira) e o histórico |
+| `web/js/sincronizacao.js` | a página Sincronização, com a barra de andamento |
 | `bi/reanalise.py` | as reanálises de crédito (tabela credito_reanalises, só no site): registrar com o retrato, listar, excluir e o que o Assistente lê (por cliente e parecidas); as regras do crédito (tabela regras) e o prazo mínimo entre reanálises |
 | `bi/serasa.py` | os dados do Serasa (tabela credito_serasa, só no site): a leitura do PDF do Relato PJ, enviar, listar, excluir e o último envio para o retrato |
 | `bi/avalista.py` | os contratos de avalista (tabela credito_avalistas, só no site): conferir o que veio da página, o que falta, CNPJ e CPF, salvar, editar, excluir, buscar, o cliente do ERP e os dados da Mais Vida |
