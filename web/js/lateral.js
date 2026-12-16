@@ -6,7 +6,8 @@
 //
 // Cada pessoa escolhe a ordem das páginas, só pelo botão "Organizar o menu" do rodapé da barra: nele, arrasta com o mouse,
 // com o dedo (pela alça) ou move com as setas do teclado. Fora dele, as páginas não se arrastam. A ordem fica guardada
-// neste navegador, por login; a ordem padrão é a do index.html. Usuários (Administração) fica fora disso.
+// neste navegador, por login; a ordem padrão é a do index.html. A parte de Administração (Usuários e Sincronização) fica
+// fora disso, sempre embaixo, e só aparece para quem vê algum item dela.
 import { guardar, icone, ler } from "./util.js";
 
 const CHAVE = "mv-lateral";
@@ -310,6 +311,8 @@ export function marcarPagina(rota) {
 // Esconde as páginas que o usuário não pode abrir (o servidor também barra os dados delas).
 export function mostrarPaginas(permitidas) {
   document.querySelectorAll(".lateral-item[data-pagina]").forEach((a) => { a.hidden = !permitidas.includes(a.dataset.pagina); });
+  // A parte de Administração: Usuários já foi mostrado ou escondido pelo papel (conta.js); sem nenhum item, some inteira.
+  document.querySelectorAll(".lateral-grupo").forEach((g) => { g.hidden = !g.querySelector(".lateral-item:not([hidden])"); });
 }
 
 // A primeira página da barra, na ordem desta pessoa.

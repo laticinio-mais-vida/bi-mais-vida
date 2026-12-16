@@ -22,8 +22,9 @@ uma gaveta que abre pelo botão de menu do topo. O painel abre na **Gestão** (q
 primeira página da própria barra). Quando as páginas não cabem na altura da tela, a lista rola por dentro da barra.
 Cada pessoa pode mudar a ordem das páginas, só pelo botão **Organizar o menu**, no pé da barra: nele, arrasta
 com o mouse (no celular, pela alça de cada página; no teclado, com as setas) e pode voltar à ordem padrão; fora dele,
-as páginas não se arrastam. A ordem fica guardada no navegador, por login. **Usuários** fica na seção Administração, que só o
-administrador vê. Cada página tem a sua configuração, no botão **Configurar** da barra de filtros dela (só para
+as páginas não se arrastam. A ordem fica guardada no navegador, por login. **Usuários** e **Sincronização** ficam embaixo,
+na seção Administração, fora dessa ordem: Usuários só para o administrador, e a Sincronização para quem tem a página
+(sem nenhum dos dois, a seção não aparece). Cada página tem a sua configuração, no botão **Configurar** da barra de filtros dela (só para
 administradores): em Metas abre as Configurações das metas; em Projeções, as Configurações das projeções; no
 Assistente, o que cada pessoa consulta e o uso; na Gestão, os vendedores que cada pessoa acompanha; na Sugestão de
 Metas, o crescimento desejado, os tetos e os faturamentos das áreas do BA; nas Premiações, as faixas dos vendedores, as
@@ -2174,8 +2175,8 @@ emitida até o dia, ainda não paga no dia e vencida há mais de 7 dias naquele 
 
 ## Página Sincronização
 
-Mostra se o site está em dia com o ERP e deixa o administrador pedir uma leitura na hora. Só funciona no site: neste
-computador a página explica que os dados vêm da cópia do banco. Uma **sincronização** é o coletor ler o ERP e mandar os
+Mostra se o site está em dia com o ERP e deixa o administrador pedir uma leitura na hora. Fica na seção Administração
+da barra lateral. Só funciona no site: neste computador a página explica que os dados vêm da cópia do banco. Uma **sincronização** é o coletor ler o ERP e mandar os
 dados ao site (veja [O coletor](#o-coletor)).
 
 - **Situação:** *Em dia*, *Sincronizando*, *Coletor sem sinal* (o último sinal tem mais de 2 minutos), *Falhou, vai
