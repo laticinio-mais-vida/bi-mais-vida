@@ -63,8 +63,8 @@ export function montarPremiacoes(container, contexto) {
         ${ctx.admin ? `<a class="btn btn-config" href="#/config-premiacoes" title="Faixas dos vendedores, regras e metas dos supervisores, brindes da comissão e o acesso de cada pessoa">${icone("ajustes")}<span>Configurar</span></a>` : ""}
       </div>
     </div>
-    <div id="p-avisos"></div>
-    <div id="p-conteudo"><div class="grade secao">
+    <div id="pr-avisos"></div>
+    <div id="pr-conteudo"><div class="grade secao">
       <div class="kpis n4"><div class="esqueleto" style="height:170px"></div><div class="esqueleto" style="height:170px"></div><div class="esqueleto" style="height:170px"></div><div class="esqueleto" style="height:170px"></div></div>
       <div class="esqueleto" style="height:420px"></div></div>
     </div>`;
@@ -109,8 +109,8 @@ export function montarPremiacoes(container, contexto) {
   filtroR = multiSelecao(container.querySelector("#p-rotas"), opcoesR);
   container.querySelector("#p-pdf").addEventListener("click", (e) => baixar("pdf", e.currentTarget));
   container.querySelector("#p-excel").addEventListener("click", (e) => baixar("excel", e.currentTarget));
-  container.querySelector("#p-conteudo").addEventListener("click", aoClicar);
-  container.querySelector("#p-conteudo").addEventListener("change", (e) => {
+  container.querySelector("#pr-conteudo").addEventListener("click", aoClicar);
+  container.querySelector("#pr-conteudo").addEventListener("change", (e) => {
     if (e.target.id === "p-com-vendedor") trocarVendedor(Number(e.target.value));
   });
   window.addEventListener("resize", posicionarIndicador);
@@ -159,7 +159,7 @@ const temTabela = (d) => d && (d.aba === "supervisores" ? d.supervisores.length 
   : d.vendedores.length > 0 || (d.aba === "comissao" && (d.terceirizados?.produtos.length || 0) > 0));
 
 async function carregar(silencioso = false) {
-  const conteudo = document.getElementById("p-conteudo");
+  const conteudo = document.getElementById("pr-conteudo");
   if (!conteudo) return;
   const pedido = ++estado.pedido;
   if (estado.dados) conteudo.classList.add("recarregando");
@@ -191,7 +191,7 @@ async function carregar(silencioso = false) {
     preencherPeriodo(d);
     preencherFiltros(d);
     ctx.subtitulo(d);
-    document.getElementById("p-avisos").innerHTML = (d.avisos || [])
+    document.getElementById("pr-avisos").innerHTML = (d.avisos || [])
       .map((a) => `<div class="aviso">${icone("alerta")}<span>${esc(a)}</span></div>`).join("");
     conteudo.innerHTML = d.aba === "supervisores" ? renderSupervisores(d) : d.aba === "comissao" ? renderComissao(d) : renderVendedores(d);
     ligarCaptura(conteudo);
