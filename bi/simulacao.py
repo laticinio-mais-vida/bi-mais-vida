@@ -1,5 +1,33 @@
 """A simulação da expectativa diária de um vendedor (python app.py --simular VENDEDOR --meta 100000): o texto que
-sai no terminal e a planilha .xlsx para conferir a conta à mão. As contas são de bi/desempenho.py (Painel.simular)."""
+sai no terminal e a planilha .xlsx para conferir a conta à mão. As contas são de bi/desempenho.py (Painel.simular).
+
+O que este módulo faz:
+- só escreve o resultado da simulação; nenhuma conta da meta do dia é feita aqui. As somas do fim (metas dos dias
+  que passaram, projeção de hoje em diante, realizado no mês) somam as colunas que vieram prontas;
+- o texto do terminal mostra os dias úteis e os dias com meta, potencial ou realizado, e os 10 clientes de maior
+  potencial; a planilha (--planilha) traz todos os dias do mês e todos os clientes da carteira.
+
+O que cada número é:
+- "Meta do mês": a meta usada na simulação (a do --meta, quando informada). O rótulo "na planilha" / "Meta na
+  planilha" mostra a meta em vigor do vendedor sem o --meta: a aprovada no painel, quando existe; senão, a da
+  planilha de metas;
+- "Faturado no mês até ontem": o faturamento da página Metas do dia 1º até a véspera de "hoje" (ou o valor do
+  --faturado; nesse caso o real aparece ao lado). "Hoje" é o dia do --hoje ou, sem ele, o dia de hoje;
+- "Pedidos em aberto hoje (menos de 8 dias)": os pedidos de venda sem nota e não cancelados feitos nos 7 dias antes
+  de hoje, dentro do mês;
+- "Saldo hoje" = meta do mês − faturado no mês até ontem − pedidos em aberto hoje;
+- "Potencial do mês": a soma do potencial dos clientes da carteira que têm dia de atendimento; o potencial de cada
+  cliente é a média dos 2 meses fechados antes do mês. "Clientes" de cada dia são os programados para aquele dia;
+- "Representatividade": o potencial do cliente ÷ a soma do potencial dos clientes com dia de atendimento. "Por dia":
+  o potencial do cliente ÷ o número de dias de atendimento dele no mês.
+
+Projeção e coluna "Como":
+- os dias com * (na planilha, Projeção = sim) são de hoje em diante: a conta supõe que o vendedor vende exatamente a
+  meta de cada dia e repete os pedidos em aberto de hoje. "Realizado" só aparece até a data dos dados;
+- "Como" diz de onde saiu a meta do dia: parte do saldo, potencial normal (a parte do saldo ficou abaixo dele), meta
+  batida (vale o potencial do dia), sem rota pela frente (o saldo pelos dias úteis) ou sem meta. "Não atende neste
+  dia" é o dia em que o vendedor tem saldo, mas a parte do dia é zero.
+"""
 from __future__ import annotations
 
 import datetime as dt
@@ -27,7 +55,7 @@ def _data(iso: str) -> str:
 
 
 def texto(r: dict) -> str:
-    """O resumo, os dias com movimento ou meta e os 10 clientes de maior potencial."""
+    """O resumo, os dias úteis e os dias com meta, potencial ou realizado, e os 10 clientes de maior potencial."""
     v = r["vendedor"]
     linhas = [
         f"Simulação da meta de venda diária — {v['nome']} (código {v['id']}, {v['regiao']}), {r['mes'][5:7]}/{r['mes'][:4]}",

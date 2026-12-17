@@ -2,7 +2,8 @@
 // pesos, meta do mix, prêmio da inadimplência e as metas de todo mês de clientes novos e de reativação); as regras dos
 // supervisores (as faixas, a trava, o bônus, o desconto pelo vencido, os dias sem comprar da reativação, os produtos
 // fora do mix e os dias de atraso da inadimplência); as metas de um supervisor num mês; os motivos dos brindes que
-// descontam da comissão; e, em "Acesso por usuário", as abas e os quadros de supervisor que cada visualizador vê (os
+// descontam da comissão, quem recebe a comissão de cada promotor e quem vai no total dos terceirizados e PJ; e, em
+// "Acesso por usuário", as abas, os quadros de supervisor e os quadros da Comissão que cada visualizador vê (os
 // vendedores dele, em todas as páginas, ficam em Usuários; aqui só aparecem, para avisar do quadro que ficaria de fora).
 // Tudo vale depois de Salvar; as regras, para todos os meses.
 import { api, esc, fmt, icone, toast } from "./util.js";
@@ -19,7 +20,13 @@ const SECOES = [["vendedores", "usuario", "Vendedores"], ["supervisores", "pesso
 const ABAS = [
   ["vendedores", "usuario", "Vendedores", "a premiação de cada vendedor pela meta de clientes"],
   ["supervisores", "pessoas", "Supervisores", "os quadros dos supervisores, que somam a carteira inteira do estado"],
-  ["comissao", "moeda", "Comissão", "a comissão de cada vendedor das equipes BA e ES"],
+  ["comissao", "moeda", "Comissão", "a comissão de cada vendedor das equipes BA e ES e o total dos terceirizados e PJ"],
+];
+// Os quadros da aba Comissão, na ordem dela (bi/premiacoes.py QUADROS_COMISSAO).
+const QUADROS_COMISSAO = [
+  ["vendedores", "moeda", "Comissão dos vendedores", "os cartões do topo e a tabela de cada vendedor das equipes BA e ES"],
+  ["produtos", "caixa", "Comissão por produto", "o detalhe de um vendedor, produto a produto, com o Como promotor"],
+  ["terceirizados", "pessoas", "Terceirizados e PJ", "o total à parte deles, por produto"],
 ];
 const NOME_EQUIPE = { ES: "ES", BA: "BA", EDIR: "Edir" };
 
@@ -27,7 +34,7 @@ let ctx = null, raiz = null;
 let dados = null;          // resposta de /api/premiacoes/config
 let orig = null, rasc = null;
 let usuarios = [], nomesAcesso = {};     // os visualizadores e o nome dos vendedores das listas de "só alguns"
-let origAcessos = null, acessos = null;  // login -> { ve, abas, supervisores }
+let origAcessos = null, acessos = null;  // login -> { ve, abas, supervisores, comissao }
 let usuarioSel = null, buscaUsuario = "";
 let secao = "vendedores";
 
@@ -63,6 +70,8 @@ function carregarDados(r) {
     ve: (u.paginas || []).includes("premiacoes"),
     abas: [...(u.premiacoes?.abas || [])],
     supervisores: [...(u.premiacoes?.supervisores || [])],
+    // Os quadros da Comissão: quem tem o acesso salvo antes deles existirem (sem a chave) vê os três.
+    comissao: u.premiacoes ? [...(u.premiacoes.comissao ?? QUADROS_COMISSAO.map(([id]) => id))] : [],
   }]));
   acessos = clone(origAcessos);
   if (!usuarios.some((u) => u.login === usuarioSel)) usuarioSel = usuarios[0]?.login ?? null;
@@ -83,8 +92,16 @@ function folhas(o, prefixo = "", saida = {}) {
   return saida;
 }
 
+// A ligação dos promotores é uma lista em ordem de promotor: para contar, vira {promotor: vendedor}, senão ligar um
+// promotor de código baixo empurraria os outros e contaria uma alteração por linha.
+function paraContar(cfg) {
+  const x = clone(cfg);
+  if (x.comissao?.promotores) x.comissao.promotores = Object.fromEntries(x.comissao.promotores.map((p) => [p.promotor, p.vendedor]));
+  return x;
+}
+
 function contarAlteracoesRegras() {
-  const a = folhas(rasc), b = folhas(orig);
+  const a = folhas(paraContar(rasc)), b = folhas(paraContar(orig));
   let n = 0;
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (!Object.is(a[k], b[k])) n++;
   return n;
@@ -105,9 +122,10 @@ function render() {
     <aside class="cartao config-menu entra" style="--i:0">
       ${SECOES.map(([id, ic, nome]) => `<button data-secao="${id}" class="${secao === id ? "ativa" : ""}">${icone(ic)}${nome}</button>`).join("")}
       <div class="dica">${icone("info")} As regras valem para todos os meses assim que você salvar: mudar uma faixa ou um
-        peso recalcula também os meses que já passaram. As abas e os quadros de supervisor de cada pessoa ficam em Acesso
-        por usuário; os vendedores dentro deles, em <a href="#/usuarios">Usuários</a> (o quadro de um supervisor, só para
-        quem vê todos os vendedores do estado dele).</div>
+        peso recalcula também os meses que já passaram. As abas e os quadros (dos supervisores e da Comissão) de cada pessoa
+        ficam em Acesso por usuário; os vendedores dentro deles, em <a href="#/usuarios">Usuários</a> (o quadro de um
+        supervisor, só para quem vê todos os vendedores do estado dele; o dos terceirizados e PJ, só para quem vê todos os
+        vendedores).</div>
     </aside>
     <div id="cp-secao"></div>
   </div>
@@ -153,7 +171,7 @@ function ligarPadrao(alvo) {
     const metasMes = rasc.supervisores.metas_mes;
     rasc = clone(dados.padrao);
     rasc.supervisores.metas_mes = metasMes; // as metas trocadas em cada mês ficam
-    toast("Padrão aplicado (faixas dos vendedores, supervisores, regras e brindes da comissão); as metas de cada mês ficam. Confira e salve");
+    toast("Padrão aplicado (faixas dos vendedores, supervisores, regras, brindes da comissão, promotores e terceirizados); as metas de cada mês ficam. Confira e salve");
     renderSecao();
   });
 }
@@ -395,26 +413,95 @@ function secaoRegras(alvo) {
 }
 
 // ======================================================================================
-// Comissão: os brindes que descontam
+// Comissão: os brindes que descontam e quem recebe a comissão de cada promotor
 // ======================================================================================
+// A equipe de quem pode ir para os terceirizados e PJ, em palavras.
+function equipeTerc(v) {
+  if (v.equipe === "ES" || v.equipe === "BA") return `Equipe ${v.equipe}`;
+  if (v.equipe === "EDIR") return "Edir";
+  if (v.equipe === "OCULTO") return "Oculto nas Metas";
+  return v.terceiros_erp ? "Supervisor TERCEIROS no ERP" : "Sem equipe";
+}
+
 function secaoComissao(alvo) {
   const c = rasc.comissao;
+  const recebe = Object.fromEntries(c.promotores.map((x) => [x.promotor, x.vendedor]));
+  const vendedores = dados.vendedores_comissao || [];
+  const terc = new Set(c.terceirizados);
+  const rotuloVend = (v) => `${v.nome}${v.estado ? ` (${v.estado})` : ""}${v.inativo ? " · inativo" : ""}${terc.has(v.id) ? " · terceirizado/PJ: não entra" : ""}`;
+  const opcoes = (p) => {
+    const atual = recebe[p.id];
+    const lista = vendedores.map((v) => `<option value="${v.id}"${v.id === atual ? " selected" : ""}>${esc(rotuloVend(v))}</option>`);
+    if (atual != null && !vendedores.some((v) => v.id === atual)) {
+      lista.unshift(`<option value="${atual}" selected>Vendedor ${atual} (fora das equipes BA e ES)</option>`);
+    }
+    return `<option value="">— não entra —</option>${lista.join("")}`;
+  };
+  const linhas = (dados.promotores || []).map((p) => `<tr>
+      <td class="esq">${esc(p.nome)} <small class="fraco">${p.id}</small>${p.inativo ? ` <span class="chip">inativo</span>` : ""}</td>
+      <td>${p.comissao_12m ? fmt.moeda2(p.comissao_12m) : "—"}</td>
+      <td><label class="campo"><select data-promotor="${p.id}" aria-label="Quem recebe a comissão de ${esc(p.nome)}">${opcoes(p)}</select></label></td></tr>`).join("");
   alvo.innerHTML = `
   <section class="cartao secao entra" style="--i:1">
     <div class="cartao-cab"><div><h2>${icone("moeda")}Comissão dos vendedores</h2>
       <p class="sub">A comissão das vendas é a que o ERP gravou em cada venda (o % do vendedor para o produto no dia da
-        venda). Dela saem todas as devoluções do mês e os brindes dos motivos marcados abaixo, × o % de hoje da tabela do
-        ERP. Os % de cada vendedor e produto ficam no ERP: para mudar um %, mude lá. Entram só as equipes BA e ES.</p></div></div>
+        venda); a de promotor, o valor de cada item × o % do promotor gravado nele. Delas saem todas as devoluções do mês e os brindes
+        dos motivos marcados abaixo, × o % de hoje da tabela do ERP. Os % de cada vendedor, promotor e produto ficam no ERP:
+        para mudar um %, mude lá. Entram só as equipes BA e ES, menos os terceirizados e PJ (no fim desta tela).</p></div></div>
     <h3 class="pr-config-tit">Brindes que descontam da comissão <small class="fraco">padrão: danificado (10, 11 e 12) e vencido (16); as devoluções descontam todas</small></h3>
     <div class="pr-config-motivos">
       ${dados.motivos.map((m) => `<label><input type="checkbox" data-motivo-com="${m.id}"${c.motivos_brindes.includes(m.id) ? " checked" : ""}>${m.id} · ${esc(m.nome)}</label>`).join("")}
     </div>
+    <h3 class="pr-config-tit">Comissão como promotor <small class="fraco">quem recebe a comissão que o ERP grava para cada promotor (o ERP não liga o promotor ao vendedor); promotor sem vendedor não entra</small></h3>
+    <p class="sub">A comissão dividida usa o promotor da venda: quem passa um cliente para a central continua ganhando, como
+      "… Venda Call Center", nas vendas da central a ele. As promotoras também entram aqui. Padrão: os "… Venda Call
+      Center" de cada vendedor e as promotoras Jamille e Michele.</p>
+    ${dados.sem_comissao_promotores ? `<div class="aviso">${icone("info")}<span>A comissão de promotor ainda não chegou do computador da empresa: os nomes e os valores do último ano aparecem depois da próxima atualização.</span></div>` : ""}
+    <div class="tabela-rolagem">
+      <table class="dados pr-config-prom">
+        <thead><tr><th>Promotor no ERP</th><th>Comissão no último ano</th><th>Recebe</th></tr></thead>
+        <tbody>${linhas || `<tr><td class="esq" colspan="3">Nenhum promotor com comissão.</td></tr>`}</tbody>
+      </table>
+    </div>
+    <h3 class="pr-config-tit">Terceirizados e PJ <small class="fraco">a comissão de quem está marcado vai num total só, por produto, sem desconto de devoluções e brindes; ele sai da tabela dos vendedores</small></h3>
+    <p class="sub">Como a aba RESUMO COMISSÃO da planilha do RH. Padrão: os oito do supervisor TERCEIROS no ERP e os PJ
+      Rubens ES e Franquelin R13. O resumo só aparece para quem vê todos os vendedores.</p>
+    <div class="tabela-rolagem">
+      <table class="dados pr-config-terc">
+        <thead><tr><th>Entra</th><th>Vendedor</th><th>Equipe</th><th>Comissão no último ano</th></tr></thead>
+        <tbody>${(dados.terceirizaveis || []).map((v) => `<tr>
+          <td class="centro"><input type="checkbox" data-terc="${v.id}" aria-label="${esc(v.nome)} nos terceirizados e PJ"${terc.has(v.id) ? " checked" : ""}></td>
+          <td class="esq">${esc(v.nome)} <small class="fraco">${v.id}</small>${v.inativo ? ` <span class="chip">inativo</span>` : ""}</td>
+          <td>${esc(equipeTerc(v))}</td>
+          <td>${v.comissao_12m ? fmt.moeda2(v.comissao_12m) : "—"}</td></tr>`).join("") || `<tr><td class="esq" colspan="4">Nenhum vendedor com comissão.</td></tr>`}</tbody>
+      </table>
+    </div>
     ${rodapePadrao()}
   </section>`;
+  alvo.querySelectorAll("[data-terc]").forEach((cx) => cx.addEventListener("change", () => {
+    const id = Number(cx.dataset.terc);
+    c.terceirizados = cx.checked ? [...new Set([...c.terceirizados, id])].sort((a, b) => a - b)
+      : c.terceirizados.filter((v) => v !== id);
+    terc.clear();
+    c.terceirizados.forEach((v) => terc.add(v));
+    // os nomes nas listas de quem recebe a comissão de promotor dizem quem não entra mais
+    alvo.querySelectorAll("[data-promotor] option").forEach((o) => {
+      const v = vendedores.find((x) => String(x.id) === o.value);
+      if (v) o.textContent = rotuloVend(v);
+    });
+    atualizarBarra();
+  }));
   alvo.querySelectorAll("[data-motivo-com]").forEach((cx) => cx.addEventListener("change", () => {
     const id = Number(cx.dataset.motivoCom);
     c.motivos_brindes = cx.checked ? [...new Set([...c.motivos_brindes, id])].sort((a, b) => a - b)
       : c.motivos_brindes.filter((m) => m !== id);
+    atualizarBarra();
+  }));
+  alvo.querySelectorAll("[data-promotor]").forEach((sel) => sel.addEventListener("change", () => {
+    const p = Number(sel.dataset.promotor);
+    const outros = c.promotores.filter((x) => x.promotor !== p);
+    c.promotores = (sel.value === "" ? outros : [...outros, { promotor: p, vendedor: Number(sel.value) }])
+      .sort((a, b) => a.promotor - b.promotor);
     atualizarBarra();
   }));
   ligarPadrao(alvo);
@@ -500,7 +587,8 @@ function limparVazios(mes) {
 }
 
 // ======================================================================================
-// Acesso por usuário: as abas e os quadros de supervisor de cada visualizador (os vendedores dele ficam em Usuários)
+// Acesso por usuário: as abas, os quadros de supervisor e os da Comissão de cada visualizador (os vendedores dele ficam
+// em Usuários)
 // ======================================================================================
 const tituloAba = (id) => ABAS.find(([a]) => a === id)?.[2] || id;
 const nomeVendedor = (id) => nomesAcesso[id] || `Vendedor ${id}`;
@@ -517,8 +605,17 @@ function estadosDoAcesso(u) {
 
 const quadroFora = (u, s) => { const est = estadosDoAcesso(u); return est !== null && !est.has(s.estado); };
 const quadrosVistos = (u) => rasc.supervisores.lista.filter((s) => acessos[u.login].supervisores.includes(s.id) && !quadroFora(u, s));
-// As abas marcadas que aparecem para a pessoa: a dos supervisores, só com algum quadro que ela possa ver.
-const abasVistas = (u) => acessos[u.login].abas.filter((id) => id !== "supervisores" || quadrosVistos(u).length);
+// Os quadros da Comissão: o dos terceirizados e PJ soma todos eles, então só para quem vê todos os vendedores; o por
+// produto é o detalhe de uma linha da tabela dos vendedores, então só junto dela (como o servidor confere).
+const comissaoFora = (u, id) => id === "terceirizados" && estadosDoAcesso(u) !== null;
+function comissaoVistos(u) {
+  const marcados = acessos[u.login].comissao;
+  return QUADROS_COMISSAO.filter(([id]) => marcados.includes(id) && !comissaoFora(u, id)
+    && (id !== "produtos" || marcados.includes("vendedores")));
+}
+// As abas marcadas que aparecem para a pessoa: a dos supervisores e a da Comissão, só com algum quadro que ela possa ver.
+const abasVistas = (u) => acessos[u.login].abas.filter((id) => (id !== "supervisores" || quadrosVistos(u).length)
+  && (id !== "comissao" || comissaoVistos(u).length));
 
 // Os vendedores do acesso, como estão na tela Usuários (aqui só para ler).
 function textoVendedores(u) {
@@ -543,6 +640,7 @@ function erroAcesso(u) {
   if (!a.ve) return (u.paginas || []).some((p) => p !== "premiacoes") ? null : "é a única página desta pessoa; libere outra em Usuários antes de tirar esta";
   if (!a.abas.length) return "marque ao menos uma aba, ou desligue a página";
   if (a.abas.includes("supervisores") && !a.supervisores.length) return "marque ao menos um supervisor, ou tire a aba Supervisores";
+  if (a.abas.includes("comissao") && !a.comissao.length) return "marque ao menos um quadro da Comissão, ou tire a aba Comissão";
   return null;
 }
 
@@ -568,7 +666,7 @@ function secaoUsuarios(alvo) {
   <div class="usuarios cp-usuarios">
     <aside class="cartao usu-lista entra" style="--i:1">
       <div class="cartao-cab"><div><h2>${icone("escudo")}Visualizadores</h2>
-        <p class="sub">Quem vê a página, quais abas e quais quadros de supervisor</p></div></div>
+        <p class="sub">Quem vê a página, quais abas e quais quadros (dos supervisores e da Comissão)</p></div></div>
       <label class="campo sem-seta cp-busca-u"><span class="ic-campo">${icone("busca")}</span><input id="cp-busca-u" type="search" placeholder="Buscar pessoa" value="${esc(buscaUsuario)}"></label>
       <div class="usu-itens" id="cp-u-itens"></div>
       <div class="dica">${icone("info")}<span>Nome, senha, páginas e os vendedores que cada pessoa vê (em todas as páginas)
@@ -656,6 +754,13 @@ function desenharPermissoesUsuario(u) {
       ${lista.map((s) => opcao("sup", s.id, a.supervisores.includes(s.id), "pessoas", s.nome, `supervisor do ${s.estado}`,
         quadroFora(u, s) && !nenhumEstado ? `fora do acesso desta pessoa (precisa ver todos os vendedores do ${s.estado}): o quadro não aparece` : "")).join("")}
     </div>` : ""}
+    ${a.abas.includes("comissao") ? `
+    <h3 class="usu-titulo">Quadros da Comissão que pode ver</h3>
+    <div class="visoes-escolha">
+      ${QUADROS_COMISSAO.map(([id, ic, titulo, sub]) => opcao("com", id, a.comissao.includes(id), ic, titulo, sub,
+        comissaoFora(u, id) ? "fora do acesso desta pessoa (soma todos os terceirizados e PJ: precisa ver todos os vendedores): o quadro não aparece"
+          : id === "produtos" ? "só aparece junto da Comissão dos vendedores (é o detalhe de uma linha dela)" : "")).join("")}
+    </div>` : ""}
     <p class="usu-nota ${u.escopo ? "" : "aviso-nota"}">${icone(u.escopo ? "pessoas" : "alerta")}<span>Dentro das abas, ${esc(u.nome)} vê
       <b>${esc(textoVendedores(u))}</b>, como está em <a href="#/usuarios">Usuários</a> (vale para todas as páginas).</span></p>`;
   const alternar = (lista_, id, ordem) => {
@@ -665,9 +770,12 @@ function desenharPermissoesUsuario(u) {
   };
   alvo.querySelectorAll("[data-aba]").forEach((b) => b.addEventListener("click", () => {
     a.abas = alternar(a.abas, b.dataset.aba, ABAS.map(([id]) => id));
-    // Ao ligar a aba dos supervisores pela primeira vez, já vêm marcados os quadros que a pessoa pode ver.
+    // Ao ligar a aba dos supervisores ou a da Comissão pela primeira vez, já vêm marcados os quadros que a pessoa pode ver.
     if (b.dataset.aba === "supervisores" && a.abas.includes("supervisores") && !a.supervisores.length) {
       a.supervisores = lista.filter((s) => !quadroFora(u, s)).map((s) => s.id);
+    }
+    if (b.dataset.aba === "comissao" && a.abas.includes("comissao") && !a.comissao.length) {
+      a.comissao = QUADROS_COMISSAO.map(([id]) => id).filter((id) => !comissaoFora(u, id));
     }
     desenharPermissoesUsuario(u);
     atualizarResumoUsuario(u);
@@ -677,6 +785,22 @@ function desenharPermissoesUsuario(u) {
     a.supervisores = alternar(a.supervisores, b.dataset.sup, lista.map((s) => s.id));
     b.classList.toggle("ativo", a.supervisores.includes(b.dataset.sup));
     b.setAttribute("aria-pressed", a.supervisores.includes(b.dataset.sup));
+    atualizarResumoUsuario(u);
+    aoMudarAcesso();
+  }));
+  // A Comissão por produto é o detalhe de uma linha da tabela dos vendedores: marcar um marca a outra; tirar a tabela
+  // tira o detalhe.
+  alvo.querySelectorAll("[data-com]").forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.com;
+    a.comissao = alternar(a.comissao, id, QUADROS_COMISSAO.map(([q]) => q));
+    if (id === "produtos" && a.comissao.includes("produtos") && !a.comissao.includes("vendedores")) {
+      a.comissao = alternar(a.comissao, "vendedores", QUADROS_COMISSAO.map(([q]) => q));
+    }
+    if (id === "vendedores" && !a.comissao.includes("vendedores")) a.comissao = a.comissao.filter((q) => q !== "produtos");
+    alvo.querySelectorAll("[data-com]").forEach((x) => {
+      x.classList.toggle("ativo", a.comissao.includes(x.dataset.com));
+      x.setAttribute("aria-pressed", a.comissao.includes(x.dataset.com));
+    });
     atualizarResumoUsuario(u);
     aoMudarAcesso();
   }));
@@ -691,12 +815,15 @@ function atualizarResumoUsuario(u) {
   if (!a.ve) txt = `${quem} não vê a página Premiações.`;
   else if (!a.abas.length) txt = "Marque ao menos uma aba para esta pessoa: sem abas, a página fica vazia para ela.";
   else if (a.abas.includes("supervisores") && !a.supervisores.length) txt = "Marque ao menos um supervisor, ou tire a aba Supervisores.";
+  else if (a.abas.includes("comissao") && !a.comissao.length) txt = "Marque ao menos um quadro da Comissão, ou tire a aba Comissão.";
   else {
-    const vistas = abasVistas(u), quadros = quadrosVistos(u);
+    const vistas = abasVistas(u), quadros = quadrosVistos(u), daComissao = comissaoVistos(u);
     const abas = emLista(vistas.map((id) => `<b>${esc(tituloAba(id))}</b>`));
     const sups = vistas.includes("supervisores") ? `, com ${quadros.length === 1 ? "o quadro" : "os quadros"} de ${emLista(quadros.map((s) => `<b>${esc(s.nome)}</b>`))}` : "";
+    const com = vistas.includes("comissao") && daComissao.length < QUADROS_COMISSAO.length
+      ? `; na Comissão, só ${emLista(daComissao.map(([, , t]) => `<b>${esc(t)}</b>`))}` : "";
     txt = vistas.length
-      ? `${quem} vê ${vistas.length === 1 ? "a aba" : "as abas"} ${abas}${sups}; dentro delas, ${esc(textoVendedores(u))}.`
+      ? `${quem} vê ${vistas.length === 1 ? "a aba" : "as abas"} ${abas}${sups}${com}; dentro delas, ${esc(textoVendedores(u))}.`
       : `${quem} não veria nenhuma aba: os quadros marcados ficam fora dos vendedores do acesso dela.`;
   }
   el.innerHTML = `${icone("olho")}<span>${txt}</span>`;

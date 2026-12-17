@@ -6,22 +6,30 @@ dia. A primeira parte é para quem cuida dos dados no dia a dia e não exige sab
 
 ## Em resumo
 
-- O site **não lê o banco do ERP sozinho**. Ele mostra os números que o **computador da empresa** manda.
-- O computador da empresa manda números novos quando **chega uma cópia nova do banco** e **o painel está
-  aberto nele**.
-- Com essas duas coisas, o site se atualiza sozinho em uns 2 minutos. Não existe botão para apertar no site.
+- O site **não lê o banco do ERP sozinho**. Ele mostra os números que recebe.
+- **Desde 15/12/2026 quem manda os números é o coletor:** um programa na rede do servidor do ERP que lê o banco direto
+  (só leitura) e manda ao site às 06:30, 12:30 e 19:00, de segunda a sábado. Ninguém precisa copiar o banco nem deixar
+  o painel aberto. Veja [O coletor](#o-coletor-ler-o-erp-sem-a-cópia).
+- O jeito de antes ficou de **reserva**: o computador da empresa manda números novos quando **chega uma cópia nova do
+  banco** e **o painel está aberto nele**. Esse envio está desligado (`enviar_para =` vazio no `config.ini` desse
+  computador); para religar, veja [Voltar para a cópia](#voltar-para-a-cópia-a-reserva).
+- Não existe botão para apertar no site.
 
 ## Como funciona
+
+> As seções daqui até [O coletor](#o-coletor-ler-o-erp-sem-a-cópia) descrevem o jeito de reserva (a cópia do banco e o
+> painel aberto no computador da empresa). Valem se o envio desse computador for religado.
 
 ```
   1. Cópia do banco do ERP        2. Painel aberto no PC              3. Site
      (arquivo de ~7 GB)     ──►      lê o banco e resume       ──►     bi.maisvida.cloud
-                                     os números (~10 MB)               troca os números
+                                     os números (~40 MB)               troca os números
                                      e manda pela internet
 ```
 
 O banco inteiro não vai para o site: são 7 GB, e o painel só precisa do resumo de vendas, clientes e
-devoluções, que tem uns 10 MB compactado (com o detalhe por cliente do Assistente). Isso também é mais seguro, porque o banco do ERP nunca sai da empresa.
+devoluções, que tem uns 40 MB compactado (com o detalhe por cliente, os pedidos e as parcelas uma a uma; medido em
+14/12/2026). Isso também é mais seguro, porque o banco do ERP nunca sai da empresa.
 
 | Termo | O que é |
 |---|---|
@@ -45,7 +53,7 @@ devoluções, que tem uns 10 MB compactado (com o detalhe por cliente do Assiste
    Ele também abre o painel no navegador, que você pode fechar. A janela preta precisa ficar aberta, mas pode
    ser minimizada.
 
-3. **Espere uns 2 minutos.** O painel percebe a cópia nova sozinho, lê o banco (uns 40 segundos) e manda os
+3. **Espere uns 4 minutos.** O painel percebe a cópia nova sozinho, lê o banco (uns 2 minutos) e manda os
    números para o site.
 
 4. **Confira no site**, como explicado em [Conferir se o site está em dia](#conferir-se-o-site-está-em-dia).
@@ -97,7 +105,7 @@ ou `Envio ao servidor falhou: ...` com o motivo.
 Siga na ordem e pare quando resolver:
 
 1. **O painel do PC está aberto?** Se a janela preta foi fechada, nada é enviado. Abra o `iniciar.bat` e espere
-   2 minutos.
+   uns 4 minutos.
 2. **A cópia foi para o lugar certo?** Confira o nome e a pasta do passo 1 de
    [Atualizar os dados de vendas](#atualizar-os-dados-de-vendas-todo-dia). Uma cópia com outro nome, como
    "LATICINIOMAISVIDALTDA (2).GDB", não é lida.
@@ -133,6 +141,105 @@ Assim ninguém precisa lembrar de abrir o painel:
 
 Da próxima vez que o Windows ligar, o painel abre sozinho.
 
+## O coletor: ler o ERP sem a cópia
+
+> **Situação: ligado desde 15/12/2026, às 17h45.** O coletor está no servidor Linux, em `/opt/bi-coletor`, e lê o ERP
+> às 06:30, 12:30 e 19:00, de segunda a sábado. A primeira leitura com envio foi às 17h46 do mesmo dia (5 min 29 s de
+> leitura, 37,5 MB enviados, aceitos pelo site às 17h51). O envio do computador da empresa foi desligado em seguida.
+
+O coletor é um programa pequeno que fica numa máquina da rede do servidor do ERP (o servidor Linux, em Docker, ao lado
+do cliente do Força de Vendas e separado dele). Nos horários marcados ele conecta no banco do ERP, lê o que o painel
+usa e manda ao site. É o mesmo pacote que o PC mandava: o site não mudou.
+
+```
+  Servidor do ERP                 Coletor (na mesma rede)              Site
+  banco em uso        ◄── lê ──   contêiner bi_coletor        ──►      bi.maisvida.cloud
+  (nada é copiado)                resume e manda (~40 MB)              troca os números
+```
+
+O que muda no dia a dia:
+
+| Antes, com a cópia | Desde 15/12/2026, com o coletor |
+|---|---|
+| Alguém traz a cópia do banco (7 GB) todo dia | Ninguém copia nada |
+| O painel do PC precisa ficar aberto | O PC pode ficar desligado |
+| O site mostra as vendas até a cópia da manhã | O site mostra as vendas até a última leitura do dia, inclusive as de hoje, ainda parciais |
+| As planilhas de metas vão junto | O coletor não manda planilhas: o site fica com as que tem, e as metas novas vêm da **Aprovação de metas**, no próprio site |
+
+**O coletor só lê.** O que garante isso:
+
+1. **A conexão é aberta em modo somente leitura.** O próprio banco recusa qualquer gravação nela, seja qual for o
+   usuário. Conferido em 15/12/2026 numa cópia do banco: como `SYSDBA`, e pulando o item 2 de propósito, incluir,
+   alterar, apagar, criar tabela e apagar tabela foram todos recusados pelo Firebird
+   (`attempted update during read-only transaction`).
+2. **O programa só manda consultas (`SELECT`).** As 32 consultas da extração estão escritas no código, nada vem de
+   fora, e os testes automáticos conferem uma a uma. Qualquer outro comando é recusado antes de chegar ao banco.
+3. **Usuário só de leitura (o mais seguro; hoje não está em uso).** Com um usuário que só tem permissão de ler as
+   23 tabelas do painel, o banco recusa a gravação também pela permissão. Em 15/12/2026 o TI e o responsável pelo BI
+   decidiram usar o `SYSDBA`, o administrador do banco: com ele valem os itens 1 e 2. Para trocar depois, veja
+   [Usuário de leitura no Firebird](#usuário-de-leitura-no-firebird).
+
+Ele também não abre o arquivo do banco pela pasta compartilhada (conecta no Firebird do servidor), não abre porta
+nenhuma na rede (só faz conexões de saída) e não fica conectado: conecta, lê por uns 2 a 3 minutos e desconecta.
+
+### Conferir se o coletor está funcionando
+
+No site, na página **Sincronização** (quem a tem marcada em Usuários): ela diz se o site está *Em dia*, quando o ERP
+foi lido, quando os dados chegaram, se o coletor está ligado (ele dá um sinal ao site a cada 20 segundos) e qual é a
+próxima leitura, e lista as últimas sincronizações. O rodapé de todas as páginas também mostra `Fonte: ERP lido em ...`,
+com a **hora da leitura** do coletor, que deve ser a do último horário marcado. Os horários ficam no `config.ini` do
+coletor (`horarios = 06:30, 12:30, 19:00`, por exemplo).
+
+Para não esperar o próximo horário, o administrador clica em **Sincronizar agora** nessa página: o coletor pega o
+pedido em até 20 segundos, lê o ERP e manda os dados (6 a 8 minutos no total, com uma barra de andamento). O botão fica
+desligado, com o motivo escrito, se o coletor está sem sinal, se já há uma leitura em andamento ou se a última terminou
+há menos de 15 minutos.
+
+### O site não atualizou (com o coletor)
+
+Quem tem acesso à máquina do coletor confere, nela:
+
+```bash
+docker ps --filter name=bi_coletor     # está no ar?
+docker logs --tail 50 bi_coletor       # o que ele fez por último
+```
+
+| O que aparece | O que quer dizer e o que fazer |
+|---|---|
+| Na página Sincronização: **Coletor sem sinal** | O coletor está parado ou a máquina dele ficou sem internet. Confira com o `docker ps` (linha de baixo). Os dados do site continuam os da última leitura. |
+| Na página Sincronização: **Falhou, vai tentar de novo** | A página mostra o motivo que o coletor informou e a hora da nova tentativa; as linhas abaixo dizem o que fazer em cada caso. |
+| `o site não respondeu ao sinal` | O site estava fora do ar, sem a versão da página Sincronização ou a internet caiu. É só informação: a leitura do ERP e o envio dos dados seguem iguais, e o aviso `o site voltou a responder ao sinal` aparece quando normaliza. |
+| O `docker ps` não mostra o `bi_coletor` | Alguém parou o coletor (o TI para as conexões com o banco para atualizar o ERP) e não religou. `docker start bi_coletor`. |
+| `a leitura do ERP falhou (nova tentativa em 10 min)` | O banco estava fora do ar ou recusou a conexão. Ele tenta de novo sozinho (10, 20, 40 e depois a cada 60 minutos). Se continuar com o banco no ar, rode o teste de conexão (abaixo). |
+| `no permission for read/select access to TABLE ...` | O usuário de leitura perdeu a permissão numa tabela (costuma acontecer quando uma atualização do ERP recria a tabela). Rode de novo as permissões (veja [Usuário de leitura no Firebird](#usuário-de-leitura-no-firebird)). |
+| `não foi possível enviar ao VPS: sem conexão` | A máquina ficou sem internet ou o site está fora do ar. Ele guarda o que leu e manda sozinho quando a conexão voltar. |
+| `o relógio do computador que envia está mais de 15 min diferente do VPS` | Acerte a hora da máquina do coletor. |
+| `assinatura inválida` | A chave do coletor e a do site ficaram diferentes (veja [Trocar a chave de envio](#trocar-a-chave-de-envio)). |
+| `coletor parado até o config.ini ser corrigido` | O `config.ini` tem um valor errado; a mensagem diz qual. Corrigiu, ele volta sozinho em até 20 segundos. |
+| `a batida passou de 30 min e foi encerrada` | A leitura travou e o coletor a encerrou (o banco desfaz a conexão). Ele espera 10 minutos e tenta de novo (20, 40 e depois 60, se repetir); se repetir, chame quem instalou. |
+| `pedido N do site recusado` | Um administrador clicou em Sincronizar agora e a última leitura tinha terminado há menos de `intervalo_pedido_min` minutos. A página mostra o motivo; nada a fazer. |
+
+O teste de conexão confere tudo de uma vez e não manda nada ao site:
+
+```bash
+cd /opt/bi-coletor && docker compose run --rm coletor python coletor.py --testar
+```
+
+Para ler o ERP e enviar na hora, fora do horário marcado: o botão **Sincronizar agora** da página Sincronização do
+site (administrador) ou, na máquina do coletor, `docker exec bi_coletor python coletor.py --agora`.
+
+### Voltar para a cópia (a reserva)
+
+Se o coletor ficar parado por muito tempo, o jeito antigo continua funcionando:
+
+1. Pare o coletor: `docker stop bi_coletor`.
+2. No `config.ini` do PC, em `[publicacao]`, ponha de volta `enviar_para = https://bi.maisvida.cloud`.
+3. Siga [Atualizar os dados de vendas](#atualizar-os-dados-de-vendas-todo-dia).
+
+**Nunca os dois ao mesmo tempo.** O site troca os números pelo pacote que chegar por último, sem olhar a data: com o
+coletor no ar, um envio do PC com a cópia de ontem poria os números de ontem por cima dos de hoje. Por isso, com o
+coletor ligado, a linha `enviar_para` do PC fica vazia.
+
 ## Usuários e configurações do site
 
 O site e o painel do PC têm **cadastros separados**, cada um no banco de dados da sua máquina. O que muda num não
@@ -161,7 +268,7 @@ outros sistemas dependem deles.
 | O quê | Onde |
 |---|---|
 | Painel: código, `config.ini` (modo vps, a chave de envio, a chave da API do Assistente e a senha do banco), `banco.env`, `dados/`, `logs/` (e, só como cópia, `usuarios.json` e `config_*.json`, de antes do banco) | `/opt/bi-mais-vida` |
-| Container `bi_metas` (Python 3.12, usuário 10001, até 512 MB, horário de Brasília) | `/opt/bi-mais-vida/deploy/docker-compose.yml` |
+| Container `bi_metas` (Python 3.12, usuário 10001, até 1 GB, horário de Brasília) | `/opt/bi-mais-vida/deploy/docker-compose.yml` |
 | Container `bi_banco` (PostgreSQL 18, até 256 MB; só o painel enxerga), com os usuários, as regras, as conversas e o uso do Assistente. Os dados ficam no volume Docker `bi-mais-vida_bi_banco_dados` | `/opt/bi-mais-vida/deploy/docker-compose.yml` |
 | Cópias de segurança do banco (uma por dia, 14 dias) | `/opt/backups/bi-banco/` |
 | HTTPS de `bi.maisvida.cloud`, encaminhado para `bi_metas:8050` | bloco no fim de `/opt/app-promotoria/Caddyfile` (container `estoque_caddy`) |
@@ -252,8 +359,10 @@ O que acompanhar:
 
 - **Memória:** os dados de cada acesso ficam na memória enquanto ele usa o assistente. O de todos os vendedores
   (uns 60 MB) tem vaga própria e fica carregado, porque a página Gestão usa ele sempre; além dele, até 2 acessos ao
-  mesmo tempo (`recortes` em `[ia]`). Confira com `docker stats bi_metas`; o limite do container é 512 MB. Se
-  apertar, use `recortes = 1`.
+  mesmo tempo (`recortes` em `[ia]`). Confira com `docker stats bi_metas`; o limite do container é 1 GB (era
+  512 MB até 24/11/2026, e o painel batia no teto). Para ver se ele bate no teto, o `docker stats` não basta:
+  `docker exec bi_metas sh -c 'cat /sys/fs/cgroup/memory.peak; grep "^max " /sys/fs/cgroup/memory.events'` mostra o
+  maior uso desde que o container subiu e quantas vezes ele chegou ao limite. Se apertar, use `recortes = 1`.
 - **Perguntas longas:** uma pergunta pode levar até uns 100 s (`tempo_total`). O `reverse_proxy` do Caddy não tem
   tempo limite de resposta por padrão, então o Caddyfile não precisa mudar. Mesmo assim, depois de publicar, faça
   uma pergunta que exija várias consultas e confira que a resposta chega.
@@ -808,6 +917,184 @@ tabela e os campos da faixa em Configurar › Regras da conta (veja o README, "C
   da conta, os três campos da faixa.
 - **Voltar atrás:** é só voltar o código; a versão anterior ignora os campos novos das regras.
 
+#### Manejo da Base (migração 044)
+
+Página nova, só no site (veja o README, "Página Manejo da Base"): as listas de clientes para passar para a central ou
+inativar, a justificativa de quem pode justificar e o veredito do administrador.
+
+- **Ordem:** qualquer uma; os dados que o PC manda não mudaram (a página usa tabelas que o cache já tem).
+- **A migração 044** só cria: as tabelas `manejo_rodadas`, `manejo_sugestoes` e `manejo_eventos`, a coluna
+  `usuarios.manejo` e o nome `manejo` na tabela `regras`. Não mexe em dado nenhum. Ensaie em BEGIN/ROLLBACK.
+- **A campanha começa desligada:** publicar não cria lista nenhuma. Depois de publicar, em Usuários, libere a página
+  Manejo da Base para cada pessoa; em Manejo da Base › Configurar, marque quem pode justificar, confira os vendedores
+  da central e ligue a campanha. A lista do mês nasce nesse momento, com o prazo no penúltimo dia útil.
+- **A cada envio do PC**, o site atualiza a lista à parte (`Aplicacao.depois_de_receber`): se o banco estiver fora do
+  ar, o recebimento dos dados segue normal e a lista é atualizada na próxima leitura da página.
+- **Voltar atrás:** o código anterior ignora as tabelas, a coluna e as regras novas (podem ficar). Para apagar de vez:
+  `DROP TABLE manejo_eventos, manejo_sugestoes, manejo_rodadas`, `ALTER TABLE usuarios DROP COLUMN manejo`,
+  `DELETE FROM regras WHERE nome = 'manejo'`, voltar o `regras_nome_check` sem `'manejo'` e
+  `DELETE FROM migracoes WHERE versao = '044_manejo'`. As justificativas e os vereditos vão junto: tire um dump antes.
+- **PC:** recebe a 044 quando o código for atualizado lá; a página só avisa que as listas ficam no site.
+
+#### CRM (migração 045)
+
+Página nova, no PC e no site (veja o README, "Página CRM"): a nota de 0 a 100 de cada cliente, com a aderência à
+frequência, a pontualidade de pagamento, o mix ideal do segmento e a rentabilidade.
+
+- **Ordem:** qualquer uma; os dados que o PC manda não mudaram (a página só lê tabelas que o cache já tem: pedidos de
+  venda, pedidos um a um, rede, títulos a receber e vendas por cliente e produto).
+- **A migração 045** só acrescenta o nome `crm` ao `regras_nome_check`. Não cria tabela (o usuário só de leitura
+  `bi_leitura` não precisa de GRANT novo) nem mexe em dado nenhum. Ensaie em BEGIN/ROLLBACK.
+- **Sem regras gravadas, vale o padrão do código** (`bi/crm.py`, `PADRAO`): as faixas combinadas, o mix da planilha MIX
+  IDEAL SEGMENTOS com os ajustes e os custos de jan a set de 2026 da planilha "Custos Industriais". O primeiro Salvar em
+  CRM › Configurar grava a versão 1 na tabela `regras`.
+- **Depois de publicar:** em Usuários, libere a página CRM para quem vai usá-la (os vendedores que cada pessoa vê valem
+  aqui também). Abra a página como administrador e confira os cartões, um cliente de cada frequência e o Excel; abra
+  como uma pessoa de acesso limitado e confira que só aparecem os clientes dos vendedores dela. A primeira leitura depois
+  de cada envio do PC refaz a conta do cache inteiro (alguns segundos); as outras usam a conta guardada.
+- **Todo mês:** quando sair o custo industrial do mês, digite ou importe em CRM › Configurar › Custos e salve. Os
+  quintis da rentabilidade passam a contar até esse mês.
+- **Voltar atrás:** o código anterior ignora as regras do CRM (podem ficar). Para apagar de vez:
+  `DELETE FROM regras WHERE nome = 'crm'`, voltar o `regras_nome_check` sem `'crm'` e
+  `DELETE FROM migracoes WHERE versao = '045_crm'`. Os custos e o mix editados vão junto: tire um dump antes.
+- **PC:** recebe a 045 quando o código for atualizado lá; o CRM do PC tem as regras dele (o banco do PC é outro).
+
+#### Capa de análise de crédito (migrações 046 e 049)
+
+Página filha do Crédito (veja o README, "Capa de análise de crédito"): a capa de um cadastro novo ou de uma reanálise,
+com a indicação de prazo e limite, o concedido e a justificativa. As capas registradas podem ser buscadas e editadas.
+
+- **Ordem:** o site primeiro, depois o PC. A capa funciona com o cache de hoje; só a ligação da capa de cadastro novo
+  ao cliente, pelo CNPJ, espera o PC mandar a tabela `clientes_cnpj` (o iniciar.bat com o código novo).
+- **A migração 046** deixa `credito_serasa.id_cliente` vazio para o PDF do cadastro novo, com o índice único
+  `credito_serasa_mesmo_arquivo_sem_cliente`, e cria `credito_capas`. **A 049** acrescenta a edição em versões:
+  `versao_anterior`, `substituida_em` e `editada_em/por/por_nome`. Nenhuma das duas mexe em dado que já existe. Ensaie
+  em BEGIN/ROLLBACK.
+- **Depois de publicar:** abra Crédito › Capa de análise de crédito. Faça uma capa de cadastro novo com um PDF do Serasa
+  e uma de reanálise, busque pelo cliente e pelo CNPJ e edite uma delas. A página do cliente mostra as capas junto das
+  reanálises.
+- **Voltar só a 049:** o código anterior mostraria também as versões substituídas. Tire um dump e rode
+  `UPDATE credito_capas SET versao_anterior = NULL`, `DELETE FROM credito_capas WHERE substituida_em IS NOT NULL`,
+  `ALTER TABLE credito_capas DROP COLUMN versao_anterior, DROP COLUMN substituida_em, DROP COLUMN editada_em,
+  DROP COLUMN editada_por, DROP COLUMN editada_por_nome` e
+  `DELETE FROM migracoes WHERE versao = '049_credito_capas_edicao'`.
+- **Voltar a 046 também:** o código anterior ignora as capas. Para apagar de vez, depois do dump: `DROP TABLE
+  credito_capas`, `DELETE FROM credito_serasa WHERE id_cliente IS NULL`, `DROP INDEX
+  credito_serasa_mesmo_arquivo_sem_cliente`, `ALTER TABLE credito_serasa ALTER COLUMN id_cliente SET NOT NULL` e
+  `DELETE FROM migracoes WHERE versao = '046_credito_capas'`.
+- **PC:** recebe a 046 e a 049 quando o código for atualizado lá; as capas ficam só no site (no PC, a página avisa).
+
+#### Limites do Assistente por pessoa (migração 047)
+
+Os limites do Assistente saem do `config.ini` para Configurações do assistente › Limites (veja o README, "Chave, custo
+e limites"): gasto total por dia e por mês e, por pessoa, perguntas por dia e gasto por dia e por mês, com um padrão e
+limites próprios.
+
+- **Ordem:** qualquer uma; nada muda no que o PC manda.
+- **A migração 047** só acrescenta o nome `assistente` ao `regras_nome_check`. Não cria tabela nem mexe em dado
+  nenhum. Ensaie em BEGIN/ROLLBACK.
+- **Sem limites gravados, nada muda:** valem `limite_diario` e `limite_custo_dia` de `[ia]` no `config.ini` do site,
+  como antes. O primeiro Salvar na tela grava a versão 1 na tabela `regras` e, dali em diante, o `config.ini` não
+  conta mais para os limites.
+- **Depois de publicar:** abra Assistente › Configurações › Limites, confira as pessoas da tabela (quem tem o
+  Assistente no acesso) e o uso de hoje e do mês, e salve os limites.
+- **Voltar atrás:** o código anterior ignora os limites gravados (podem ficar) e volta a usar os do `config.ini`.
+  Para apagar de vez: `DELETE FROM regras WHERE nome = 'assistente'`, voltar o `regras_nome_check` sem `'assistente'`
+  e `DELETE FROM migracoes WHERE versao = '047_limites_assistente'`.
+- **PC:** recebe a 047 quando o código for atualizado lá; os limites do PC são outros (o banco do PC é outro).
+
+#### Atividade com outras pessoas (migração 048)
+
+A atividade da agenda passa a ter "Quem faz", como as pessoas da tarefa (veja o README, "Atividade com outras
+pessoas"): quem cria escolhe as pessoas, com ou sem autonomia, e cada uma marca o próprio dia.
+
+- **Ordem:** qualquer uma; nada muda no que o PC manda.
+- **A migração 048:**
+  - cria `agenda_atividade_pessoas` (quem faz cada atividade, a autonomia e `desde`, o dia em que entrou) e põe nela o
+    dono de cada atividade que já existe;
+  - acrescenta `usuario` (de quem é o dia) e `concluida_por` em `agenda_registros`, preenchidos com o dono, e troca a
+    regra de um registro por atividade e dia (`agenda_registros_dia_unico`) por um por atividade, pessoa e dia;
+  - acrescenta `atividade` e `dia` em `notificacoes` (o aviso de uma atividade e o dia em que a agenda abre).
+- **Ensaio:** no banco do site, em BEGIN/ROLLBACK, confira depois da migração que o número de linhas de
+  `agenda_atividade_pessoas` é o de `agenda_atividades` e que nenhum registro ficou sem `usuario`.
+- **Nada muda nas atividades de antes:** cada uma continua só do dono, com o histórico dele.
+- **Depois de publicar:** crie uma atividade para outra pessoa e confira o aviso no sino dela e o dia na agenda das
+  duas; o histórico mostra cada pessoa.
+- **Voltar atrás exige o dump:** o código anterior conclui com `ON CONFLICT (atividade, dia)`, regra que não existe
+  mais, e daria erro ao concluir. À mão: apagar os registros de quem não é o dono, recriar a regra
+  `UNIQUE (atividade, dia)`, `DROP COLUMN usuario, concluida_por` em `agenda_registros`,
+  `DROP TABLE agenda_atividade_pessoas`, `DROP COLUMN atividade, dia` em `notificacoes` e
+  `DELETE FROM migracoes WHERE versao = '048_agenda_atividade_pessoas'`.
+- **PC:** recebe a 048 quando o código for atualizado lá (o iniciar.bat aplica); a agenda do PC é outra.
+
+#### Contrato de avalista (migração 050)
+
+Página filha do Crédito (veja o README, "Contrato de avalista"): o contrato de quando o cliente compra num CNPJ que
+não está no nome dele, preenchido na tela, guardado e baixado em PDF igual ao modelo em Word.
+
+- **Ordem:** só o site precisa; nada muda no que o PC manda. A busca "Já é cliente?" usa o que o cache já tem (a razão
+  social e, quando o PC manda a tabela `clientes_cnpj`, o CNPJ).
+- **A migração 050** cria `credito_avalistas` e acrescenta `avalista` aos nomes aceitos em `regras` (os dados da Mais
+  Vida que saem no contrato). Não mexe em dado que já existe. Ensaie em BEGIN/ROLLBACK.
+- **Sem pacote novo:** o PDF usa o fpdf2, que a imagem já tem. A letra vai junto com o código, em `bi/fontes/` (três
+  arquivos `.ttf`): confira que chegaram ao servidor, porque sem eles o PDF não sai.
+- **Depois de publicar:** abra Crédito › Avalista. Como administrador, complete em "Alterar" os dados da Mais Vida
+  que o modelo Pessoa física pede (inscrição estadual e, de quem representa, nacionalidade, estado civil, profissão
+  e CPF; o RG saiu do contrato em 2026-11-26, sem migração). Faça um contrato de cada tipo, baixe o PDF e compare com
+  o modelo em Word.
+- **Voltar atrás:** o código anterior ignora a tabela. Para apagar de vez, depois do dump: `DROP TABLE
+  credito_avalistas`, `DELETE FROM regras WHERE nome = 'avalista'`, recriar `regras_nome_check` sem `'avalista'` e
+  `DELETE FROM migracoes WHERE versao = '050_credito_avalistas'`.
+- **PC:** recebe a 050 quando o código for atualizado lá; os contratos ficam só no site (no PC, a página avisa).
+
+#### Inadimplência (sem migração)
+
+Página nova, no PC e no site (veja o README, "Página Inadimplência"): as parcelas vencidas há mais de 7 dias, parcela a
+parcela, com a visão geral, a lista de cobrança, os vendedores e o comportamento de pagamento.
+
+- **Ordem:** qualquer uma; não há migração nem tela de configuração.
+  - As duas tabelas novas do cache (`parcelas_receber` e `titulos_detalhes`) só chegam ao site depois que o painel do PC
+    roda o código novo. Para isso, feche e abra o `iniciar.bat`: ele vê que as tabelas faltam, extrai de novo sozinho em
+    até 1 minuto (sem precisar de cópia nova do ERP) e manda ao site. A leitura das parcelas leva uns 20 segundos a mais
+    em cada extração, e o arquivo do cache cresce cerca de 9 MB.
+  - Até lá, a página abre contando por título (o vencimento da última parcela e o que falta do título), com o aviso no
+    topo; o prazo combinado, a nota, os juros e os abatimentos ficam de fora.
+  - O código anterior do site aceita o cache com as tabelas novas.
+- **Depois de publicar:** em Usuários, libere a página Inadimplência para quem vai usá-la (os vendedores que cada pessoa
+  vê valem aqui também; os administradores já veem). Abra como administrador e confira, na Visão geral, que a soma das
+  faixas de atraso é o valor do cartão e que a vencer + vencido + inadimplente é o total em aberto; na aba Vendedores,
+  que o Total é o mesmo valor. Abra como uma pessoa de acesso limitado e confira que só aparecem as carteiras dos
+  vendedores dela e que o Excel e o PDF saem com as linhas da tela.
+- **Para conferir com o ERP** depois que as parcelas chegarem (com a cópia de 02/12/2026: R$ 346.352,87 em 259 parcelas de
+  167 clientes): no banco do ERP, a soma de `VALORRECEBER − VALORRECEBIDO` das parcelas com `QUITADO = 0` e vencimento
+  há mais de 7 dias do dia da cópia, dos títulos de venda a cliente não cancelados.
+- **O número não é o do cartão do Crédito nem o do Manejo:** lá o título conta inteiro, pelo vencimento da última
+  parcela (o README tem a tabela com os três).
+- **Voltar atrás:** basta o código anterior; nada foi gravado no banco. As tabelas novas do cache podem ficar (o código
+  anterior não as lê).
+- **PC:** a página funciona lá também, depois de reabrir o `iniciar.bat`.
+
+#### Sincronização (migração 053)
+
+Página nova: quando os dados do ERP chegaram ao site, o que o coletor está fazendo (com barra de andamento) e o botão
+**Sincronizar agora**, só para administradores. O histórico fica na tabela `sincronizacoes`, só no site. O rodapé de
+todas as páginas passa a dizer `Fonte: ERP lido em ...` quando os dados vêm do coletor.
+
+- **São duas publicações, nesta ordem:** primeiro o site (o roteiro de sempre, com a 053), depois o coletor (veja
+  [Atualizar o código do coletor](#atualizar-o-código-do-coletor)). Entre uma e outra tudo continua funcionando: o
+  site novo com o coletor antigo mostra **Coletor sem sinal** (o antigo não manda sinal) e registra as chegadas dos
+  dados no histórico; o coletor novo com o site antigo só anota uma vez `o site não respondeu ao sinal`.
+- **Depois de publicar os dois:** abra a página como administrador. Em até 20 segundos ela mostra o coletor ligado e a
+  próxima leitura. As leituras de antes da versão não aparecem no histórico.
+- **Para os outros:** marque a página em Usuários; quem não é administrador vê tudo, sem o botão.
+- **O número de minutos entre pedidos** é `intervalo_pedido_min` em `[coletor]` do `config.ini` do coletor (15; 0
+  desliga a regra). Não é preciso pôr a linha: sem ela vale 15.
+- **A agenda respeita o mesmo intervalo:** o horário marcado que chega menos de 15 minutos depois do fim de uma
+  leitura (ou no meio dela) é dado como atendido por ela. Um pedido às 12:20 vale pelo horário das 12:30; o log do
+  coletor diz `horário das 12:30 atendido pela leitura que terminou às 12:26`, e a página não mostra atraso.
+- **O coletor passa a conferir a agenda a cada 20 segundos** (era a cada minuto), e a leitura encerrada por passar do
+  tempo máximo agora espera 10 minutos antes de tentar de novo (antes tentava na volta seguinte).
+
 #### Voltar as regras para uma versão anterior
 
 Cada Salvar em Metas › Configurar, em Projeções › Configurar, em Sugestão de Metas › Configurar e em Premiações ›
@@ -816,7 +1103,7 @@ tabela `regras`. Para voltar a
 uma delas, no console SQL (`docker exec -it bi_banco psql -U bi -d bi`):
 
 ```sql
--- as versões, da mais nova para a mais antiga (nome = metas, projecoes, sugestao ou premiacoes)
+-- as versões, da mais nova para a mais antiga (nome = metas, projecoes, sugestao, premiacoes, credito, manejo ou crm)
 SELECT id, nome, salva_em, salva_por_nome FROM regras ORDER BY id DESC LIMIT 20;
 -- copia a versão 12 como a mais nova (troque o 12)
 INSERT INTO regras (nome, dados, salva_por_nome) SELECT nome, dados, 'volta para a versão 12' FROM regras WHERE id = 12;
@@ -899,17 +1186,257 @@ Para voltar o banco do PC para uma cópia (perde o que foi gravado depois dela),
 & "C:\Program Files\PostgreSQL\18\bin\pg_restore.exe" -U bi -h localhost -d bi --clean --if-exists "$env:USERPROFILE\Documents\backups-bi-banco\bi-AAAA-MM-DD.dump"
 ```
 
+### Coletor: instalar, medir e manter
+
+O coletor é o mesmo código do painel, sem a parte da página: a extração (`bi/cache.py`), a conexão somente leitura
+(`bi/fb.py`) e o envio (`bi/publicacao.py`), chamados por `bi/coletor.py`. Roda num contêiner Docker (`bi_coletor`)
+numa máquina Linux da rede do servidor do ERP. O que ele faz e por quê está no começo de
+[bi/coletor.py](../bi/coletor.py).
+
+| O quê | Onde |
+|---|---|
+| A máquina Linux (Ubuntu 22.04, 4 processadores, 8 GB de memória; em 15/12/2026 o disco tinha 4 GB livres, 86% cheio) | na rede do servidor do ERP; entra-se por SSH (o `docker` pede `sudo`). O endereço, a porta e o usuário estão com o TI |
+| O servidor do banco (Firebird 2.1 Classic, porta 3050) | o endereço na rede e o caminho do banco estão em `[banco]` do `config.ini` do coletor |
+| Pasta do coletor (o que o `.zip` leva: código, `Dockerfile`, `docker-compose.yml`, `LEIA-ME.txt`) | `/opt/bi-coletor`, na máquina Linux |
+| `config.ini` do coletor: endereço do banco, usuário de leitura, chave de envio e horários. **Tem senhas** | `/opt/bi-coletor/config.ini`, dono `10001`, modo `600`; nunca no git |
+| O que ele guarda: o último cache (com o histórico da carteira), o estado e a trava | `/opt/bi-coletor/dados/` |
+| Registro de cada leitura e envio (5 arquivos de 5 MB) e os relatórios das medições | `/opt/bi-coletor/logs/` |
+| Contêiner `bi_coletor` (Python 3.11, usuário 10001, sem privilégios, sistema de arquivos só para leitura, até 1,5 GB e 1 processador, horário de Brasília, nenhuma porta publicada) | `/opt/bi-coletor/docker-compose.yml` |
+
+Ele não divide rede, volume nem nome com os outros contêineres da máquina.
+
+**Este repositório é público.** Endereços, portas, usuários e senhas dos servidores da empresa não entram aqui nem em
+nenhum arquivo do git: ficam no `config.ini` do coletor e com o TI.
+
+**Cuidados nessa máquina.** Ela não tem só o cliente do Força de Vendas: tem o sistema inteiro em produção (API, banco
+PostgreSQL, fila), em outros projetos do Docker Compose. E o disco é lento e está cheio:
+
+- **Nada pesado em horário comercial.** Em 15/12/2026, um simples `docker system df` (que só lê) levou a espera de
+  disco de 5% para 40% por alguns minutos. Montar a imagem do coletor do zero grava algumas centenas de MB: faça fora
+  do horário de uso do Força de Vendas. Na montagem de 15/12/2026 (às 17h25, por decisão do usuário, com um vigia que
+  abortaria sozinho) foram 2 min 19 s: a espera de disco ficou entre 20% e 46% no primeiro minuto e meio e passou de
+  50% por uns 25 segundos (pico de 69%), e os contêineres do Força de Vendas seguiram saudáveis, sem reinício.
+  Atualizar só o código é leve (muda uma camada pequena).
+- **Não use `docker system df`, `docker system prune` nem `docker builder prune`** ali: os dois últimos apagam também o
+  que é do Força de Vendas.
+- **Confira o disco antes e depois** (`df -h /`): com menos de 3 GB livres, não monte a imagem.
+- **Só mexa no que é do coletor:** a pasta `/opt/bi-coletor`, o contêiner `bi_coletor` e a imagem `bi-coletor-mais-vida`.
+
+#### Antes de instalar
+
+1. **Do TI:** o acesso SSH à máquina Linux, o endereço (IP) do servidor do banco na rede e o caminho do banco **como o
+   servidor o enxerga** (uma pasta do próprio servidor, como `C:\pasta\BANCO.GDB`; não é o da pasta compartilhada da
+   rede). Esses valores vão para o `config.ini` do coletor, e não para este guia.
+2. **Diagnóstico da máquina** (só lê, não muda nada). Copie `deploy/coletor/diagnostico.sh` para ela e rode
+   `sh diagnostico.sh IP_DO_SERVIDOR_DO_BANCO`. Ele mostra a memória e o disco livres, o Docker, os outros contêineres,
+   se a porta 3050 do banco responde e se há saída para o site. O coletor precisa de 1,5 GB de memória livre durante a
+   leitura e de 1 GB de disco.
+3. **O usuário do banco.** Hoje é o `SYSDBA` (decisão de 15/12/2026). O mais seguro é um usuário só de leitura
+   (abaixo), que pode ser criado e trocado a qualquer momento.
+
+#### Usuário de leitura no Firebird
+
+Com o `SYSDBA` o coletor funciona, e o teste de conexão avisa: a permissão deixa de proteger, e ficam a conexão em modo
+somente leitura e o programa, que só manda `SELECT`. O risco que sobra é o da senha: ela fica no `config.ini` da máquina
+Linux, e quem a pegar pode tudo no banco. Com um usuário só de leitura, quem pegar a senha só consegue ler 23 tabelas.
+
+Para criar esse usuário, quem tem a senha do `SYSDBA` roda, no servidor do banco, na pasta `bin` do Firebird, de
+preferência fora do horário comercial (o Firebird 2.1 não tem `CREATE USER` em SQL: é pelo `gsec` mesmo):
+
+```
+gsec -user SYSDBA -password SENHA_DO_SYSDBA -add BI_LEITURA -pw SENHA_NOVA
+isql -user SYSDBA -password SENHA_DO_SYSDBA "localhost:CAMINHO_DO_BANCO.GDB" -i permissoes_bi_leitura.sql
+```
+
+- O arquivo `permissoes_bi_leitura.sql` sai do próprio programa, para nunca ficar atrás do código: no PC, na pasta do
+  projeto, `python coletor.py --permissoes > permissoes_bi_leitura.sql`. São 23 linhas `GRANT SELECT ON ... TO
+  BI_LEITURA;` e um `COMMIT;`.
+- O Firebird 2.1 só considera os **8 primeiros caracteres** da senha.
+- Os dois comandos foram ensaiados no Firebird 2.1.7 do PC, numa cópia do banco: rodam sem erro e não mexem em dado
+  nenhum (gravam só a permissão).
+- Para desfazer: o mesmo arquivo com `REVOKE SELECT ON ... FROM BI_LEITURA;` no lugar de cada `GRANT`, e
+  `gsec -user SYSDBA -password SENHA_DO_SYSDBA -delete BI_LEITURA`.
+- Quando uma versão nova do painel passar a ler outra tabela do ERP, o teste de conexão do coletor acusa a tabela sem
+  permissão pelo nome: gere o arquivo de novo e rode o `isql` outra vez.
+
+Depois, no `config.ini` do coletor, troque `usuario` e `senha` em `[banco]` e rode o teste de conexão. O usuário também
+pode ser criado pela rede, sem abrir o prompt no servidor (o "gerenciador de serviços" do Firebird, que o `gsec` usa por
+baixo; conferido no Firebird 2.1.7 do PC com `fdb.services`).
+
+O que essa permissão garante e o que não garante: o usuário não consegue incluir, alterar nem apagar nada nas tabelas
+do ERP. No Firebird 2.1, porém, qualquer usuário pode criar uma tabela nova e avançar um gerador (as sequências de
+numeração); quem impede isso é o coletor, que abre a conexão em modo somente leitura e recusa qualquer comando que não
+seja `SELECT` (inclusive `SELECT` com `GEN_ID`). O SQL do coletor é fixo no código: nada do que ele executa vem de fora.
+
+**O gerador é o único ponto que o banco não segura sozinho**, com qualquer usuário: um `SELECT GEN_ID(...)` avança a
+numeração mesmo numa conexão somente leitura. Nenhuma consulta do coletor usa isso, o programa recusa se usar, e os
+testes (`tests/test_coletor.py`, `TestSoSelect`) falham se alguém escrever uma.
+
+#### Instalar
+
+1. **No PC, montar o pacote com a semente.** A semente é o `dados\cache.duckdb` do PC: ele traz o histórico da carteira
+   até hoje, de onde o coletor continua (veja [O histórico da carteira no coletor](#o-histórico-da-carteira-no-coletor)).
+   Abra o painel do PC uma última vez com a cópia mais nova do banco, espere a extração e rode, na pasta do projeto:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\coletor\montar_pacote.ps1 -ComSemente
+   ```
+
+   Sai o arquivo `dados\bi-coletor.zip` (uns 40 MB). Ele não leva `config.ini` nem senha nenhuma.
+2. **Desligar o envio do PC.** No `config.ini` do PC, em `[publicacao]`, deixe `enviar_para =` vazio e feche o painel.
+   A partir daqui só o coletor manda (veja [Voltar para a cópia](#voltar-para-a-cópia-a-reserva)).
+3. **Levar o pacote para a máquina Linux** (`scp -P PORTA dados\bi-coletor.zip USUARIO@ENDERECO:~/`, com os dados do
+   acesso que o TI passou) e abrir em `/opt`. A máquina não tem `unzip`; o Python dela abre o pacote:
+
+   ```bash
+   sudo install -d -o "$USER" -g "$USER" -m 755 /opt/bi-coletor
+   python3 -m zipfile -e ~/bi-coletor.zip /opt && rm ~/bi-coletor.zip && cd /opt/bi-coletor
+   ```
+
+   (Feito em 15/12/2026, sem a semente: ela vai no dia da virada, para levar o histórico mais novo.)
+4. **Preencher o `config.ini`:** `sudo cp config.modelo.ini config.ini && sudo nano config.ini`. Faltam o `host` e o
+   `arquivo` do banco, o `usuario` e a `senha` do banco e a `chave` de envio (a mesma de `[publicacao]` do `config.ini`
+   do site). Os comentários do arquivo explicam cada linha.
+5. **Deixar o arquivo só para o coletor:**
+
+   ```bash
+   sudo chown -R 10001:10001 config.ini dados logs && sudo chmod 600 config.ini
+   ```
+
+6. **Montar a imagem, fora do horário de uso do Força de Vendas:** `sudo docker compose build`. Grava algumas centenas
+   de MB no disco (veja os cuidados acima). A montagem já confere que o driver do Firebird carrega; sem ele, a imagem
+   nem chega a existir. (Feito em 15/12/2026: 2 min 19 s.)
+7. **Teste de conexão:** `sudo docker compose run --rm coletor python coletor.py --testar`. Ele abre o banco, pergunta
+   ao próprio banco se a conexão está em modo somente leitura, faz um `SELECT` em cada uma das 23 tabelas, confere as
+   permissões do usuário (com o `SYSDBA`, avisa), o histórico da carteira, a saída para o site e o relógio. Não manda
+   nada. Só siga com `Tudo certo.` no fim. (Feito em 15/12/2026: 7 segundos, `Tudo certo.`, Firebird 2.1.7, conexão
+   somente leitura confirmada pelo banco, as 23 tabelas lidas.)
+8. **Medir** (abaixo) e acertar os horários em `[coletor]`. (Feito em 15/12/2026.)
+9. **A virada.** (Feita em 15/12/2026, das 17h44 às 17h52.) Nesta ordem:
+   - a semente: rode `montar_pacote.ps1 -ComSemente` no PC logo depois da última extração do painel e leve o
+     `cache.duckdb` para `/opt/bi-coletor/dados`, por cima do que a medição deixou lá (`sudo chown 10001:10001`). O
+     cache da medição **não** traz o histórico da carteira: ligar sem a semente manda ao site um cache sem ele;
+   - `tempo_maximo_min = 30` no `config.ini` do coletor (a leitura medida levou 6 min 31 s);
+   - `sudo docker compose run --rm coletor python coletor.py --testar` de novo: o item 3 tem de mostrar o histórico;
+   - `sudo docker compose up -d`. Ele espera o próximo horário marcado. Para a primeira leitura sair na hora:
+     `sudo docker exec bi_coletor python coletor.py --agora`;
+   - `enviar_para =` vazio no `config.ini` do PC, e conferir o rodapé do site.
+
+#### Medir a leitura no banco de produção
+
+Antes de ligar, e sempre que a leitura parecer pesada:
+
+```bash
+sudo docker compose run --rm coletor python coletor.py --medir
+```
+
+Faz uma leitura de verdade e **não envia** (com `--enviar`, manda no fim). O relatório vai para a tela e para
+`logs/medicao-AAAA-MM-DD-HHMM.txt`: o tempo e as linhas de cada consulta, a memória do coletor e os contadores de
+transação do banco antes e depois. Enquanto ela roda, o TI olha o processador do servidor do banco.
+
+O ensaio no PC, em 14/12/2026, com a cópia do banco e o Firebird 2.1.7 local:
+
+| | No Windows | No contêiner (1 processador) |
+|---|---|---|
+| Tempo da leitura | 125 s (112 s de consultas) | 168 s (155 s de consultas) |
+| Linhas lidas | 5,3 milhões, em 32 consultas | as mesmas |
+| Memória do coletor (pico) | 979 MB | 984 MB |
+| Pacote enviado | 37 MB | 37 MB |
+
+**A medição no banco de produção**, em 15/12/2026 às 17h29 (terça-feira, ERP e Força de Vendas em uso), pelo contêiner
+do servidor Linux. O relatório inteiro está em `/opt/bi-coletor/logs/medicao-2026-12-15-1735.txt` (cópia no PC, em
+`logs\medicao-producao-2026-12-15-1735.txt`):
+
+| | Produção (contêiner, 1 processador) |
+|---|---|
+| Tempo da leitura | 391 s, ou 6 min 31 s (332 s de consultas) |
+| Linhas lidas | 5.303.547, em 32 consultas |
+| Consulta mais demorada | 54 s (as vendas por cliente e item, 867 mil linhas); a segunda, 44 s (os itens dos pedidos, 975 mil) |
+| Memória do coletor (pico) | 976 MB |
+| Transações do ERP durante a leitura | 4.081 (umas 10 por segundo: o ERP estava em pleno uso) |
+| No servidor Linux | um processador ocupado pelo coletor; espera de disco perto de 0%, com uns 10 segundos de disco ocupado no fim, ao gravar o cache (90 MB); Força de Vendas saudável, sem reinício |
+
+O cache lido foi comparado com o do painel do PC (cópia do banco da manhã do mesmo dia): nos meses fechados, as linhas
+e as somas de vendas, devoluções, pedidos, comissões e brindes são iguais. Diferem só o que muda todo dia (parcelas
+pagas, cadastro de clientes) e o que entrou depois da cópia.
+
+Na virada, às 17h46 do mesmo dia, a primeira leitura com envio levou 329 s (5 min 29 s), registrou a carteira do dia
+sobre o histórico trazido do PC e mandou 37,5 MB ao site em 12 segundos.
+
+A leitura levou 2,3 vezes o tempo do ensaio: o servidor é outro, os dados vêm pela rede e havia gente usando o ERP.
+O uso do processador e do disco do servidor do ERP não aparece para o coletor: quem vê é o TI, no próprio servidor.
+
+- **Horários.** Ficam `06:30, 12:30, 19:00`, de segunda a sábado: fora dos picos, e cada leitura ocupa o servidor do
+  ERP por 6 a 7 minutos. O Firebird de lá é Classic (um processo por conexão): a leitura usa um processador do
+  servidor, e não trava quem está gravando.
+- **`isolamento`: fica `snapshot`.** O coletor vê o banco como estava no começo da leitura: as tabelas batem entre si
+  (com 4 mil transações do ERP no meio da leitura, em `read_committed` uma venda poderia entrar numa tabela e faltar
+  na outra). O custo do `snapshot` é o Firebird não recolher as versões antigas dos registros enquanto a leitura dura.
+  Na medição isso não pesou: antes de o coletor começar, a transação ativa mais antiga do banco já estava 276 mil
+  transações atrás (168.603.842, com a próxima em 168.880.235), isto é, outro sistema já mantinha uma transação
+  aberta havia horas. Só troque para `read_committed` se o TI notar o banco crescendo ou ficando lento por causa da
+  leitura.
+- **`tempo_maximo_min`.** Uma leitura que passar disso é encerrada (o Firebird desfaz a transação quando a conexão
+  cai). Deixe umas 4 vezes o tempo medido: 30 minutos (é o que está no `config.ini` de lá desde a virada).
+- **Memória.** O limite do contêiner (`mem_limit: 1500m` no `docker-compose.yml`) tem folga sobre o pico medido. Cada
+  tabela vai para o cache assim que é lida; antes disso, a extração inteira ficava na memória (1,9 GB).
+
+#### Atualizar o código do coletor
+
+Quando o painel ganhar uma tabela nova no cache, ou o próprio coletor mudar (o sinal ao site e o pedido da página
+Sincronização vieram assim), ele precisa do código novo. É leve: a imagem já existe, e só a camada do código é refeita
+(alguns segundos de disco). O contêiner é recriado: se houver uma leitura em andamento, espere ela terminar.
+
+1. No PC: `powershell -ExecutionPolicy Bypass -File deploy\coletor\montar_pacote.ps1` (**sem** `-ComSemente`: o cache
+   de lá já é o mais novo).
+2. Na máquina Linux: `python3 -m zipfile -e ~/bi-coletor.zip /opt && cd /opt/bi-coletor && sudo docker compose up -d --build`.
+   O `config.ini`, `dados/` e `logs/` não estão no pacote e ficam como estavam.
+3. `sudo docker compose run --rm coletor python coletor.py --testar`. Se ele acusar uma tabela sem permissão, rode de
+   novo as [permissões](#usuário-de-leitura-no-firebird).
+
+O site aceita o cache com uma tabela a mais ou a menos, então a ordem entre atualizar o site e o coletor não importa:
+a página que depende da tabela nova avisa que os dados ainda não chegaram até o coletor mandar.
+
+#### O histórico da carteira no coletor
+
+O histórico da carteira (quem estava ativo, e com que vendedor, em cada dia) não existe no ERP: nasce da comparação de
+uma leitura com a anterior (`bi/carteira.py`). No PC ele fica no PostgreSQL. O coletor não tem PostgreSQL: lá o
+histórico vive no próprio cache. Cada leitura parte das duas tabelas do cache anterior (`dados/cache.duckdb`) e grava
+as novas, com a mesma regra do PC (a mesma função).
+
+- **A semente.** A primeira leitura do coletor precisa do cache do PC na pasta `dados` (o `-ComSemente` do pacote).
+  Sem ela o coletor **não** começa um histórico do zero: manda o cache sem as duas tabelas, o site mostra a cobertura
+  da positivação como "aguardando" e o teste de conexão avisa.
+- **Não apague `dados/cache.duckdb`.** Se a máquina se perder, o cache mais novo está no site: copie
+  `/opt/bi-mais-vida/dados/cache.duckdb` do servidor do site para a pasta `dados` do coletor novo, antes da primeira
+  leitura.
+- **O PC deixa de registrar.** O PostgreSQL do PC fica com o histórico até o dia da virada. Se o PC voltar a enviar
+  (a reserva), as mudanças dos dias em que só o coletor rodou entram no histórico do PC com a data do dia da volta.
+
+#### Para o TI: parar e religar
+
+Está também no `LEIA-ME.txt` da pasta do coletor.
+
+```bash
+docker stop bi_coletor      # encerra na hora, mesmo no meio de uma leitura (o Firebird desfaz a transação)
+docker start bi_coletor     # religa
+```
+
+Se o banco for parado com o coletor no ar, não há problema: ele anota a falha no log e tenta de novo sozinho. Se
+ninguém religar depois de um `docker stop`, o site fica com os números da última leitura.
+
 ### Trocar a chave de envio
 
-A chave é o que garante que só o PC da empresa consegue mandar dados para o site. Ela precisa ser **igual** nos
-dois lados.
+A chave é o que garante que só o PC da empresa (ou o coletor) consegue mandar dados para o site. Ela precisa ser
+**igual** em todos os lados.
 
 1. No PC, na pasta do projeto: `python app.py --gerar-chave`. Copie a linha `chave = ...` que aparecer.
-2. Troque a linha `chave = ...` em `[publicacao]` nos dois arquivos:
+2. Troque a linha `chave = ...` em `[publicacao]` nos arquivos:
    - no PC: `config.ini`, na pasta do projeto;
-   - no servidor: `/opt/bi-mais-vida/config.ini` (`nano /opt/bi-mais-vida/config.ini`).
-3. Reinicie os dois: no servidor, `cd /opt/bi-mais-vida/deploy && docker compose restart`. No PC, feche e abra
-   o painel.
+   - no servidor: `/opt/bi-mais-vida/config.ini` (`nano /opt/bi-mais-vida/config.ini`);
+   - no coletor, se estiver instalado: `/opt/bi-coletor/config.ini`.
+3. Reinicie: no servidor, `cd /opt/bi-mais-vida/deploy && docker compose restart`. No PC, feche e abra
+   o painel. O coletor lê a chave nova na leitura seguinte, sem reiniciar.
 
 ### HTTPS (Caddy)
 
@@ -955,3 +1482,8 @@ não trafega.
 O servidor confere a assinatura e a hora do envio, abre o cache e as planilhas recebidas e só então troca os
 arquivos em uso. Se qualquer coisa falhar, ele mantém os dados anteriores e devolve o motivo, que aparece no
 rodapé do painel do PC. O código está em [bi/publicacao.py](../bi/publicacao.py).
+
+O coletor manda pelo mesmo caminho, com a mesma chave, só que o `.zip` leva apenas o `cache.duckdb`: um pacote sem
+planilhas é aceito, e o servidor fica com as que tem. Um pacote sem o cache é recusado. O servidor não compara a data
+do cache que chega com a do que está em uso: vale o último que chegar, e por isso só um dos dois (o PC ou o coletor)
+envia.

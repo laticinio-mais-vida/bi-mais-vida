@@ -1,11 +1,16 @@
 // Página Premiações: os vendedores (a página "Premiacao Vendedores" do Power BI), os supervisores (os regulamentos de
 // nov/2026: um quadro por supervisor, com as parcelas, a trava, o bônus e o desconto) e a Comissão (a comissão dos
-// vendedores das equipes BA e ES), uma aba para cada, como as abas da página de Metas. A conta fica no servidor
+// vendedores das equipes BA e ES e, num total só por produto, a dos terceirizados e PJ), uma aba para cada, como as abas
+// da página de Metas. A conta fica no servidor
 // (bi/premiacoes.py); aqui é a apresentação: os cartões, as tabelas dos vendedores e da comissão (que viram imagem para
 // o WhatsApp), os quadros dos supervisores, a comissão por produto e o passo a passo. As abas e os quadros que cada
-// pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário); o PDF da tabela da aba é montado lá também.
+// pessoa vê vêm do servidor (Premiações › Configurar › Acesso por usuário; na Comissão, também quais dos três quadros
+// dela: Comissão dos vendedores, Comissão por produto e Terceirizados e PJ); o PDF da tabela da aba e o Excel da Comissão
+// são montados lá também. Na Comissão, os filtros de vendedores e de rotas (a área do cliente; um ou vários de cada, na
+// lista de seleção múltipla) recortam a aba no servidor, e o PDF e o Excel saem com eles.
 import { api, esc, fmt, icone, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, irParaLogin, MESES } from "./util.js";
 import { ligarCaptura } from "./relatorio.js";
+import { multiSelecao } from "./multiselecao.js";
 
 const ABAS = {
   vendedores: { titulo: "Vendedores", icone: "usuario" },
@@ -13,9 +18,23 @@ const ABAS = {
   comissao: { titulo: "Comissão", icone: "moeda" },
 };
 const nomeMes = (m) => MESES[m - 1][0].toUpperCase() + MESES[m - 1].slice(1);
+// Os quadros da aba Comissão (bi/premiacoes.py QUADROS_COMISSAO); a resposta traz os que a pessoa vê.
+const QUADROS_COMISSAO = ["vendedores", "produtos", "terceirizados"];
+const veQuadro = (d, q) => (d.quadros || QUADROS_COMISSAO).includes(q);
 
 let ctx = null;
-const estado = { aba: "vendedores", mes: null, dados: null, pedido: 0, abertos: new Set(), vendedor: null };
+// vendedor: o da Comissão por produto; filtroVendedores e filtroRotas: os filtros da aba Comissão (vazio = todos; as
+// rotas são o código da área ou "sem", sem área no cadastro).
+const estado = { aba: "vendedores", mes: null, dados: null, pedido: 0, abertos: new Set(), vendedor: null,
+  filtroVendedores: [], filtroRotas: [] };
+// As listas de seleção múltipla dos filtros (multiselecao.js). Ela só lida com códigos numéricos: a rota "sem" vai
+// como -1 nela.
+let filtroV = null, filtroR = null, opcoesR = null;
+const SEM_ROTA = -1;
+const paraLista = (rota) => (rota === "sem" ? SEM_ROTA : rota);
+const daLista = (id) => (id === SEM_ROTA ? "sem" : id);
+// "124,141" do endereço: só os códigos válidos
+const lerLista = (texto, valido) => (texto || "").split(",").filter((x) => valido.test(x)).map((x) => (x === "sem" ? x : Number(x)));
 
 export function montarPremiacoes(container, contexto) {
   ctx = contexto;
@@ -24,6 +43,8 @@ export function montarPremiacoes(container, contexto) {
   // Sem aba no endereço nem guardada, o servidor abre a primeira do acesso.
   estado.aba = ABAS[q.get("aba")] ? q.get("aba") : ABAS[salvo.aba] ? salvo.aba : null;
   estado.mes = /^\d{4}-\d{2}$/.test(q.get("m") || "") ? q.get("m") : null;
+  estado.filtroVendedores = lerLista(q.get("v"), /^\d+$/);
+  estado.filtroRotas = lerLista(q.get("r"), /^(\d+|sem)$/);
   estado.dados = null;
 
   container.innerHTML = `
@@ -35,7 +56,10 @@ export function montarPremiacoes(container, contexto) {
       <div class="filtros">
         <label class="campo" title="Mês"><span class="ic-campo">${icone("calendario")}</span><select id="p-mes" aria-label="Mês"></select></label>
         <label class="campo" title="Ano"><span class="ic-campo">${icone("funil")}</span><select id="p-ano" aria-label="Ano"></select></label>
+        <div class="pr-filtro" id="p-vendedores" hidden></div>
+        <div class="pr-filtro" id="p-rotas" title="Rotas: a área do cliente no cadastro" hidden></div>
         <button class="btn" type="button" id="p-pdf" title="Baixa a tabela desta aba em PDF, no mês escolhido" disabled>${icone("arquivo")}<span>Baixar PDF</span></button>
+        <button class="btn" type="button" id="p-excel" title="Baixa a comissão do mês escolhido em Excel: a tabela dos vendedores, a comissão por produto de cada um, a de promotor e a dos terceirizados e PJ" disabled hidden>${icone("abaixo")}<span>Baixar Excel</span></button>
         ${ctx.admin ? `<a class="btn btn-config" href="#/config-premiacoes" title="Faixas dos vendedores, regras e metas dos supervisores, brindes da comissão e o acesso de cada pessoa">${icone("ajustes")}<span>Configurar</span></a>` : ""}
       </div>
     </div>
@@ -60,7 +84,31 @@ export function montarPremiacoes(container, contexto) {
     carregar();
   });
   container.querySelector("#p-mes").addEventListener("change", (e) => { estado.mes = e.target.value; carregar(); });
-  container.querySelector("#p-pdf").addEventListener("click", (e) => baixarPdf(e.currentTarget));
+  filtroV = multiSelecao(container.querySelector("#p-vendedores"), {
+    rotulo: "Vendedores", icone: "usuario", todos: "Todos os vendedores", plural: "vendedores", busca: "Buscar vendedor",
+    classe: "curto", nomesAte: 1, itens: [], selecionados: estado.filtroVendedores,
+    grupos: [{ id: "BA", nome: "BA" }, { id: "ES", nome: "ES" }, { id: "OUTROS", nome: "Outros" }, { id: "TERC", nome: "Terceirizados e PJ" }],
+    aoAplicar: (lista) => {
+      estado.filtroVendedores = lista;
+      // as rotas escolhidas ficam se algum dos vendedores novos tem movimento nelas
+      const rotas = estado.dados?.filtros?.rotas || [];
+      if (lista.length) {
+        estado.filtroRotas = estado.filtroRotas.filter((id) => {
+          const r = rotas.find((x) => x.id === id);
+          return !r || r.vendedores.some((v) => lista.includes(v));
+        });
+      }
+      carregar();
+    },
+  });
+  opcoesR = {
+    rotulo: "Rotas", icone: "mapa", todos: "Todas as rotas", plural: "rotas", busca: "Buscar rota",
+    classe: "curto", nomesAte: 1, itens: [], selecionados: estado.filtroRotas.map(paraLista),
+    aoAplicar: (lista) => { estado.filtroRotas = lista.map(daLista); carregar(); },
+  };
+  filtroR = multiSelecao(container.querySelector("#p-rotas"), opcoesR);
+  container.querySelector("#p-pdf").addEventListener("click", (e) => baixar("pdf", e.currentTarget));
+  container.querySelector("#p-excel").addEventListener("click", (e) => baixar("excel", e.currentTarget));
   container.querySelector("#p-conteudo").addEventListener("click", aoClicar);
   container.querySelector("#p-conteudo").addEventListener("change", (e) => {
     if (e.target.id === "p-com-vendedor") trocarVendedor(Number(e.target.value));
@@ -99,12 +147,16 @@ function atualizarUrl() {
   const p = new URLSearchParams();
   if (estado.aba) p.set("aba", estado.aba);
   if (estado.mes) p.set("m", estado.mes);
+  if (estado.aba === "comissao" && estado.filtroVendedores.length) p.set("v", estado.filtroVendedores.join(","));
+  if (estado.aba === "comissao" && estado.filtroRotas.length) p.set("r", estado.filtroRotas.join(","));
   const s = p.toString();
   history.replaceState(null, "", `#/premiacoes${s ? `?${s}` : ""}`);
 }
 
-// O que a aba mostra: sem linhas (nenhum vendedor do acesso no mês), o PDF fica desligado.
-const temTabela = (d) => d && (d.aba === "supervisores" ? d.supervisores.length > 0 : d.vendedores.length > 0);
+// O que a aba mostra: sem linhas (nenhum vendedor do acesso no mês), o PDF e o Excel ficam desligados. Na Comissão, o
+// resumo dos terceirizados e PJ também conta.
+const temTabela = (d) => d && (d.aba === "supervisores" ? d.supervisores.length > 0
+  : d.vendedores.length > 0 || (d.aba === "comissao" && (d.terceirizados?.produtos.length || 0) > 0));
 
 async function carregar(silencioso = false) {
   const conteudo = document.getElementById("p-conteudo");
@@ -112,12 +164,18 @@ async function carregar(silencioso = false) {
   const pedido = ++estado.pedido;
   if (estado.dados) conteudo.classList.add("recarregando");
   const pdf = document.getElementById("p-pdf");
+  const excel = document.getElementById("p-excel");
   if (pdf) pdf.disabled = true;
+  if (excel) excel.disabled = true;
   atualizarUrl();
   try {
     const p = new URLSearchParams();
     if (estado.aba) p.set("aba", estado.aba);
     if (estado.mes) p.set("mes", estado.mes);
+    if (estado.aba === "comissao") {
+      if (estado.filtroVendedores.length) p.set("vendedor", estado.filtroVendedores.join(","));
+      if (estado.filtroRotas.length) p.set("rota", estado.filtroRotas.join(","));
+    }
     const d = await api(`/api/premiacoes?${p}`);
     if (pedido !== estado.pedido) return;
     estado.dados = d;
@@ -126,7 +184,12 @@ async function carregar(silencioso = false) {
     atualizarUrl();
     marcarAba(d.abas);
     if (pdf) pdf.disabled = !temTabela(d);
+    if (excel) { // só a Comissão sai em Excel
+      excel.hidden = d.aba !== "comissao";
+      excel.disabled = !temTabela(d);
+    }
     preencherPeriodo(d);
+    preencherFiltros(d);
     ctx.subtitulo(d);
     document.getElementById("p-avisos").innerHTML = (d.avisos || [])
       .map((a) => `<div class="aviso">${icone("alerta")}<span>${esc(a)}</span></div>`).join("");
@@ -141,10 +204,18 @@ async function carregar(silencioso = false) {
       estado.aba = null;
       return carregar(silencioso);
     }
-    if (e.status === 403) { // nenhuma aba do acesso (como em Metas): sem abas, mês, ano nem PDF
+    if (e.status === 403) { // nenhuma aba do acesso (como em Metas): sem abas, mês, ano, PDF nem Excel
       marcarAba([]);
       document.querySelector("#p-abas")?.closest(".controles")?.setAttribute("hidden", "");
       document.getElementById("subtitulo-pagina").innerHTML = "<span>Nenhuma aba liberada</span>";
+    }
+    if (e.status === 400 && estado.aba === "comissao" && (estado.filtroVendedores.length || estado.filtroRotas.length)) {
+      estado.filtroVendedores = []; // vendedor ou rota que não valem mais: volta para todos
+      estado.filtroRotas = [];
+      filtroV?.limpar();
+      filtroR?.limpar();
+      if (!silencioso) toast(e.message, "erro");
+      return carregar(silencioso);
     }
     if (e.status === 400 && estado.mes) { // mês guardado sem meta: volta para o mês dos dados
       estado.mes = null;
@@ -169,16 +240,42 @@ function preencherPeriodo(d) {
     .map((m) => `<option value="${m.valor}"${m.valor === d.mes.valor ? " selected" : ""}>${nomeMes(Number(m.valor.slice(5)))}</option>`).join("");
 }
 
-// O PDF da tabela da aba aberta, montado agora no servidor com o acesso de quem baixa.
-async function baixarPdf(botao) {
+// Os filtros da Comissão (só nela), um ou vários de cada: os vendedores do mês por equipe (os terceirizados e PJ à
+// parte) e as rotas do mês; com vendedores escolhidos, só as rotas em que algum deles teve venda, devolução ou brinde.
+function preencherFiltros(d) {
+  const f = d.aba === "comissao" ? d.filtros : null;
+  document.querySelectorAll(".pr-filtro").forEach((c) => { c.hidden = !f; });
+  if (!f) return;
+  estado.filtroVendedores = f.vendedor || [];
+  estado.filtroRotas = f.rota || [];
+  const grupo = (v) => (v.terceirizado ? "TERC" : v.estado === "BA" || v.estado === "ES" ? v.estado : "OUTROS");
+  filtroV.definir(f.vendedores.map((v) => ({ id: v.id, nome: v.nome, grupo: grupo(v) })), estado.filtroVendedores);
+  const escolhidos = new Set(estado.filtroVendedores);
+  const rotas = f.rotas.filter((r) => !escolhidos.size || estado.filtroRotas.includes(r.id)
+    || r.vendedores.some((v) => escolhidos.has(v)));
+  opcoesR.todos = !escolhidos.size ? "Todas as rotas" : escolhidos.size === 1 ? "Todas as rotas dele" : "Todas as rotas deles";
+  filtroR.definir(rotas.map((r) => ({ id: paraLista(r.id), nome: r.nome })), estado.filtroRotas.map(paraLista));
+}
+
+// O filtro no título das tabelas (e da imagem para o WhatsApp) e no nome da imagem.
+const comFiltro = (d, texto) => (d.filtros?.rotulo ? `${texto} · ${d.filtros.rotulo}` : texto);
+const sufixoArquivo = (d) => (d.filtros?.rotulo ? `-${d.filtros.rotulo.normalize("NFD").replace(/[̀-ͯ]/g, "")
+  .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}` : "");
+
+// O PDF da tabela da aba aberta (ou o Excel da Comissão), montado agora no servidor com o acesso de quem baixa.
+async function baixar(formato, botao) {
   const d = estado.dados;
   if (!d) return;
   const p = new URLSearchParams({ aba: d.aba, mes: d.mes.valor });
+  if (d.aba === "comissao" && d.filtros) { // o PDF e o Excel saem com os filtros da tela
+    if (d.filtros.vendedor) p.set("vendedor", d.filtros.vendedor.join(","));
+    if (d.filtros.rota) p.set("rota", d.filtros.rota.join(","));
+  }
   botao.disabled = true;
   botao.classList.add("girando");
-  toast("Montando o PDF…");
+  toast(`Montando o ${formato === "excel" ? "Excel" : "PDF"}…`);
   try {
-    const r = await fetch(`/api/premiacoes/pdf?${p}`);
+    const r = await fetch(`/api/premiacoes/${formato}?${p}`);
     if (r.status === 401) return irParaLogin();
     if (!r.ok) {
       let msg = `erro ${r.status}`;
@@ -187,7 +284,7 @@ async function baixarPdf(botao) {
     }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await r.blob());
-    link.download = nomeDoArquivo(r.headers.get("Content-Disposition")) || "Premiações.pdf";
+    link.download = nomeDoArquivo(r.headers.get("Content-Disposition")) || `Premiações.${formato === "excel" ? "xlsx" : "pdf"}`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -669,21 +766,34 @@ function rotuloBrindes(motivos) {
 
 function renderComissao(d) {
   const t = d.total;
+  const terc = d.terceirizados; // null: o acesso não vê todos os vendedores (o resumo soma todos os terceirizados)
+  const f = d.filtros || {};
+  const comRota = f.rota != null;
+  if (f.terceirizado || !veQuadro(d, "vendedores")) { // um terceirizado ou PJ no filtro, ou só esse quadro: só o resumo
+    return `${terc ? tabelaTerceirizados(d, 1) : `<section class="cartao secao vazio entra" style="--i:1">${icone("moeda")}<p>Nada para mostrar na aba Comissão em ${esc(d.mes.rotulo)}.</p></section>`}${comoComissao(d, 2)}`;
+  }
   if (!d.vendedores.length) {
-    return `<section class="cartao secao vazio entra" style="--i:1">${icone("moeda")}<p>Nenhum vendedor das equipes BA e ES do seu acesso vendeu em ${esc(d.mes.rotulo)}.</p></section>
-      ${comoComissao(d, 2)}`;
+    const msg = f.rotulo ? `Nada de comissão com o filtro escolhido (${esc(f.rotulo)}) em ${esc(d.mes.rotulo)}.`
+      : `Nenhum vendedor das equipes BA e ES do seu acesso vendeu em ${esc(d.mes.rotulo)}.`;
+    return `<section class="cartao secao vazio entra" style="--i:1">${icone("moeda")}<p>${msg}</p></section>
+      ${terc ? tabelaTerceirizados(d, 2) : ""}
+      ${comoComissao(d, 3)}`;
   }
   const brindes = rotuloBrindes(d.motivos_brindes);
+  const nomesRotas = f.escolhidos?.rotas || [];
+  const daRota = nomesRotas.length === 1 ? `, só os clientes da rota ${esc(nomesRotas[0])}`
+    : `, só os clientes de ${nomesRotas.length} rotas`;
   const aPagar = kpi({
     i: 1, cor: "var(--ok-forte)", ic: "moeda", rotulo: "Comissão a pagar", valor: fmt.moeda2(0), contar: t.a_pagar,
     extra: seloSituacao(d),
-    meta: `<b>${t.vendedores}</b> vendedor${t.vendedores === 1 ? "" : "es"} das equipes BA e ES em ${esc(d.mes.rotulo)}`,
+    meta: `<b>${t.vendedores}</b> vendedor${t.vendedores === 1 ? "" : "es"} das equipes BA e ES em ${esc(d.mes.rotulo)}${comRota ? daRota : ""}`,
     rodape: d.por_estado.map((e) => [`${e.estado} · ${e.vendedores} vendedor${e.vendedores === 1 ? "" : "es"}`, fmt.moeda2(e.a_pagar)]),
   });
   const vendas = kpi({
     i: 2, cor: "var(--s-fat)", ic: "recibo", rotulo: "Comissão das vendas", valor: fmt.moeda2(0), contar: t.comissao_vendas,
     meta: `sobre <b>${fmt.moeda(t.vendido)}</b> vendidos a clientes (${pctComissao(t.pct)} em média)`,
-    rodape: [["como o ERP gravou em cada venda", ""]],
+    rodape: [["+ como promotor", comRota ? "fora, com a rota" : d.sem_comissao_promotores ? "…" : fmt.moeda2(t.comissao_promotor || 0)],
+      ["como o ERP gravou em cada venda", ""]],
   });
   const devolucoes = kpi({
     i: 3, cor: "var(--ruim-forte)", ic: "devolucao", rotulo: "Desconto das devoluções", valor: fmt.moeda2(0), contar: t.desc_devolucoes,
@@ -695,20 +805,88 @@ function renderComissao(d) {
     meta: d.sem_brindes ? "os brindes ainda não chegaram do computador da empresa" : `de <b>${fmt.moeda(t.brindes)}</b> em brindes ${esc(brindes)}`,
     rodape: d.motivos_brindes.slice(0, 4).map((m) => [`${m.id} · ${esc(motivoCurto(m.nome))}`, ""]),
   });
-  return `<section class="kpis secao n4 pr-kpis">${aPagar}${vendas}${devolucoes}${descBrindes}</section>
-    ${tabelaComissao(d, 5, brindes)}
-    ${detalheComissao(d, 6)}
-    ${comoComissao(d, 7)}`;
+  const venderam = terc ? terc.vendedores.filter((v) => v.vendeu).length : 0;
+  const terceirizados = !terc ? "" : kpi({
+    i: 5, cor: "var(--s-mus)", ic: "pessoas", rotulo: "Terceirizados e PJ", valor: fmt.moeda2(0), contar: terc.total.comissao,
+    meta: `um total só, sobre <b>${fmt.moeda(terc.total.vendido)}</b> vendidos por ${venderam} vendedor${venderam === 1 ? "" : "es"}`,
+    rodape: [["sem desconto de devoluções e brindes", ""], ["à parte do a pagar dos vendedores", ""]],
+  });
+  return `<section class="kpis secao ${terc ? "n5" : "n4"} pr-kpis">${aPagar}${vendas}${devolucoes}${descBrindes}${terceirizados}</section>
+    ${tabelaComissao(d, 6, brindes)}
+    ${veQuadro(d, "produtos") ? detalheComissao(d, 7) : ""}
+    ${terc ? tabelaTerceirizados(d, 8) : ""}
+    ${comoComissao(d, 9)}`;
+}
+
+// "1.004,30 kg" e "7.146 un": kg com duas casas; unidade sem casa quando é inteira.
+function quantidade(v, unidade) {
+  if (v == null) return "—";
+  const kg = /^KG/i.test(unidade || "");
+  const casas = kg || Math.abs(v - Math.round(v)) > 1e-6 ? 2 : 0;
+  const n = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas }).format(v);
+  return `${n}<small class="fraco"> ${kg ? "kg" : "un"}</small>`;
+}
+
+// Terceirizados e PJ: um total só, com o resumo por produto (a aba RESUMO COMISSÃO da planilha do RH), sem desconto.
+function tabelaTerceirizados(d, i) {
+  const terc = d.terceirizados;
+  const t = terc.total;
+  const nomes = terc.vendedores.map((v) => esc(v.nome)).join(", ");
+  const linhas = terc.produtos.map((p, k) => `<tr style="--i:${k}">
+      <td class="rotulo">${esc(p.nome)}</td>
+      <td>${quantidade(p.quantidade, p.unidade)}</td>
+      <td>${fmt.moeda2(p.vendido)}</td>
+      <td>${fmt.moeda2(p.preco_medio)}</td>
+      <td>${p.devolvida ? quantidade(p.devolvida, p.unidade) : "—"}</td>
+      <td>${fmt.moeda2(p.comissao)}</td>
+      <td class="total">${fmt.moeda2(p.por_unidade)}</td></tr>`).join("");
+  const corpo = `
+    <div class="relatorio-cab">
+      <img src="/img/logo-maisvida.png" alt="Mais Vida">
+      <div>
+        <div class="rt">${esc(comFiltro(d, `Comissão dos terceirizados e PJ · ${d.mes.rotulo}`))}</div>
+        <div class="rs">${d.situacao === "final" ? "Mês fechado" : "Prevista (mês em andamento)"} · dados até ${fmt.semana(d.data_ref)}, ${fmt.data(d.data_ref)}</div>
+      </div>
+      <div class="rl"><span>Comissão: a gravada no ERP em cada venda</span><span>Sem desconto de devoluções e brindes</span></div>
+    </div>
+    <table class="relatorio-tabela pr-tabela pr-com pr-terc">
+      <thead><tr><th>Produto</th><th>Quantidade</th><th>Vendido</th><th>Preço médio</th><th>Devolvida</th><th>Comissão</th>
+        <th class="total">Comissão por unidade</th></tr></thead>
+      <tbody>${linhas || `<tr><td class="rotulo" colspan="7">${d.filtros?.rotulo ? `Nenhuma venda dos terceirizados e PJ com o filtro escolhido em ${esc(d.mes.rotulo)}.` : `Nenhum dos terceirizados e PJ vendeu em ${esc(d.mes.rotulo)}.`}</td></tr>`}</tbody>
+      <tfoot><tr><td class="rotulo">Total · ${t.produtos} produto${t.produtos === 1 ? "" : "s"}</td><td></td><td>${fmt.moeda2(t.vendido)}</td>
+        <td></td><td></td><td>${fmt.moeda2(t.comissao)}</td><td class="total"></td></tr></tfoot>
+    </table>`;
+  const arquivo = `comissao-terceirizados-${d.mes.valor}${sufixoArquivo(d)}`;
+  return `
+  <section class="cartao secao entra" style="--i:${i}">
+    <div class="cartao-cab">
+      <div><h3>${icone("pessoas")}Terceirizados e PJ</h3>
+        <p class="sub">Um total só, por produto: a comissão que o ERP gravou nas vendas a cliente deles, sem desconto · comissão por unidade = comissão ÷ (quantidade − devolvida) · entram ${nomes || "ninguém (escolha em Configurar)"}</p></div>
+      <div class="acoes-relatorio">
+        <button class="btn" data-captura="copiar" data-arquivo="${arquivo}" title="Copia a tabela como imagem para colar no WhatsApp">${icone("disco")}Copiar imagem</button>
+        <button class="btn icone" data-captura="baixar" data-arquivo="${arquivo}" title="Baixar a tabela como imagem (PNG)">${icone("abaixo")}</button>
+      </div>
+    </div>
+    <div class="tabela-rolagem relatorio-rolagem"><div class="relatorio">${corpo}</div></div>
+  </section>`;
 }
 
 function tabelaComissao(d, i, brindes) {
   const t = d.total;
-  const linhas = d.vendedores.map((v, k) => `<tr style="--i:${k}" data-vendedor="${v.id}" title="Ver a comissão por produto">
+  const comRota = d.filtros?.rota != null;
+  // Com duas ou mais rotas, o título só diz quantas: os nomes vão no cabeçalho da imagem (até 4 e "mais N").
+  const rotas = d.filtros?.escolhidos?.rotas || [];
+  const nomesRotas = rotas.length > 4 ? `${rotas.slice(0, 4).join(", ")} e mais ${rotas.length - 4}` : rotas.join(", ");
+  const daRota = rotas.length > 1 ? "Só os clientes das rotas escolhidas" : "Só os clientes da rota";
+  const promotor = (v) => (d.sem_comissao_promotores ? "…" : valorOuTraco(v.comissao_promotor));
+  const porProduto = veQuadro(d, "produtos"); // o clique na linha abre a Comissão por produto
+  const linhas = d.vendedores.map((v, k) => `<tr style="--i:${k}"${porProduto ? ` data-vendedor="${v.id}" title="Ver a comissão por produto"` : ""}>
       <td class="rotulo">${esc(v.nome)}</td>
       <td class="centro">${esc(v.estado)}</td>
       <td>${fmt.moeda2(v.vendido)}</td>
       <td>${fmt.moeda2(v.comissao_vendas)}</td>
       <td>${pctComissao(v.pct)}</td>
+      <td>${promotor(v)}</td>
       <td>${valorOuTraco(v.devolvido)}</td>
       <td class="pr-desc">${desconto(v.desc_devolucoes)}</td>
       <td>${d.sem_brindes ? "…" : valorOuTraco(v.brindes)}</td>
@@ -718,26 +896,26 @@ function tabelaComissao(d, i, brindes) {
     <div class="relatorio-cab">
       <img src="/img/logo-maisvida.png" alt="Mais Vida">
       <div>
-        <div class="rt">Comissão dos vendedores · ${esc(d.mes.rotulo)}</div>
+        <div class="rt">${esc(comFiltro(d, `Comissão dos vendedores · ${d.mes.rotulo}`))}</div>
         <div class="rs">${d.situacao === "final" ? "Mês fechado" : "Prevista (mês em andamento)"} · dados até ${fmt.semana(d.data_ref)}, ${fmt.data(d.data_ref)}</div>
       </div>
-      <div class="rl"><span>Vendas: comissão gravada no ERP</span><span>Descontos: devoluções e brindes ${esc(brindes)}</span></div>
+      <div class="rl"><span>Vendas e promotor: o % gravado no ERP</span><span>Descontos: devoluções e brindes ${esc(brindes)}</span>${comRota ? `${rotas.length > 1 ? `<span>Rotas: ${esc(nomesRotas)}</span>` : ""}<span>${daRota}, sem a comissão como promotor</span>` : ""}</div>
     </div>
     <table class="relatorio-tabela pr-tabela pr-com">
       <thead><tr><th>Vendedor</th><th>Estado</th><th>Vendido</th><th>Comissão das vendas</th><th>% médio</th>
-        <th>Devolvido</th><th>− Comissão</th><th>Brindes</th><th>− Comissão</th><th class="total">A pagar</th></tr></thead>
+        <th>Como promotor</th><th>Devolvido</th><th>− Comissão</th><th>Brindes</th><th>− Comissão</th><th class="total">A pagar</th></tr></thead>
       <tbody>${linhas}</tbody>
       <tfoot><tr><td class="rotulo">Total</td><td class="centro">${t.vendedores}</td><td>${fmt.moeda2(t.vendido)}</td>
-        <td>${fmt.moeda2(t.comissao_vendas)}</td><td>${pctComissao(t.pct)}</td><td>${valorOuTraco(t.devolvido)}</td>
+        <td>${fmt.moeda2(t.comissao_vendas)}</td><td>${pctComissao(t.pct)}</td><td>${promotor(t)}</td><td>${valorOuTraco(t.devolvido)}</td>
         <td class="pr-desc">${desconto(t.desc_devolucoes)}</td><td>${d.sem_brindes ? "…" : valorOuTraco(t.brindes)}</td>
         <td class="pr-desc">${desconto(t.desc_brindes)}</td><td class="total${t.a_pagar < 0 ? " pr-neg" : ""}">${fmt.moeda2(t.a_pagar)}</td></tr></tfoot>
     </table>`;
-  const arquivo = `comissao-vendedores-${d.mes.valor}`;
+  const arquivo = `comissao-vendedores-${d.mes.valor}${sufixoArquivo(d)}`;
   return `
   <section class="cartao secao entra" style="--i:${i}">
     <div class="cartao-cab">
       <div><h3>${icone("moeda")}Comissão dos vendedores</h3>
-        <p class="sub">Comissão das vendas a clientes − devoluções − brindes ${esc(brindes)} · clique num vendedor para ver por produto</p></div>
+        <p class="sub">${comRota ? `${daRota}: comissão das vendas a eles` : "Comissão das vendas a clientes + como promotor"} − devoluções − brindes ${esc(brindes)}${porProduto ? " · clique num vendedor para ver por produto" : ""}</p></div>
       <div class="acoes-relatorio">
         <button class="btn" data-captura="copiar" data-arquivo="${arquivo}" title="Copia a tabela como imagem para colar no WhatsApp">${icone("disco")}Copiar imagem</button>
         <button class="btn icone" data-captura="baixar" data-arquivo="${arquivo}" title="Baixar a tabela como imagem (PNG)">${icone("abaixo")}</button>
@@ -775,6 +953,38 @@ function detalheComissao(d, i, entrar = true) {
       <td class="pr-desc">${desconto(p.desc_devolucoes + p.desc_brindes)}</td>
       <td class="total${p.liquido < -0.005 ? " pr-neg" : ""}">${fmt.moeda2(p.liquido)}</td></tr>`;
   }).join("");
+  // As vendas dele (só a tabela por produto) e, à parte, como promotor: o "A pagar" soma os dois líquidos.
+  const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
+  const vendas = {
+    devolvido: soma(v.produtos, (p) => p.devolvido), brindes: soma(v.produtos, (p) => p.brindes),
+    desc: soma(v.produtos, (p) => p.desc_devolucoes + p.desc_brindes), liquido: soma(v.produtos, (p) => p.liquido),
+  };
+  const promotores = v.promotores || [];
+  const liqPromotor = soma(promotores, (p) => p.liquido);
+  const neg = (x) => (x < -0.005 ? " pr-neg" : "");
+  const linhasPromotor = promotores.map((p) => `<tr>
+      <td class="esq">${esc(p.nome)}${p.sem_pct ? ` <span class="pr-sem-pct" data-tt="${esc(`<div class='tt-t'>Sem % na tabela</div>${fmt.moeda2(p.sem_pct)} em devoluções e brindes de produtos sem % de comissão do promotor na tabela do ERP não descontam.`)}">sem % na tabela</span>` : ""}</td>
+      <td>${valorOuTraco(p.vendido)}</td>
+      <td>${p.vendido ? pctComissao(p.pct) : "—"}</td>
+      <td>${valorOuTraco(p.comissao)}</td>
+      <td>${valorOuTraco(p.devolvido)}</td>
+      <td>${valorOuTraco(p.brindes)}</td>
+      <td class="pr-desc">${desconto(p.desc_devolucoes + p.desc_brindes)}</td>
+      <td class="total${neg(p.liquido)}">${fmt.moeda2(p.liquido)}</td></tr>`).join("");
+  const blocoPromotor = !promotores.length ? "" : `
+    <h4 class="pr-det-tit">${icone("pessoas")}Como promotor <small class="fraco">o valor de cada item × o % do promotor ligado a ${esc(v.nome)} (clientes passados à central, promotora), nas vendas de outro vendedor; descontos × o % de hoje do promotor</small></h4>
+    <div class="tabela-rolagem">
+      <table class="dados pr-com-prod">
+        <thead><tr><th>Promotor no ERP</th><th>Vendido</th><th>% médio</th><th>Comissão</th><th>Devolvido</th><th>Brindes</th>
+          <th>− Descontos</th><th>Líquido</th></tr></thead>
+        <tbody>${linhasPromotor}</tbody>
+      </table>
+    </div>
+    <div class="pr-conta">
+      <div class="passo"><span>Vendas de ${esc(v.nome)} (líquido)</span><em></em><b class="${neg(vendas.liquido).trim()}">${fmt.moeda2(vendas.liquido)}</b></div>
+      <div class="passo"><span>Como promotor (líquido)</span><em>+</em><b class="${neg(liqPromotor).trim()}">${fmt.moeda2(liqPromotor)}</b></div>
+      <div class="passo total"><span>A pagar</span><em>=</em><b class="${neg(v.a_pagar).trim()}">${fmt.moeda2(v.a_pagar)}</b></div>
+    </div>`;
   return `
   <section class="cartao secao${entrar ? " entra" : ""}" style="--i:${i}" id="p-com-det">
     <div class="cartao-cab">
@@ -786,12 +996,13 @@ function detalheComissao(d, i, entrar = true) {
       <table class="dados pr-com-prod">
         <thead><tr><th>Produto</th><th>Vendido</th><th>% médio</th><th>Comissão</th><th>Devolvido</th><th>Brindes</th>
           <th>% da tabela</th><th>− Descontos</th><th>Líquido</th></tr></thead>
-        <tbody>${linhas || `<tr><td class="esq" colspan="9">Nenhum movimento no mês.</td></tr>`}</tbody>
-        <tfoot><tr><td class="esq">Total de ${esc(v.nome)}</td><td>${fmt.moeda2(v.vendido)}</td><td>${pctComissao(v.pct)}</td>
-          <td>${fmt.moeda2(v.comissao_vendas)}</td><td>${valorOuTraco(v.devolvido)}</td><td>${valorOuTraco(v.brindes)}</td><td></td>
-          <td class="pr-desc">${desconto(v.desc_devolucoes + v.desc_brindes)}</td><td class="total${v.a_pagar < 0 ? " pr-neg" : ""}">${fmt.moeda2(v.a_pagar)}</td></tr></tfoot>
+        <tbody>${linhas || `<tr><td class="esq" colspan="9">Nenhuma venda, devolução ou brinde dele no mês.</td></tr>`}</tbody>
+        <tfoot><tr><td class="esq">${promotores.length ? "Vendas" : "Total"} de ${esc(v.nome)}</td><td>${fmt.moeda2(v.vendido)}</td><td>${pctComissao(v.pct)}</td>
+          <td>${fmt.moeda2(v.comissao_vendas)}</td><td>${valorOuTraco(vendas.devolvido)}</td><td>${valorOuTraco(vendas.brindes)}</td><td></td>
+          <td class="pr-desc">${desconto(vendas.desc)}</td><td class="total${neg(promotores.length ? vendas.liquido : v.a_pagar)}">${fmt.moeda2(promotores.length ? vendas.liquido : v.a_pagar)}</td></tr></tfoot>
       </table>
     </div>
+    ${blocoPromotor}
   </section>`;
 }
 
@@ -809,25 +1020,61 @@ function comoComissao(d, i) {
       <div class="metodo-corpo">
         <ol class="metodo-passos">
           <li><b>Quem entra:</b> os vendedores das equipes BA e ES (pelas Configurações das metas ou pelo supervisor no
-            ERP), que no ERP ganham comissão sobre a venda. O Edir e os terceiros ganham sobre o recebimento e ficam fora.</li>
+            ERP), menos os da lista Terceirizados e PJ, que vão num total à parte (veja abaixo).</li>
           <li><b>O %:</b> é do vendedor para cada produto, na tabela de comissão do ERP (vendedor × produto). Para mudar um
             %, mude no ERP.</li>
           <li><b>Comissão das vendas:</b> a que o ERP gravou em cada item de venda a cliente não cancelada: o valor do item
             × o % do vendedor para o produto no dia da venda. Mudar a tabela depois não muda o que já foi vendido; venda feita
             antes de o produto ter % na tabela fica sem comissão.</li>
+          <li><b>+ Como promotor:</b> o promotor da venda serve para a comissão dividida (quem passa um cliente para a
+            central continua ganhando, como "Samira - Venda Call Center", nas vendas da central a esse cliente) e para as
+            promotoras. É o valor de cada item × o % do promotor gravado nele, a mesma conta do relatório de comissão do ERP
+            que o RH paga. Cada promotor é ligado ao vendedor que recebe em Premiações › Configurar › Comissão (o ERP não
+            tem essa ligação); promotor sem ligação não entra.</li>
           <li><b>− Devoluções:</b> todas as devoluções não canceladas do mês (todos os motivos, pela data de entrada), do
-            vendedor que está na devolução, × o % de hoje da tabela para o produto.</li>
-          <li><b>− Brindes:</b> os brindes do mês com motivo ${motivos}, × o % de hoje da tabela. Os motivos ficam em
-            Premiações › Configurar › Comissão.</li>
-          <li><b>A pagar:</b> a comissão das vendas menos os dois descontos. Fica negativa quando as devoluções do mês passam
-            da comissão.</li>
+            vendedor que está na devolução, × o % de hoje da tabela para o produto; e as que têm o promotor dele, × o % de
+            hoje do promotor.</li>
+          <li><b>− Brindes:</b> os brindes do mês com motivo ${motivos}, × o % de hoje da tabela (do vendedor, ou do
+            promotor nos brindes com o promotor dele). Os motivos ficam em Premiações › Configurar › Comissão.</li>
+          <li><b>A pagar:</b> a comissão das vendas mais a de promotor, menos os dois descontos. Fica negativa quando as
+            devoluções do mês passam da comissão.</li>
         </ol>
+        <h4>Terceirizados e PJ</h4>
+        <ul class="metodo-passos">
+          <li><b>Um total só:</b> a comissão deles não é paga por vendedor; vai num total, com um resumo por produto (como a
+            aba RESUMO COMISSÃO da planilha do RH). Quem entra fica em Premiações › Configurar › Comissão; quem está lá sai
+            da tabela dos vendedores.</li>
+          <li><b>Comissão:</b> a que o ERP gravou em cada item de venda a cliente não cancelada deles, a mesma conta das
+            vendas dos vendedores. O total é a soma dela: devoluções e brindes <b>não</b> descontam.</li>
+          <li><b>Devolvida e comissão por unidade:</b> a devolvida é a quantidade das devoluções não canceladas deles, de
+            todos os motivos, pela data da nota; só entra na comissão por unidade = comissão ÷ (quantidade − devolvida).
+            Preço médio = vendido ÷ quantidade.</li>
+          <li>O resumo só aparece para quem vê todos os vendedores, porque soma todos eles. Promotor ligado a um
+            terceirizado ou PJ fica fora da aba (a página avisa o valor).</li>
+        </ul>
+        <h4>Filtros de vendedor e de rota</h4>
+        <ul class="metodo-passos">
+          <li><b>Vendedores:</b> marque um ou vários. Aparecem só as linhas deles, com os mesmos números da tabela
+            completa, e os totais somam só eles. Terceirizados e PJ marcados entram no resumo por produto, que soma só eles
+            (marcando só eles, a aba mostra só esse resumo). O PDF e o Excel saem com o filtro.</li>
+          <li><b>Rotas:</b> a área do cliente no cadastro de hoje (cliente que mudou de rota conta na rota de agora, mesmo
+            nos meses que passaram). Marque uma ou várias: entram só as vendas, as devoluções e os brindes dos clientes
+            delas. Com vendedores marcados, a lista mostra só as rotas em que algum deles teve movimento.</li>
+          <li><b>Comissão das vendas na rota:</b> o ERP manda para o painel a comissão de cada dia por vendedor e produto,
+            sem o cliente. Ela é dividida entre os clientes do dia na proporção do valor que cada um comprou. Dá o valor
+            exato sempre que o % do vendedor para o produto não mudou no meio do dia. A soma das rotas fecha com o total do
+            vendedor.</li>
+          <li><b>Como promotor fica fora com rota no filtro:</b> o painel não recebe o cliente das vendas com promotor,
+            então não dá para saber a rota delas. A página avisa quanto ficou fora.</li>
+        </ul>
         <h4>Bom saber</h4>
         <ul class="metodo-passos">
           <li>Devolução ou brinde de um produto sem % na tabela do vendedor não desconta (aparece marcado em Comissão por
             produto).</li>
           <li>Só vendas, devoluções e brindes de cliente: venda a funcionário, fornecedor ou produtor não tem comissão no ERP.</li>
           <li>Enquanto o mês está em andamento, a comissão aparece como prevista.</li>
+          <li>Os quadros desta aba que cada pessoa vê (Comissão dos vendedores, Comissão por produto e Terceirizados e PJ)
+            são escolhidos pelo administrador em Premiações › Configurar › Acesso por usuário.</li>
         </ul>
       </div>
     </details>

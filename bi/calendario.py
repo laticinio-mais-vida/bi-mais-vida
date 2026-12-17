@@ -1,11 +1,32 @@
 """Dias úteis por região (ES e BA), descontando feriados.
 
-Os feriados automáticos foram conferidos com as vendas de 2025 e 2026 (dias sem venda na região):
-- os dois estados param no Carnaval (terça), na Sexta-feira Santa e nos feriados nacionais;
-- só o ES para na segunda de Carnaval, na Segunda da Penha e em Corpus Christi;
-- só a BA para no 2 de Julho.
-Feriados locais, pontos facultativos e exceções entram como "extras" na página Configurações
-(peso 0 = sem expediente, 0,5 = meio expediente, 1 = dia normal mesmo sendo feriado).
+Dia útil:
+- cada dia tem um peso de 0 a 1 em cada região: 1 = dia normal, 0 = não conta, valor no meio = parte do dia (0,5 =
+  meio expediente). Os "dias úteis" de um mês são a soma dos pesos, por isso podem ter casa decimal;
+- o peso de um dia sai da primeira regra que servir, nesta ordem: o extra lançado em Configurações para a data e a
+  região; domingo = 0; feriado automático da região = 0; sábado = o peso do sábado da região; qualquer outro dia = 1;
+- dias úteis que já passaram = a soma dos pesos do dia 1º até a data de referência, inclusive; ritmo = esse número ÷
+  os dias úteis do mês; dias úteis restantes = dias úteis do mês − os que já passaram;
+- o mês está fechado quando a data de referência é o último dia do mês ou depois, futuro quando ela é anterior ao
+  dia 1º e aberto entre os dois;
+- "último dia útil antes de um dia": o dia anterior mais próximo com peso > 0 (o de meio expediente conta).
+
+Feriados e extras:
+- os feriados automáticos foram conferidos com as vendas de 2025 e 2026 (dias sem venda na região);
+- os dois estados param no Carnaval (terça), na Sexta-feira Santa e nos feriados nacionais: 1º de janeiro,
+  Tiradentes (21/4), Dia do Trabalho (1º/5), Independência (7/9), Nossa Senhora Aparecida (12/10), Finados (2/11),
+  Proclamação da República (15/11), Consciência Negra (20/11, só de 2024 em diante) e Natal (25/12);
+- só o ES para na segunda de Carnaval, na Segunda da Penha (8 dias depois do domingo de Páscoa) e em Corpus Christi;
+- só a BA para no 2 de Julho;
+- feriados locais, pontos facultativos e exceções entram como "extras" na página Configurações, para uma região ou
+  para as duas (peso 0 = sem expediente, 0,5 = meio expediente, 1 = dia normal mesmo sendo feriado; o código aceita
+  qualquer peso de 0 a 1). O extra vale por cima de tudo, inclusive de domingo e de feriado automático;
+- sem nenhuma gravação em Configurações, não há extras.
+
+Sábado:
+- o peso do sábado é de cada região e muda em Configurações (de 0 a 1; a tela oferece 0, 0,5 e 1). O padrão é 0 no
+  ES e na BA: o sábado não conta como dia útil;
+- sábado que cai num feriado automático fica com peso 0, e um extra na data vale por cima do peso do sábado.
 """
 from __future__ import annotations
 

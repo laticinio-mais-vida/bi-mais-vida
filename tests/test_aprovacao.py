@@ -187,11 +187,11 @@ class TestAprovacao(BaseAprovacao):
         r = next(x for x in self.sug.calcular("BA", "2026-10")["resumo"] if x["id"] == JAMILLE)
         self.assertEqual((r["meta_lancada"], r["aprovada"]), (30000.0, True))
         self.assertTrue(self.sug.para_ia("BA", "2026-10", JAMILLE)["vendedor"]["aprovada_no_painel"])
-        mv = _metas_vendedor(self.calc, None).set_index(["ano", "mes", "id_vendedor"])
+        mv = _metas_vendedor(self.calc, {}, None).set_index(["ano", "mes", "id_vendedor"])
         self.assertEqual(mv.loc[(2026, 10, JAMILLE), "meta_faturamento"], 30000.0)
         self.assertTrue(mv.loc[(2026, 10, JAMILLE), "aprovada_no_painel"])
         self.assertFalse(mv.loc[(2026, 9, JAMILLE), "aprovada_no_painel"])  # set/26 continua da planilha
-        mp = _metas_produto(self.calc, self.calc.regras(), None)
+        mp = _metas_produto(self.calc, self.calc.regras(), {}, None)
         self.assertTrue(mp[(mp["id_vendedor"] == JAMILLE) & (mp["mes"] == 10)]["aprovada_no_painel"].all())
         with self.banco.conexao() as con:
             self.assertEqual(con.execute("SELECT estado, aprovada, salva_por_nome FROM metas_aprovadas").fetchall(),

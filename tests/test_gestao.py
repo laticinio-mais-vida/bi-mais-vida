@@ -1641,7 +1641,11 @@ class TestMigracao008(BaseBanco):
                                                "036_notificacoes_excluidas", "037_sugestao_ajustes",
                                                "038_credito_serasa", "039_chaves_api",
                                                "040_acesso_vendedores", "041_premiacoes_acesso",
-                                               "042_efetividade_area_varios_dias"])
+                                               "042_efetividade_area_varios_dias", "043_agenda_dia_util_do_mes",
+                                               "044_manejo", "045_crm", "046_credito_capas",
+                                               "047_limites_assistente", "048_agenda_atividade_pessoas",
+                                               "049_credito_capas_edicao",
+                                               "050_credito_avalistas", "052_remove_areas_faturamento", "053_sincronizacoes"])
         with self.banco.conexao() as con:
             campanhas = {n: (m, p) for n, m, p in con.execute("SELECT nome, metrica, parametros FROM campanhas")}
             dias = {a: list(d) for a, d in con.execute("SELECT id_area, dias FROM areas_atendimento")}
@@ -1693,7 +1697,11 @@ class TestMigracao013(BaseBanco):
                                                "036_notificacoes_excluidas", "037_sugestao_ajustes",
                                                "038_credito_serasa", "039_chaves_api",
                                                "040_acesso_vendedores", "041_premiacoes_acesso",
-                                               "042_efetividade_area_varios_dias"])
+                                               "042_efetividade_area_varios_dias", "043_agenda_dia_util_do_mes",
+                                               "044_manejo", "045_crm", "046_credito_capas",
+                                               "047_limites_assistente", "048_agenda_atividade_pessoas",
+                                               "049_credito_capas_edicao",
+                                               "050_credito_avalistas", "052_remove_areas_faturamento", "053_sincronizacoes"])
         with self.banco.conexao() as con:
             precos = {(c, v): p for c, v, p in con.execute("SELECT campanha, id_vendedor, base_precos FROM campanha_vendedores")}
             eventos = dict(con.execute("SELECT tipo, dados FROM gestao_eventos"))
@@ -1732,7 +1740,11 @@ class TestMigracao033(BaseBanco):
                                                "036_notificacoes_excluidas", "037_sugestao_ajustes",
                                                "038_credito_serasa", "039_chaves_api",
                                                "040_acesso_vendedores", "041_premiacoes_acesso",
-                                               "042_efetividade_area_varios_dias"])
+                                               "042_efetividade_area_varios_dias", "043_agenda_dia_util_do_mes",
+                                               "044_manejo", "045_crm", "046_credito_capas",
+                                               "047_limites_assistente", "048_agenda_atividade_pessoas",
+                                               "049_credito_capas_edicao",
+                                               "050_credito_avalistas", "052_remove_areas_faturamento", "053_sincronizacoes"])
         with self.banco.conexao() as con:
             premios = dict(con.execute("SELECT nome, premiacoes FROM campanhas"))
         unico = lambda sobre, premio="", valor=None: {"sobre": sobre, "faixas": [{"pct": 100, "premio": premio, "valor": valor}]}
@@ -1778,7 +1790,11 @@ class TestMigracao009(BaseBanco):
                                                "036_notificacoes_excluidas", "037_sugestao_ajustes",
                                                "038_credito_serasa", "039_chaves_api",
                                                "040_acesso_vendedores", "041_premiacoes_acesso",
-                                               "042_efetividade_area_varios_dias"])
+                                               "042_efetividade_area_varios_dias", "043_agenda_dia_util_do_mes",
+                                               "044_manejo", "045_crm", "046_credito_capas",
+                                               "047_limites_assistente", "048_agenda_atividade_pessoas",
+                                               "049_credito_capas_edicao",
+                                               "050_credito_avalistas", "052_remove_areas_faturamento", "053_sincronizacoes"])
         with self.banco.conexao() as con:
             linha = con.execute("SELECT tipo, regiao, arquivada, versao, alvo_tipo, rotulo FROM campanhas").fetchone()
             entrou, = con.execute("SELECT entrou_em IS NOT NULL FROM campanha_vendedores").fetchone()
@@ -1812,3 +1828,39 @@ class TestMigracao009(BaseBanco):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMigracao052(BaseBanco):
+    """bi/migracoes/052_remove_areas_faturamento.sql: o dia de faturamento das áreas (a 051) foi desfeito. A tabela sai
+    dos bancos em que a 051 chegou a ser aplicada, junto com o registro dela; nos outros a migração não faz nada."""
+
+    def migrar_ate_050(self):
+        from unittest import mock
+        from bi.banco import Banco
+        todas = Banco._arquivos_migracao()
+        with mock.patch.object(Banco, "_arquivos_migracao", staticmethod(lambda: [a for a in todas if a.stem < "051"])):
+            self.banco.migrar()
+
+    def depois_da_050(self):
+        with self.banco.conexao() as con:
+            tabela, = con.execute("SELECT to_regclass('areas_faturamento')").fetchone()
+            return tabela, [r[0] for r in con.execute("SELECT versao FROM migracoes WHERE versao > '051' OR "
+                                                       "versao LIKE '051%%' ORDER BY 1")]
+
+    def test_banco_em_que_a_051_foi_aplicada(self):
+        self.migrar_ate_050()
+        with self.banco.conexao() as con:
+            con.execute("CREATE TABLE areas_faturamento (id_area integer PRIMARY KEY, dias smallint[] NOT NULL, "
+                        "quinzenal date)")
+            con.execute("INSERT INTO areas_faturamento VALUES (170, '{1,4}', NULL), (168, '{3}', '2026-12-02')")
+            con.execute("INSERT INTO migracoes (versao) VALUES ('051_areas_faturamento')")
+            atendimento = con.execute("SELECT count(*) FROM areas_atendimento").fetchone()[0]
+        self.assertEqual(self.banco.migrar()[0], "052_remove_areas_faturamento")  # e as que vieram depois dela
+        self.assertEqual((self.depois_da_050()[0], self.depois_da_050()[1][0]), (None, "052_remove_areas_faturamento"))
+        self.assertEqual(self.contar("areas_atendimento"), atendimento)  # os dias de atendimento ficam
+
+    def test_banco_que_nunca_teve_a_051(self):
+        self.migrar_ate_050()
+        self.assertEqual(self.banco.migrar()[0], "052_remove_areas_faturamento")  # e as que vieram depois dela
+        self.assertEqual((self.depois_da_050()[0], self.depois_da_050()[1][0]), (None, "052_remove_areas_faturamento"))
+        self.assertEqual(self.banco.migrar(), [])

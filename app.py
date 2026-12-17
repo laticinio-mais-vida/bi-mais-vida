@@ -10,9 +10,11 @@ Uso:
 
 O painel fica em http://127.0.0.1:<porta>. Por padrão só aceita conexões desta máquina; com
 `endereco = 0.0.0.0` no config.ini, outros computadores da rede entram com login e senha.
-Com `modo = vps` em [publicacao], não lê o banco do ERP: recebe os dados do computador da empresa (bi/publicacao.py).
+Com `modo = vps` em [publicacao], não lê o banco do ERP: recebe os dados do computador da empresa (bi/publicacao.py)
+ou do coletor, que lê o ERP de produção e não tem painel (coletor.py, `modo = coletor`).
 Usuários, regras, conversas, o uso do Assistente, as campanhas da Gestão e a Agenda ficam no PostgreSQL de [postgres]
-(bi/banco.py), no PC e no VPS; as reanálises de crédito e as agendas do Google, só no do VPS.
+(bi/banco.py), no PC e no VPS; as reanálises de crédito, as listas do Manejo da Base e as agendas do Google, só no do
+VPS.
 Outro aplicativo lê a Gestão pela API pública (/api/v1, só leitura, com a chave da pessoa): docs/api_publica.md.
 """
 from __future__ import annotations
@@ -21,6 +23,7 @@ import argparse
 import configparser
 import datetime as dt
 import getpass
+import hashlib
 import json
 import logging
 import math
@@ -42,32 +45,45 @@ RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
 
 from bi.acesso import (COOKIE, EQUIPES, PAGINAS, ApiOcupada, LimiteApi, LimiteTentativas, Usuarios,  # noqa: E402
-                       eh_admin, escopo_vendedores, paginas_permitidas, premiacoes_permitidas, visoes_permitidas)
+                       eh_admin, escopo_vendedores, paginas_permitidas, premiacoes_permitidas,
+                       quadros_comissao_permitidos, visoes_permitidas)
 from bi.agenda import Agenda  # noqa: E402
 from bi.ajustes import AjustesVolume  # noqa: E402
 from bi.aprovacao import MetasAprovadas, MetasComAprovadas  # noqa: E402
-from bi.assistente import Assistente, ErroAssistente  # noqa: E402
+from bi.assistente import Assistente, ErroAssistente, TabelasExtras  # noqa: E402
 from bi.banco import Banco, BancoForaDoAr  # noqa: E402
 from bi.cache import Cache  # noqa: E402
 from bi.carteira import Carteira  # noqa: E402
 from bi.configuracao import VISOES, Configuracao  # noqa: E402
+from bi.avalista import Avalistas, ConfigAvalista  # noqa: E402
+from bi.capa_credito import CapasCredito  # noqa: E402
 from bi.credito import Credito  # noqa: E402
 from bi.conversas import Conversas, NaoEncontrada, id_valido  # noqa: E402
 from bi.devolucoes import Devolucoes  # noqa: E402
+from bi.formulas import COLUNAS as COLUNAS_FORMULAS, Formulas  # noqa: E402
+from bi.inadimplencia import Inadimplencia  # noqa: E402
 from bi.gestao import PRORROGAR, Gestao, SemDados  # noqa: E402
 from bi.google_agenda import GoogleAgenda  # noqa: E402
+from bi.manejo import ConfigManejo, Manejo  # noqa: E402
+from bi.crm import MAX_PLANILHA as MAX_PLANILHA_CUSTOS, ConfigCrm, Crm  # noqa: E402
+from bi.arquivos import EXCEL, TIPOS as TIPOS_ARQUIVO  # noqa: E402
 from bi.metas import Calculadora  # noqa: E402
+from bi.metas_clientes import ClientesDaMeta  # noqa: E402
 from bi.notificacoes import Notificacoes  # noqa: E402
 from bi.planilhas import PlanilhaMonitorada, ler_metas, ler_metas_produtos  # noqa: E402
 from bi.premiacoes import ConfigPremiacoes, Premiacoes  # noqa: E402
 from bi.premiacoes_pdf import TIPO as TIPO_PDF  # noqa: E402
 from bi.projecoes import NOME_EQUIPE, ConfigProjecoes, Projetor, SemVendedores  # noqa: E402
-from bi.publicacao import ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, gerar_chave  # noqa: E402
+from bi.publicacao import (ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, conferir_assinatura,  # noqa: E402
+                           gerar_chave)
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
+from bi.sincronizacao import MAX_SINAL, ROTA_SINAL, Sincronizacao  # noqa: E402
 from bi.sugestao import ConfigSugestao, Sugestao  # noqa: E402
+from bi.tabelas_cache import TabelasDoCache  # noqa: E402
+from bi.tabelas_painel import TabelasDoPainel  # noqa: E402
 from bi.tarefas import Tarefas  # noqa: E402
-from bi.uso import RegistroUso  # noqa: E402
+from bi.uso import LimitesAssistente, RegistroUso, da_pessoa, limites_do_ini  # noqa: E402
 
 log = logging.getLogger("bi")
 mimetypes.add_type("application/javascript", ".js")
@@ -78,15 +94,16 @@ CONEXAO_PERDIDA = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError
 # Página Gestão: quem tem a página lê; só o administrador lança e muda campanhas, objetivos e observações. O catálogo
 # (vendedores, produtos com a venda de 12 meses e o preço médio da empresa toda…) só serve aos formulários do
 # administrador: fica em ROTAS_ADMIN.
-ROTAS_GESTAO_LER = ("/api/gestao", "/api/gestao/desempenho", "/api/gestao/evolucao", "/api/gestao/vendedor",
-                    "/api/gestao/acao", "/api/gestao/catalogo", "/api/gestao/rascunho")
+ROTAS_GESTAO_LER = ("/api/gestao", "/api/gestao/desempenho", "/api/gestao/desempenho/clientes",
+                    "/api/gestao/evolucao", "/api/gestao/vendedor", "/api/gestao/acao", "/api/gestao/catalogo",
+                    "/api/gestao/rascunho")
 ROTAS_GESTAO_MUDAR = {"/api/gestao/acoes", "/api/gestao/acao/editar", "/api/gestao/acao/encerrar",
                       "/api/gestao/acao/prorrogar", "/api/gestao/acao/arquivar", "/api/gestao/acao/excluir",
                       "/api/gestao/objetivos", "/api/gestao/objetivo/editar", "/api/gestao/objetivo/excluir",
                       "/api/gestao/notas", "/api/gestao/nota/excluir", "/api/gestao/base"}
-# Agenda, no topo da página Gestão: quem tem a Gestão lê e muda só a própria agenda (bi/agenda.py filtra pelo
-# usuário) e as tarefas de que participa (bi/tarefas.py confere quem pode o quê). Por isso não entra em ROTAS_ADMIN,
-# como as rotas que mudam a Gestão.
+# Agenda, no topo da página Gestão: quem tem a Gestão lê e muda só as atividades que criou ou faz (bi/agenda.py filtra
+# pelo usuário e confere quem pode o quê) e as tarefas de que participa (bi/tarefas.py confere quem pode o quê). Por
+# isso não entra em ROTAS_ADMIN, como as rotas que mudam a Gestão.
 ROTAS_AGENDA_LER = ("/api/agenda", "/api/agenda/historico", "/api/agenda/pessoas", "/api/agenda/tarefa",
                     "/api/agenda/quadro", "/api/agenda/google")
 ROTAS_AGENDA_MUDAR = {"/api/agenda/atividades", "/api/agenda/atividade/editar", "/api/agenda/atividade/encerrar",
@@ -104,7 +121,9 @@ ROTAS_GOOGLE_LOGIN = ("/api/agenda/google/entrar", "/api/agenda/google/retorno")
 ROTAS_ADMIN = {"/api/config", "/api/config/padrao", "/api/calendario", "/api/atualizar",
                "/api/usuarios", "/api/usuarios/excluir", "/api/projecoes/config", "/api/sugestao/config",
                "/api/sugestao/aprovacao", "/api/sugestao/ajustes", "/api/premiacoes/config", "/api/assistente/config",
-               "/api/gestao/config", "/api/gestao/catalogo", "/api/credito/config", *ROTAS_GESTAO_MUDAR}
+               "/api/gestao/config", "/api/gestao/catalogo", "/api/credito/config", "/api/manejo/config",
+               "/api/manejo/veredito", "/api/crm/config", "/api/crm/custos/importar", "/api/sincronizacao/pedir",
+               *ROTAS_GESTAO_MUDAR}
 # API pública da Gestão (docs/api_publica.md): só leitura, para o servidor de outro aplicativo. Entra só com a chave que
 # /api/v1/entrar devolve (Authorization: Bearer), nunca com o cookie; as rotas do site não aceitam a chave.
 PREFIXO_API = "/api/v1/"
@@ -130,6 +149,9 @@ class Aplicacao:
     def __init__(self, ini: configparser.ConfigParser):
         self.ini = ini
         self.modo = ini.get("publicacao", "modo", fallback="local").strip().lower()
+        if self.modo == "coletor":  # o config.ini é o do coletor, que não tem painel (bi/coletor.py)
+            raise SystemExit("[publicacao] modo = coletor no config.ini: este é o config do coletor, que lê o ERP e "
+                             "manda ao site sem o painel. Rode: python coletor.py")
         if self.modo not in ("local", "vps"):
             raise SystemExit(f"[publicacao] modo = {self.modo!r} no config.ini: use local ou vps")
         self.vps = self.modo == "vps"
@@ -162,10 +184,23 @@ class Aplicacao:
         # regras do crédito (o prazo mínimo entre reanálises e a validade do Serasa) são do administrador.
         self.config_credito = ConfigCredito(self.banco)
         self.serasa = DadosSerasa(self.banco, self.credito, self.vps, self.config_credito)
-        self.reanalises = Reanalises(self.banco, self.credito, self.vps, config=self.config_credito, serasa=self.serasa)
+        # As capas de análise de crédito (cadastro novo ou reanálise), também só no site. Ligadas às reanálises nos
+        # dois sentidos: a página do cliente mostra as capas, e a capa de reanálise respeita o prazo mínimo.
+        self.capas = CapasCredito(self.banco, self.credito, self.serasa, self.vps)
+        self.reanalises = Reanalises(self.banco, self.credito, self.vps, config=self.config_credito, serasa=self.serasa,
+                                     capas=self.capas)
+        self.capas.reanalises = self.reanalises
+        # Os contratos de avalista (botão "Avalista" da página de crédito), também só no site; os dados da Mais Vida
+        # que saem neles são do administrador (tabela regras).
+        self.avalistas = Avalistas(self.banco, self.credito, ConfigAvalista(self.banco), self.vps)
         self.conversas = Conversas(self.banco)
+        # Os limites do Assistente (gasto total; perguntas e gasto de cada pessoa) são do administrador, na tabela
+        # regras; até ele salvar, valem os de [ia] no config.ini.
         self.assistente = Assistente(ini, self.calc, self.projetor._nomes_vendedores, RegistroUso(self.banco),
-                                     conversas=self.conversas, reanalises=self.reanalises)
+                                     conversas=self.conversas, reanalises=self.reanalises,
+                                     limites=LimitesAssistente(self.banco, limites_do_ini(ini)))
+        # As regras de cada página em texto (o começo de cada módulo de cálculo), para o Assistente explicar as contas.
+        self.formulas = Formulas()
         self.gestao = Gestao(self.banco, self.calc, self.assistente)
         # Na página Metas, a meta de venda do dia (a expectativa diária da Gestão) no lugar do "necessário por dia útil"
         self.calc.expectativa = self.gestao.expectativa_do_dia
@@ -178,6 +213,25 @@ class Aplicacao:
         self.premiacoes = Premiacoes(self.calc, self.config_premiacoes, self.projetor._nomes_vendedores)
         # Página Devoluções e o Parecer de Devoluções em PDF: só leem o cache (sem regras próprias no banco).
         self.devolucoes = Devolucoes(self.calc, self.projetor._nomes_vendedores)
+        # Página Inadimplência: as parcelas em atraso, parcela a parcela. Também só lê o cache.
+        self.inadimplencia = Inadimplencia(self.calc, self.projetor._nomes_vendedores)
+        # Manejo da Base: as listas do mês, as justificativas e os vereditos ficam só no banco do site (no PC, a página
+        # avisa e nada é montado). As regras (a campanha ligada, os dias, o prazo e a central) são do administrador.
+        self.config_manejo = ConfigManejo(self.banco)
+        self.manejo = Manejo(self.banco, self.calc, self.config_manejo, self.projetor._nomes_vendedores, self.vps)
+        # O que o Assistente lê do banco do painel (tarefas, crédito, manejo, usuários...), com o corte de cada página.
+        self.tabelas_painel = TabelasDoPainel(self.banco, self.credito, self.usuarios, self.manejo)
+        # As tabelas do cache do ERP que ficam fora do recorte do Assistente (brindes, pedidos um a um, parcelas, comissão...),
+        # também com o corte de cada página; a de promotor usa a ligação promotor → vendedor de Premiações › Configurar.
+        self.tabelas_cache = TabelasDoCache(self.calc, lambda: {
+            x["promotor"]: x["vendedor"] for x in self.config_premiacoes.atual()["comissao"]["promotores"]})
+        # CRM: a nota de 0 a 100 de cada cliente (aderência, pontualidade, mix e rentabilidade), calculada do cache. As
+        # regras, o mix ideal de cada segmento e os custos industriais são do administrador (tabela regras).
+        self.config_crm = ConfigCrm(self.banco)
+        self.crm = Crm(self.calc, self.config_crm, self.projetor._nomes_vendedores)
+        # As listas de clientes dos cards da página Metas (não atendidos e fora do mix ideal do CRM).
+        self.metas_clientes = ClientesDaMeta(self.calc, self.config_crm, self.projetor._nomes_vendedores)
+        self.gestao.listas_clientes = self.metas_clientes  # as mesmas listas no painel de desempenho
         # O Google Agenda de cada pessoa (só leitura, onde [google] tem a chave: no site): aparece na agenda e ocupa
         # horários das tarefas e atividades.
         self.google = GoogleAgenda(self.banco, ini)
@@ -195,6 +249,8 @@ class Aplicacao:
         self.envio = None if self.vps else Envio(ini, self.cache, planilhas)
         self.recebimento = (Recebimento(ini, self.cache, {"metas": self.metas, "metas_produtos": self.metas_produtos})
                             if self.vps else None)
+        # Página Sincronização: o sinal do coletor, o pedido de uma leitura na hora e o histórico (só no site).
+        self.sincronizacao = Sincronizacao(self.banco, self.cache, self.vps)
         self._ultima_verificacao = 0.0
 
     def vigiar_em_segundo_plano(self) -> None:
@@ -214,6 +270,29 @@ class Aplicacao:
                 time.sleep(30)
 
         threading.Thread(target=laco, name="vigia", daemon=True).start()
+
+    def depois_de_receber(self, tamanho: int | None = None) -> None:
+        """No site, logo depois de trocar o cache pelo que chegou do coletor ou do computador da empresa: registra a
+        sincronização (página Sincronização) e atualiza as listas do Manejo da Base com os dados novos. Em outra thread
+        e sem deixar erro escapar: o recebimento dos dados não pode esperar nem depender do banco (se falhar aqui, a
+        lista é atualizada na próxima leitura da página)."""
+        info = dict(self.cache.info)
+
+        def atualizar():
+            try:
+                self.sincronizacao.recebido(info, tamanho)
+            except BancoForaDoAr as e:
+                log.warning("sincronização: banco fora do ar; esta chegada dos dados fica fora do histórico (%s)", e)
+            except Exception:
+                log.exception("sincronização: falha ao registrar a chegada dos dados")
+            try:
+                self.manejo.sincronizar()
+            except BancoForaDoAr as e:
+                log.warning("manejo: banco fora do ar; a lista fica para a próxima leitura da página (%s)", e)
+            except Exception:
+                log.exception("manejo: falha ao atualizar a lista depois de receber os dados")
+
+        threading.Thread(target=atualizar, name="manejo", daemon=True).start()
 
     def recebido_em(self) -> str | None:
         try:
@@ -245,6 +324,7 @@ class Aplicacao:
             "data_ref": self.cache.info.get("data_ref"),
             "extraido_em": self.cache.info.get("extraido_em"),
             "banco_copia": self.cache.info.get("banco_copia"),
+            "origem": self.cache.info.get("origem"),  # "coletor": o ERP foi lido direto, e não de uma cópia
             "recebido_em": self.recebido_em() if self.vps else None,
             "envio": self.envio.estado if self.envio and self.envio.ativo else None,
             "avisos": self.calc.avisos() if self.cache.pronto() else [],
@@ -445,8 +525,28 @@ class Manipulador(BaseHTTPRequestHandler):
         return self.app.projetor.catalogo()
 
     def _config_assistente(self) -> dict:
-        """Configuração da página Assistente: o uso dos últimos 30 dias."""
-        return {"uso": self.app.assistente.uso(), "data_ref": self.app.cache.info.get("data_ref")}
+        """Configuração da página Assistente: o uso dos últimos 30 dias e os limites, com as pessoas que usam a página
+        (ativas e com o Assistente no acesso), o uso de hoje e do mês de cada uma e o limite que vale para ela."""
+        a = self.app.assistente
+        cfg = a.limites.atual()
+        uso = a.registro.por_pessoa()
+        zero = {"perguntas_dia": 0, "custo_dia": 0.0, "perguntas_mes": 0, "custo_mes": 0.0}
+        pessoas = []
+        for u in self.app.usuarios.listar():
+            if not u["ativo"] or "assistente" not in paginas_permitidas(u):
+                continue
+            vale, proprio = da_pessoa(cfg, u)
+            pessoas.append({"id": u["id"], "login": u["login"], "nome": u["nome"], "papel": u["papel"],
+                            "uso": uso.get(u["id"], zero), "limite": vale, "proprio": proprio})
+        return {"uso": a.uso(), "limites": {"config": cfg, "padrao_ini": a.limites.padrao, "ultima": a.limites.ultima()},
+                "pessoas": pessoas, "data_ref": self.app.cache.info.get("data_ref")}
+
+    def _salvar_config_assistente(self, usuario: dict, corpo: dict):
+        """Os limites do Assistente: valem na próxima pergunta de cada pessoa."""
+        cfg = self.app.assistente.limites.salvar(corpo.get("config") or {}, usuario)
+        log.info("%s salvou os limites do Assistente: total %s/dia e %s/mês, padrão %s, %d com limite próprio",
+                 usuario["login"], cfg["total_dia"], cfg["total_mes"], cfg["padrao"], len(cfg["usuarios"]))
+        return self._json({"ok": True, **self._config_assistente()})
 
     def _config_gestao(self) -> dict:
         """Configuração da página Gestão: os dias de atendimento das áreas comerciais (efetividade)."""
@@ -495,6 +595,10 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(gestao.quadro(usuario, escopo, q.get("regiao")))
         if caminho == "/api/gestao/desempenho":  # o painel de desempenho; periodo: ultimo_dia, semana ou hoje
             return self._json(gestao.desempenho(usuario, escopo, q.get("regiao"), q.get("periodo")))
+        if caminho == "/api/gestao/desempenho/clientes":  # a lista de clientes de uma linha do painel; lista:
+            # positivacao, atendimentos, mussarela ou outras; vendedor: um da equipe (vazio = a equipe toda)
+            return self._json(gestao.desempenho_clientes(usuario, escopo, q.get("regiao"), q.get("periodo"),
+                                                         q.get("lista"), q.get("vendedor")))
         if caminho == "/api/gestao/evolucao":  # a evolução mensal do painel; vendedor: um só (vazio = a equipe)
             return self._json(gestao.evolucao(usuario, escopo, q.get("regiao"), q.get("vendedor")))
         if caminho == "/api/gestao/vendedor":  # o histórico interno de um vendedor
@@ -574,7 +678,9 @@ class Manipulador(BaseHTTPRequestHandler):
             return
         if caminho == "/api/credito/serasa/excluir":  # quem enviou ou um administrador (bi/serasa.py)
             corpo = self._corpo_json()
-            r = self.app.serasa.excluir(usuario, corpo.get("id"))
+            if corpo.get("cliente") not in (None, ""):  # a lista que volta é a do cliente da página
+                self.app.credito.conferir_cliente(corpo.get("cliente"), self._ids(usuario))
+            r = self.app.serasa.excluir(usuario, corpo.get("id"), corpo.get("cliente"))
             log.info("%s excluiu os dados do Serasa %s", usuario["login"], corpo.get("id"))
             return self._json({"ok": True, **r})
         tamanho = int(self.headers.get("Content-Length") or 0)
@@ -589,11 +695,145 @@ class Manipulador(BaseHTTPRequestHandler):
             log.info("%s enviou os dados do Serasa %s (cliente %s)", usuario["login"], r["id"], q.get("cliente"))
         return self._json({"ok": True, **r})
 
+    def _mudar_capa(self, usuario: dict, caminho: str):
+        """A capa de análise de crédito (bi/capa_credito.py), para quem tem a página de crédito: enviar o PDF do Serasa
+        de um cadastro novo (o corpo é o PDF; na reanálise, vale o envio do Serasa do cliente), calcular a capa sem
+        gravar, registrar ou excluir (quem registrou ou um administrador)."""
+        if not self._pode_credito(usuario):
+            return
+        ids = self._ids(usuario)
+        if caminho == "/api/credito/capa/serasa":
+            tamanho = int(self.headers.get("Content-Length") or 0)
+            if tamanho > MAX_PDF_SERASA:
+                raise ValueError(f"o arquivo passou de {MAX_PDF_SERASA // (1024 * 1024)} MB")
+            conteudo = self.rfile.read(tamanho) if tamanho else b""
+            r = self.app.capas.enviar_serasa(usuario, conteudo, ids)
+            if not r["ja_existia"]:
+                log.info("%s enviou o Serasa %s de um cadastro novo (capa)", usuario["login"], r["serasa"]["id"])
+            return self._json({"ok": True, **r})
+        corpo = self._corpo_json()
+        if caminho == "/api/credito/capa/calcular":  # com "editar": a capa registrada que está sendo editada
+            if corpo.get("editar") not in (None, ""):
+                return self._json(self.app.capas.analisar_edicao(corpo, usuario, ids))
+            return self._json(self.app.capas.analisar(corpo, usuario, ids))
+        if caminho == "/api/credito/capa/editar":  # quem registrou ou um administrador (bi/capa_credito.py)
+            r = self.app.capas.editar(usuario, corpo, ids)
+            if not r["ja_existia"]:
+                log.info("%s editou a capa de análise de crédito %s (versão nova %s)", usuario["login"], corpo.get("id"),
+                         r["id"])
+            return self._json({"ok": True, **r})
+        if caminho == "/api/credito/capa/excluir":
+            r = self.app.capas.excluir(usuario, corpo.get("id"), ids)
+            log.info("%s excluiu a capa de análise de crédito %s", usuario["login"], corpo.get("id"))
+            return self._json({"ok": True, **r})
+        r = self.app.capas.registrar(usuario, corpo, ids)
+        if not r["ja_existia"]:
+            log.info("%s registrou a capa de análise de crédito %s (%s)", usuario["login"], r["id"],
+                     corpo.get("tipo") or "cadastro")
+        return self._json({"ok": True, **r})
+
+    def _mudar_avalista(self, usuario: dict, caminho: str, corpo: dict):
+        """Os contratos de avalista (bi/avalista.py), para quem tem a página de crédito: conferir o que falta sem
+        gravar, salvar (novo, ou por cima de um que existe: quem fez ou um administrador), excluir (idem) e gravar os
+        dados da Mais Vida (só o administrador)."""
+        if not self._pode_credito(usuario):
+            return
+        avalistas = self.app.avalistas
+        if caminho == "/api/credito/avalista/conferir":
+            return self._json(avalistas.conferir(corpo))
+        if caminho == "/api/credito/avalista/fornecedor":
+            r = avalistas.salvar_fornecedor(usuario, corpo.get("fornecedor"))
+            log.info("%s salvou os dados da Mais Vida do contrato de avalista", usuario["login"])
+            return self._json({"ok": True, **r})
+        if caminho == "/api/credito/avalista/excluir":
+            r = avalistas.excluir(usuario, corpo.get("id"))
+            log.info("%s excluiu o contrato de avalista %s", usuario["login"], corpo.get("id"))
+            return self._json({"ok": True, **r})
+        r = avalistas.salvar(usuario, corpo, self._ids(usuario))
+        if not r["ja_existia"]:
+            log.info("%s %s o contrato de avalista %s (%s)", usuario["login"],
+                     "editou" if corpo.get("id") not in (None, "") else "fez", r["id"], r["contrato"]["tipo"])
+        return self._json({"ok": True, **r})
+
+    def _pode_manejo(self, usuario: dict) -> bool:
+        if "manejo" in paginas_permitidas(usuario):
+            return True
+        self._erro("seu acesso não inclui a página Manejo da Base", HTTPStatus.FORBIDDEN)
+        return False
+
+    def _mudar_manejo(self, usuario: dict, caminho: str, corpo: dict):
+        """Manejo da Base: a resposta de quem pode justificar ou o veredito do administrador, para um ou vários
+        clientes. A resposta traz quantos foram gravados, os recusados (com o motivo) e a lista do mês como ficou."""
+        if not self._pode_manejo(usuario):
+            return
+        ids = self._ids(usuario)  # os clientes dos vendedores do acesso (o administrador: todos)
+        if caminho == "/api/manejo/veredito":  # só o administrador (ROTAS_ADMIN)
+            r, oque = self.app.manejo.veredito(usuario, corpo), "deu o veredito"
+        else:
+            r, oque = self.app.manejo.justificar(usuario, ids, corpo), "justificou"
+        if r["gravados"]:
+            log.info("%s %s (%s) no Manejo da Base: %s cliente(s)%s", usuario["login"], oque, corpo.get("decisao"),
+                     r["gravados"], f", {len(r['recusados'])} recusado(s)" if r["recusados"] else "")
+        return self._json({"ok": True, **r, **self.app.manejo.listar(usuario, ids, corpo.get("mes"))})
+
+    def _config_manejo(self) -> dict:
+        """Manejo da Base › Configurar: as regras, os vendedores da campanha e, para "Quem justifica", os
+        visualizadores com os vendedores do acesso de cada um já resolvidos (None = todos), para a tela avisar do
+        vendedor da campanha que ficou sem ninguém para justificar."""
+        v = self._visualizadores()
+        acesso = {}
+        if self.app.cache.pronto():
+            for u in v["usuarios"]:
+                ids = self._ids(u)
+                acesso[u["login"]] = None if ids is None else sorted(ids)
+        return {**self.app.manejo.config_dados(), "usuarios": v["usuarios"], "nomes": v["nomes"],
+                "vendedores_do_acesso": acesso}
+
+    def _salvar_config_manejo(self, eu: dict, corpo: dict):
+        """Configuração da página Manejo da Base: as regras (config) e, em "usuarios", quem vê a página e quem pode
+        justificar (os vendedores de cada pessoa ficam em Usuários). As duas partes vão numa transação só: ou grava
+        tudo, ou nada. Sem config, as regras ficam como estão (não grava uma versão nova)."""
+        config, acessos = corpo.get("config"), corpo.get("usuarios")
+        regras = self.app.config_manejo
+        if config:
+            regras.validar(config)  # antes de abrir a transação
+        versao = None
+        with self.app.banco.conexao() as con:
+            if acessos:
+                self.app.usuarios.definir_manejo(acessos, con)
+            if config:
+                versao = regras.gravar(config, eu, con)
+        if versao:
+            regras.usar(*versao)
+            log.info("%s salvou as regras do Manejo da Base (versão %s): %s", eu["login"], versao[0], versao[1])
+            try:  # a campanha ligada ou uma regra trocada já vale para a lista (se falhar, vale na próxima leitura)
+                self.app.manejo.sincronizar()
+            except Exception:
+                log.exception("manejo: falha ao atualizar a lista depois de salvar as regras")
+        if acessos:
+            log.info("%s alterou quem justifica no Manejo da Base: %s", eu["login"], ", ".join(acessos))
+        return self._json({"ok": True, **self._config_manejo()})
+
     def _pode_assistente(self, usuario: dict) -> bool:
         if "assistente" in paginas_permitidas(usuario):
             return True
         self._erro("seu acesso não inclui o Assistente", HTTPStatus.FORBIDDEN)
         return False
+
+    def _extras_do_assistente(self, usuario: dict) -> TabelasExtras:
+        """As tabelas montadas na hora para quem pergunta (ou baixa um arquivo): as fórmulas do painel, só das páginas
+        do acesso dela e, nas Premiações, só das abas e dos quadros de supervisor dela; as tabelas do banco do painel
+        que ela pode ver; e as do cache que ficam fora do recorte (brindes, pedidos um a um, parcelas, comissão... a de
+        comissão, só com os três quadros da aba Comissão)."""
+        paginas, (abas, supervisores) = paginas_permitidas(usuario), premiacoes_permitidas(usuario)
+        # As tabelas do banco do painel, cada uma com o corte da página de onde vem (bi/tabelas_painel.py).
+        tabelas, negadas = self.app.tabelas_painel.extras(usuario, paginas, lambda: self._ids(usuario))
+        # As tabelas do cache que não ficam no recorte (bi/tabelas_cache.py), com o mesmo corte das páginas.
+        do_cache, negadas_cache = self.app.tabelas_cache.extras(usuario, paginas, abas, lambda: self._ids(usuario),
+                                                                quadros_comissao_permitidos(usuario))
+        return TabelasExtras({"formulas": (COLUNAS_FORMULAS,
+                                           lambda: self.app.formulas.linhas(paginas, abas, supervisores)),
+                              **tabelas, **do_cache}, {**negadas, **negadas_cache})
 
     def _perguntar(self, usuario: dict, corpo: dict):
         """Uma pergunta ao Assistente, {conversa, pergunta} (espera a resposta inteira: costuma levar de 10 s a
@@ -610,7 +850,8 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(self.app.assistente.perguntar(usuario, corpo.get("conversa"), corpo.get("pergunta"),
                                                             vendedores, equipes, gestao,
                                                             "credito" in paginas_permitidas(usuario), agenda=agenda,
-                                                            sugestao=sugestao))
+                                                            sugestao=sugestao,
+                                                            extras=self._extras_do_assistente(usuario)))
         except ErroAssistente as e:
             log.warning("Assistente (%s): %s", usuario["login"], e)
             return self._erro(str(e), e.status)
@@ -652,7 +893,8 @@ class Manipulador(BaseHTTPRequestHandler):
         vendedores, equipes = escopo_vendedores(usuario)
         try:
             conteudo, nome, tipo = self.app.assistente.arquivo(usuario, arquivo, texto, vendedores, equipes,
-                                                               "credito" in paginas_permitidas(usuario))
+                                                               "credito" in paginas_permitidas(usuario),
+                                                               extras=self._extras_do_assistente(usuario))
         except ErroAssistente as e:
             log.warning("arquivo do Assistente (%s): %s", usuario["login"], e)
             return self._erro(str(e), e.status)
@@ -729,16 +971,35 @@ class Manipulador(BaseHTTPRequestHandler):
         return self._json({"ok": True, **self._config_projecoes()})
 
     def _receber(self):
-        """VPS: pacote com o cache e as planilhas, assinado pelo computador da empresa (sem login)."""
+        """VPS: pacote com o cache e as planilhas, assinado pelo coletor ou pelo computador da empresa (sem login)."""
         if not self.app.recebimento:
             return self._erro("rota desconhecida", HTTPStatus.NOT_FOUND)
+        tamanho = int(self.headers.get("Content-Length") or 0)
         try:
-            r = self.app.recebimento.receber(self.rfile, int(self.headers.get("Content-Length") or 0),
-                                             self.headers.get("X-BI-Data"), self.headers.get("X-BI-Assinatura"))
+            r = self.app.recebimento.receber(self.rfile, tamanho, self.headers.get("X-BI-Data"),
+                                             self.headers.get("X-BI-Assinatura"))
         except Recusado as e:
             log.warning("pacote recusado de %s: %s", self._ip(), e)
             return self._erro(str(e), HTTPStatus.FORBIDDEN)
+        self.app.depois_de_receber(tamanho)  # o cache já foi trocado: o que depende dos dados novos roda à parte
         return self._json(r)
+
+    def _sinal(self):
+        """VPS: o sinal do coletor (bi/sincronizacao.py), assinado com a chave do envio dos dados (sem login). A
+        resposta diz se há um pedido de "Sincronizar agora" esperando."""
+        if not self.app.recebimento:
+            return self._erro("rota desconhecida", HTTPStatus.NOT_FOUND)
+        tamanho = int(self.headers.get("Content-Length") or 0)
+        if not 0 < tamanho <= MAX_SINAL:
+            return self._erro("sinal vazio ou grande demais")
+        corpo = self.rfile.read(tamanho)
+        try:
+            conferir_assinatura(self.app.recebimento.chave, self.headers.get("X-BI-Data"),
+                                self.headers.get("X-BI-Assinatura"), hashlib.sha256(corpo).hexdigest())
+        except Recusado as e:
+            log.warning("sinal recusado de %s: %s", self._ip(), e)
+            return self._erro(str(e), HTTPStatus.FORBIDDEN)
+        return self._json(self.app.sincronizacao.sinal(json.loads(corpo)))
 
     def _pagina(self, caminho: str):
         """index.html para quem está conectado, login.html para os outros. Com o banco fora do ar, a tela de login
@@ -813,7 +1074,9 @@ class Manipulador(BaseHTTPRequestHandler):
             log.info("%s excluiu a atividade %s da agenda", usuario["login"], id_)
             return self._json({"ok": True})
         if caminho == "/api/agenda/concluir":
-            return self._json({"ok": True, "item": agenda.concluir(eu, id_, corpo.get("dia"), corpo.get("feedback"))})
+            # pessoa: o dia de outra pessoa que faz a atividade (só quem criou marca); sem ela, o de quem pede
+            return self._json({"ok": True, "item": agenda.concluir(eu, id_, corpo.get("dia"), corpo.get("feedback"),
+                                                                    corpo.get("pessoa"))})
         if caminho == "/api/agenda/proposta":  # o botão de uma proposta do Assistente (criar, editar, concluir…)
             proposta = self.app.conversas.proposta_agenda(eu, id_)
             if proposta is None:
@@ -823,7 +1086,7 @@ class Manipulador(BaseHTTPRequestHandler):
                 log.info("%s aplicou na agenda uma proposta do Assistente (%s, atividade %s)", usuario["login"],
                          r["acao"], r["atividade"])
             return self._json({"ok": True, **r})
-        agenda.desfazer(eu, id_, corpo.get("dia"))  # /api/agenda/desfazer
+        agenda.desfazer(eu, id_, corpo.get("dia"), corpo.get("pessoa"))  # /api/agenda/desfazer
         return self._json({"ok": True})
 
     def _mudar_tarefa(self, usuario: dict, caminho: str, corpo: dict):
@@ -1077,6 +1340,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 opcoes["visoes"] = [v for v in opcoes["visoes"] if v["id"] in permitidas]
                 return self._json(opcoes)
             lista = lambda k: [int(x) for x in q[k].split(",") if x.strip()] if q.get(k) else None  # noqa: E731
+            meses_q = lambda: [tuple(int(p) for p in m.split("-"))  # noqa: E731
+                               for m in (q.get("meses") or "").split(",") if m.strip()]
             if url.path == "/api/visao":
                 if "metas" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página de Metas", HTTPStatus.FORBIDDEN)
@@ -1084,8 +1349,19 @@ class Manipulador(BaseHTTPRequestHandler):
                 if visao not in self._visoes_do_acesso(usuario):
                     return self._erro("seu acesso não inclui esta visão", HTTPStatus.FORBIDDEN)
                 # meses=2026-09,2026-10 (vários meses somados); vendedores=12,15 (vazio = todos do acesso)
-                meses = [tuple(int(p) for p in m.split("-")) for m in (q.get("meses") or "").split(",") if m.strip()]
-                return self._json(self.app.calc.visao(visao, meses, lista("vendedores"), self._ids(usuario)))
+                return self._json(self.app.calc.visao(visao, meses_q(), lista("vendedores"), self._ids(usuario)))
+            if url.path == "/api/metas/clientes":
+                # As janelas dos cards das abas Metas ES, BA e Edir: lista=nao_atendidos ou mix, com os filtros da página.
+                if "metas" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página de Metas", HTTPStatus.FORBIDDEN)
+                visao = q.get("visao", "es")
+                if visao not in self._visoes_do_acesso(usuario):
+                    return self._erro("seu acesso não inclui esta visão", HTTPStatus.FORBIDDEN)
+                listas = {"nao_atendidos": self.app.metas_clientes.nao_atendidos,
+                          "mix": self.app.metas_clientes.fora_do_mix}
+                if q.get("lista") not in listas:
+                    return self._erro("lista desconhecida")
+                return self._json(listas[q["lista"]](visao, meses_q(), lista("vendedores"), self._ids(usuario)))
             if url.path == "/api/projecoes":
                 if "projecoes" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página de Projeções", HTTPStatus.FORBIDDEN)
@@ -1098,25 +1374,35 @@ class Manipulador(BaseHTTPRequestHandler):
             if url.path == "/api/sugestao":
                 if "sugestao" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Sugestão de Metas", HTTPStatus.FORBIDDEN)
-                # estado=BA&mes=2026-11 (o mês da meta; o base é o anterior)&vendedor=98&area=170 (vazios = todos)
-                return self._json(self.app.sugestao.calcular(q.get("estado"), q.get("mes"), q.get("vendedor"),
+                # estado=BA&mes=2026-11 (o mês da meta; o base é o anterior)&vendedores=98,113&area=170 (vazios =
+                # todos; vendedor=98, o nome antigo, ainda vale)
+                return self._json(self.app.sugestao.calcular(q.get("estado"), q.get("mes"),
+                                                             q.get("vendedores") or q.get("vendedor"),
                                                              q.get("area"), *escopo_vendedores(usuario),
                                                              admin=eh_admin(usuario)))
             if url.path == "/api/sugestao/config":
                 return self._json(self.app.sugestao.config_dados(q.get("mes")))
             if url.path == "/api/sugestao/aprovacao":  # estado=BA&mes=2026-11
                 return self._json(self.app.sugestao.aprovacao(q.get("estado"), q.get("mes")))
-            if url.path in ("/api/premiacoes", "/api/premiacoes/pdf"):
+            if url.path in ("/api/premiacoes", "/api/premiacoes/pdf", "/api/premiacoes/excel"):
                 if "premiacoes" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Premiações", HTTPStatus.FORBIDDEN)
                 # aba=vendedores|supervisores|comissao (vazio = a primeira do acesso)&mes=2026-10 (vazio = o mês dos
-                # dados). As abas e os supervisores da pessoa vêm da configuração da página; os vendedores, de Usuários.
+                # dados). As abas, os supervisores e os quadros da Comissão da pessoa vêm da configuração da página; os
+                # vendedores, de Usuários. Na Comissão, os filtros vendedor=124,141 e rota=166,sem (um ou vários de cada;
+                # a rota é a área do cliente, "sem" = sem área), também no PDF e no Excel.
                 acesso = (q.get("aba"), q.get("mes"), *escopo_vendedores(usuario), *premiacoes_permitidas(usuario))
+                filtros = {"vendedor": q.get("vendedor"), "rota": q.get("rota"),
+                           "quadros": quadros_comissao_permitidos(usuario)}
                 if url.path == "/api/premiacoes/pdf":  # a tabela da aba em PDF, montada agora com o acesso de quem baixa
-                    conteudo, nome = self.app.premiacoes.pdf(*acesso)
+                    conteudo, nome = self.app.premiacoes.pdf(*acesso, **filtros)
                     log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                     return self._baixavel(conteudo, TIPO_PDF, nome)
-                return self._json(self.app.premiacoes.calcular(*acesso))
+                if url.path == "/api/premiacoes/excel":  # a aba Comissão em Excel, também com o acesso de quem baixa
+                    conteudo, nome = self.app.premiacoes.excel(*acesso, **filtros)
+                    log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                    return self._baixavel(conteudo, TIPOS_ARQUIVO[EXCEL][1], nome)
+                return self._json(self.app.premiacoes.calcular(*acesso, **filtros))
             if url.path == "/api/premiacoes/config":
                 return self._json({**self.app.premiacoes.config_dados(q.get("mes")), **self._acesso_premiacoes()})
             if url.path in ("/api/devolucoes", "/api/devolucoes/parecer"):
@@ -1133,8 +1419,20 @@ class Manipulador(BaseHTTPRequestHandler):
                 # Resumo, o mês dos dados, todas as regiões e todos os vendedores)
                 return self._json(self.app.devolucoes.calcular(q.get("aba"), q.get("mes"), q.get("regiao"),
                                                                lista("vendedores"), permitidos, equipes))
+            if url.path == "/api/sincronizacao":
+                if "sincronizacao" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página Sincronização", HTTPStatus.FORBIDDEN)
+                return self._json(self.app.sincronizacao.situacao(usuario))
+            if url.path == "/api/inadimplencia":
+                if "inadimplencia" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)
+                permitidos, equipes = escopo_vendedores(usuario)
+                # aba=geral|cobranca|vendedores|pagamento&regiao=BA|ES|TERC&supervisor=3&vendedores=98,141 (vazios = a
+                # Visão geral, todas as regiões, todos os supervisores e todos os vendedores do acesso)
+                return self._json(self.app.inadimplencia.calcular(q.get("aba"), q.get("regiao"), q.get("supervisor"),
+                                                                  lista("vendedores"), permitidos, equipes))
             if url.path in ("/api/credito", "/api/credito/busca", "/api/credito/analise", "/api/credito/reanalises",
-                            "/api/credito/serasa"):
+                            "/api/credito/serasa", "/api/credito/rentabilidade"):
                 if not self._pode_credito(usuario):
                     return
                 # Os vendedores do acesso: a busca só acha os clientes deles, os títulos são só deles, e cliente de
@@ -1150,7 +1448,13 @@ class Manipulador(BaseHTTPRequestHandler):
                 if url.path == "/api/credito/serasa":  # cliente=12: o último envio do Serasa e os anteriores
                     self.app.credito.conferir_cliente(q.get("cliente"), ids)
                     return self._json(self.app.serasa.listar(q.get("cliente"), usuario))
-                # clientes=12,15 (os limites somam); ordem=valor&sentido=desc ordena a tabela de títulos
+                if url.path == "/api/credito/rentabilidade":  # clientes=12,15: o lucro bruto com as contas do CRM
+                    clientes = lista("clientes") or []
+                    for c in clientes:
+                        self.app.credito.conferir_cliente(c, ids)
+                    return self._json(self.app.crm.rentabilidade(clientes))
+                # clientes=12,15 (os limites somam); ordem=valor,cliente&sentido=desc,asc ordena a tabela de títulos
+                # (a primeira coluna manda, as outras desempatam)
                 inteiro = lambda k: int(q[k]) if q.get(k, "").strip() else None  # noqa: E731
                 d = self.app.credito.calcular(lista("clientes"), inteiro("mes"), inteiro("ano"), inteiro("vendedor"),
                                               permitidos=ids, ordem=q.get("ordem") or None,
@@ -1162,6 +1466,46 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json(d)
             if url.path == "/api/credito/config":  # as regras do crédito (só o administrador)
                 return self._json({"config": self.app.config_credito.atual(), "ativo": self.app.vps})
+            if url.path == "/api/credito/capas":  # as capas de análise de crédito e o que o formulário usa
+                if not self._pode_credito(usuario):
+                    return
+                # busca=texto: o nome do cliente, a razão social, o CNPJ ou o código; id=12: só essa capa
+                return self._json(self.app.capas.listar(usuario, self._ids(usuario), q.get("busca"), q.get("id")))
+            if url.path in ("/api/credito/avalistas", "/api/credito/avalista/cliente", "/api/credito/avalista/pdf"):
+                if not self._pode_credito(usuario):
+                    return
+                if url.path == "/api/credito/avalista/cliente":  # id=12: a razão social e o CNPJ de um cliente do ERP
+                    return self._json(self.app.avalistas.cliente(q.get("id"), self._ids(usuario)))
+                if url.path == "/api/credito/avalista/pdf":  # id=7: o contrato guardado, em PDF
+                    conteudo, nome = self.app.avalistas.pdf(q.get("id"))
+                    log.info("%s baixou o contrato de avalista %s (%s KB)", usuario["login"], q.get("id"),
+                             len(conteudo) // 1024)
+                    return self._baixavel(conteudo, TIPO_PDF, nome)
+                # busca=texto: a compradora, quem garante, o CNPJ ou o CPF; id=7: esse contrato inteiro, para o formulário
+                return self._json(self.app.avalistas.listar(usuario, q.get("busca"), q.get("id")))
+            if url.path in ("/api/manejo", "/api/manejo/historico"):
+                if not self._pode_manejo(usuario):
+                    return
+                ids = self._ids(usuario)  # só os clientes dos vendedores do acesso (o administrador: todos)
+                if url.path == "/api/manejo/historico":  # cliente=12: as sugestões dele em todos os meses
+                    return self._json(self.app.manejo.historico(usuario, ids, q.get("cliente")))
+                # mes=2026-11 (vazio = a lista aberta, ou a mais recente)
+                return self._json(self.app.manejo.listar(usuario, ids, q.get("mes")))
+            if url.path == "/api/manejo/config":  # as regras e quem justifica (só o administrador)
+                return self._json(self._config_manejo())
+            if url.path in ("/api/crm", "/api/crm/cliente", "/api/crm/excel"):
+                if "crm" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página CRM", HTTPStatus.FORBIDDEN)
+                ids = self._ids(usuario)  # os clientes da carteira dos vendedores do acesso (o administrador: todos)
+                if url.path == "/api/crm/cliente":  # id=12: o porquê da nota do cliente
+                    return self._json(self.app.crm.cliente(ids, q.get("id")))
+                if url.path == "/api/crm/excel":  # a lista inteira do acesso de quem baixa
+                    conteudo, nome = self.app.crm.excel(ids)
+                    log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                    return self._baixavel(conteudo, TIPOS_ARQUIVO[EXCEL][1], nome)
+                return self._json(self.app.crm.listar(ids))
+            if url.path == "/api/crm/config":  # as regras, o mix ideal e os custos (só o administrador)
+                return self._json(self.app.crm.config_dados())
             if url.path == "/api/projecoes/config":
                 return self._json(self._config_projecoes())
             if url.path == "/api/assistente/info":
@@ -1224,6 +1568,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json({"ok": True}, cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
             if url.path == ROTA_RECEBER:
                 return self._receber()
+            if url.path == ROTA_SINAL:
+                return self._sinal()
             usuario = self._usuario()
             if not self._autorizado(usuario, url.path):
                 return
@@ -1270,12 +1616,65 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._mudar_reanalise(usuario, url.path, self._corpo_json())
             if url.path in ("/api/credito/serasa", "/api/credito/serasa/excluir"):
                 return self._mudar_serasa(usuario, url.path, {k: v[-1] for k, v in parse_qs(url.query).items()})
+            if url.path in ("/api/credito/capa", "/api/credito/capa/serasa", "/api/credito/capa/calcular",
+                            "/api/credito/capa/editar", "/api/credito/capa/excluir"):
+                return self._mudar_capa(usuario, url.path)
+            if url.path in ("/api/credito/avalista", "/api/credito/avalista/conferir", "/api/credito/avalista/excluir",
+                            "/api/credito/avalista/fornecedor"):
+                return self._mudar_avalista(usuario, url.path, self._corpo_json())
             if url.path == "/api/credito/config":
                 cfg = self.app.config_credito.salvar(self._corpo_json().get("config") or {}, usuario)
                 log.info("%s salvou as regras do crédito: %s", usuario["login"], cfg)
                 return self._json({"ok": True, "config": cfg, "ativo": self.app.vps})
+            if url.path in ("/api/manejo/justificar", "/api/manejo/veredito"):
+                return self._mudar_manejo(usuario, url.path, self._corpo_json())
+            if url.path == "/api/metas/clientes/exportar":  # a lista da janela da página Metas, em Excel ou PDF (só lê)
+                if "metas" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página de Metas", HTTPStatus.FORBIDDEN)
+                corpo = self._corpo_json()
+                if str(corpo.get("visao") or "es") not in self._visoes_do_acesso(usuario):
+                    return self._erro("seu acesso não inclui esta visão", HTTPStatus.FORBIDDEN)
+                conteudo, nome, formato = self.app.metas_clientes.exportar_metas(usuario, corpo, self._ids(usuario))
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path == "/api/gestao/desempenho/clientes/exportar":  # a lista do painel de desempenho (só lê)
+                if not self._pode_gestao(usuario):
+                    return
+                corpo = self._corpo_json()
+                d = self.app.gestao.desempenho_clientes(usuario, escopo_vendedores(usuario), corpo.get("regiao"),
+                                                        corpo.get("periodo"), corpo.get("lista"), corpo.get("vendedor"))
+                conteudo, nome, formato = self.app.gestao.listas_clientes.exportar_painel(usuario, corpo, d)
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path == "/api/manejo/exportar":  # a tabela como está na tela, em Excel ou PDF (só lê)
+                if not self._pode_manejo(usuario):
+                    return
+                conteudo, nome, formato = self.app.manejo.exportar(usuario, self._ids(usuario), self._corpo_json())
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path == "/api/inadimplencia/exportar":  # a lista de cobrança como está na tela, em Excel ou PDF (só lê)
+                if "inadimplencia" not in paginas_permitidas(usuario):
+                    return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)
+                permitidos, equipes = escopo_vendedores(usuario)
+                conteudo, nome, formato = self.app.inadimplencia.exportar(usuario, self._corpo_json(), permitidos, equipes)
+                log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+                return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path == "/api/manejo/config":
+                return self._salvar_config_manejo(usuario, self._corpo_json())
+            if url.path == "/api/crm/config":
+                self.app.config_crm.salvar(self._corpo_json().get("config") or {}, usuario)
+                log.info("%s salvou as regras do CRM", usuario["login"])
+                return self._json({"ok": True, **self.app.crm.config_dados()})
+            if url.path == "/api/crm/custos/importar":  # o corpo é a planilha .xlsx; nada é gravado (a tela mostra antes)
+                tamanho = int(self.headers.get("Content-Length") or 0)
+                if tamanho > MAX_PLANILHA_CUSTOS:
+                    raise ValueError(f"a planilha passou de {MAX_PLANILHA_CUSTOS // (1024 * 1024)} MB")
+                conteudo = self.rfile.read(tamanho) if tamanho else b""
+                return self._json({"ok": True, **self.app.crm.importar_custos(conteudo)})
             if url.path == "/api/assistente":
                 return self._perguntar(usuario, self._corpo_json())
+            if url.path == "/api/assistente/config":  # os limites (só o administrador: ROTAS_ADMIN)
+                return self._salvar_config_assistente(usuario, self._corpo_json())
             if url.path in ("/api/assistente/conversa/renomear", "/api/assistente/conversa/excluir"):
                 return self._mudar_historico(usuario, url.path, self._corpo_json())
             if url.path in ROTAS_GESTAO_MUDAR:
@@ -1298,6 +1697,8 @@ class Manipulador(BaseHTTPRequestHandler):
             if url.path == "/api/calendario":
                 corpo = self._corpo_json()
                 return self._json(self.app.calc.calendario_ano(int(corpo["ano"]), corpo.get("config")))
+            if url.path == "/api/sincronizacao/pedir":  # só o administrador (ROTAS_ADMIN)
+                return self._json(self.app.sincronizacao.pedir(usuario))
             if url.path == "/api/atualizar":
                 if self.app.vps:
                     raise ValueError("neste servidor os dados chegam do computador da empresa, depois de cada "
@@ -1420,7 +1821,7 @@ def main() -> None:
     app = Aplicacao(ini)
     Manipulador.app = app
     if app.vps:
-        log.info("modo VPS: os dados chegam do computador da empresa (%s)",
+        log.info("modo VPS: os dados chegam do coletor ou do computador da empresa (%s)",
                  f"dados até {app.cache.info.get('data_ref')}" if app.cache.pronto() else "nenhum envio recebido ainda")
     elif app.cache.desatualizado():
         log.info("preparando os dados a partir da cópia do banco…")

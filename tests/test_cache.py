@@ -3,10 +3,14 @@ o código anterior) continua valendo; com ela, tem de estar no formato atual. O 
 os pedidos, mas não fica tentando a cada minuto se a leitura deles falhou."""
 from __future__ import annotations
 
+import ast
 import configparser
 import datetime as dt
+import inspect
 import os
+import re
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -14,7 +18,7 @@ from unittest import mock
 
 import duckdb
 
-from bi.cache import Cache
+from bi.cache import GRAVADA, NA_MEMORIA, TABELAS_ERP, Cache, _Dados
 from tests.apoio import criar_calc
 
 
@@ -27,10 +31,12 @@ class TestPedidosNoCache(unittest.TestCase):
         self._tmp.cleanup()
 
     def cache(self, pedidos=True, extras=False, rede=True, credito=True, parcelas=True, carteira=True,
-              brindes=True, comissao=True, pedidos_detalhe=True, devolucoes_notas=True, bloqueios=True) -> Path:
+              brindes=True, comissao=True, pedidos_detalhe=True, devolucoes_notas=True, bloqueios=True,
+              cnpj=True, comissao_promotores=True, parcelas_detalhe=True) -> Path:
         calc = criar_calc(self.pasta, pedidos=pedidos, extras=extras, rede=rede, credito=credito, parcelas=parcelas,
                           carteira=carteira, brindes=brindes, comissao=comissao, pedidos_detalhe=pedidos_detalhe,
-                          devolucoes_notas=devolucoes_notas, bloqueios=bloqueios)
+                          devolucoes_notas=devolucoes_notas, bloqueios=bloqueios, cnpj=cnpj,
+                          comissao_promotores=comissao_promotores, parcelas_detalhe=parcelas_detalhe)
         calc.cache._con.close()
         return self.pasta / "cache.duckdb"
 
@@ -114,6 +120,36 @@ class TestPedidosNoCache(unittest.TestCase):
             Cache.conferir(arquivo)
         self.assertIn("comissoes_percentuais", str(e.exception))
 
+    def test_comissao_promotores_opcional(self):
+        # sem a comissão de promotor (PC com o código anterior): vale, a comissão das vendas continua, e o PC extrai de
+        # novo uma vez para trazê-la; se a leitura falhou, espera a próxima cópia
+        arquivo = self.cache(comissao_promotores=False)
+        Cache.conferir(arquivo)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        os.utime(banco, (time.time() - 3600, time.time() - 3600))
+        ini = configparser.ConfigParser()
+        ini.read_dict({"cache": {"arquivo": arquivo.name}, "banco": {"arquivo": str(banco)}})
+        con = duckdb.connect(str(arquivo))
+        con.execute("UPDATE info SET valor = ? WHERE chave = 'banco_mtime'", [str(time.time())])
+        con.close()
+        c = Cache(ini, self.pasta)
+        self.assertEqual((c.sem_comissao_promotores, c.sem_comissao, c.desatualizado()), (True, False, True))
+        c.info["comissao_promotores_erro"] = "Column unknown VALORCOMISSAOPROMOTOR"
+        self.assertFalse(c.desatualizado())
+        c._con.close()
+        con = duckdb.connect(str(arquivo))
+        con.execute("CREATE TABLE promotores (id INTEGER, nome VARCHAR)")
+        con.close()
+        with self.assertRaises(ValueError) as e:
+            Cache.conferir(arquivo)
+        self.assertIn("promotores", str(e.exception))
+        arquivo.unlink()
+        self.cache()
+        c = Cache(ini, self.pasta)
+        self.assertFalse(c.sem_comissao_promotores)
+        c._con.close()
+
     def test_devolucoes_notas_opcionais(self):
         # sem as devoluções nota a nota (PC com o código anterior): vale, e o PC extrai de novo uma vez para trazê-las;
         # se a leitura falhou, espera a próxima cópia
@@ -172,6 +208,67 @@ class TestPedidosNoCache(unittest.TestCase):
         self.cache()
         c = Cache(ini, self.pasta)
         self.assertFalse(c.sem_bloqueio)
+        c._con.close()
+
+    def test_cnpj_opcional(self):
+        # sem o CNPJ dos clientes (PC com o código anterior): vale, e o PC extrai de novo uma vez para trazê-lo; se a
+        # leitura falhou, espera a próxima cópia
+        arquivo = self.cache(cnpj=False)
+        Cache.conferir(arquivo)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        os.utime(banco, (time.time() - 3600, time.time() - 3600))
+        ini = configparser.ConfigParser()
+        ini.read_dict({"cache": {"arquivo": arquivo.name}, "banco": {"arquivo": str(banco)}})
+        con = duckdb.connect(str(arquivo))
+        con.execute("UPDATE info SET valor = ? WHERE chave = 'banco_mtime'", [str(time.time())])
+        con.close()
+        c = Cache(ini, self.pasta)
+        self.assertEqual((c.sem_cnpj, c.sem_bloqueio, c.desatualizado()), (True, False, True))
+        c.info["cnpj_erro"] = "Column unknown CGC"
+        self.assertFalse(c.desatualizado())
+        c._con.close()
+        con = duckdb.connect(str(arquivo))
+        con.execute("CREATE TABLE clientes_cnpj (id INTEGER)")
+        con.close()
+        with self.assertRaises(ValueError) as e:
+            Cache.conferir(arquivo)
+        self.assertIn("clientes_cnpj", str(e.exception))
+        arquivo.unlink()
+        self.cache()
+        c = Cache(ini, self.pasta)
+        self.assertFalse(c.sem_cnpj)
+        c._con.close()
+
+    def test_parcelas_uma_a_uma_opcionais(self):
+        # sem as parcelas uma a uma (PC com o código anterior): vale, o crédito funciona e o PC extrai de novo uma vez
+        # para trazê-las; se a leitura falhou, espera a próxima cópia
+        arquivo = self.cache(parcelas_detalhe=False)
+        Cache.conferir(arquivo)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        os.utime(banco, (time.time() - 3600, time.time() - 3600))
+        ini = configparser.ConfigParser()
+        ini.read_dict({"cache": {"arquivo": arquivo.name}, "banco": {"arquivo": str(banco)}})
+        con = duckdb.connect(str(arquivo))
+        con.execute("UPDATE info SET valor = ? WHERE chave = 'banco_mtime'", [str(time.time())])
+        con.close()
+        c = Cache(ini, self.pasta)
+        self.assertEqual((c.sem_parcelas_detalhe, c.sem_credito, c.sem_parcelas, c.desatualizado()),
+                         (True, False, False, True))
+        c.info["parcelas_detalhe_erro"] = "Column unknown VENCIMENTOANTERIOR"
+        self.assertFalse(c.desatualizado())
+        c._con.close()
+        con = duckdb.connect(str(arquivo))
+        con.execute("CREATE TABLE parcelas_receber (id INTEGER, valor DOUBLE)")
+        con.close()
+        with self.assertRaises(ValueError) as e:
+            Cache.conferir(arquivo)
+        self.assertIn("parcelas_receber", str(e.exception))
+        arquivo.unlink()
+        self.cache()
+        c = Cache(ini, self.pasta)
+        self.assertFalse(c.sem_parcelas_detalhe)
         c._con.close()
 
     def test_carteira_opcional(self):
@@ -240,6 +337,8 @@ class TestPedidosNoCache(unittest.TestCase):
         c.info["credito_erro"] = "Table unknown CONTASRECEBER"
         self.assertTrue(c.desatualizado())  # as parcelas também faltam e não têm erro registrado
         c.info["parcelas_erro"] = "Table unknown CONTASRECEBER"
+        self.assertTrue(c.desatualizado())  # e as parcelas uma a uma, da Inadimplência
+        c.info["parcelas_detalhe_erro"] = "Table unknown CONTASRECEBER"
         self.assertFalse(c.desatualizado())
         c._con.close()
         con = duckdb.connect(str(arquivo))
@@ -310,10 +409,12 @@ class TestPedidosNoCache(unittest.TestCase):
 
 class _ErpFalso:
     """No lugar de bi.fb.BancoSomenteLeitura: responde vazio a tudo, menos aos pedidos um a um e aos itens deles, às
-    devoluções nota a nota e ao bloqueio dos clientes."""
+    devoluções nota a nota, ao bloqueio e ao CNPJ dos clientes e às parcelas uma a uma."""
     falhar_itens = False
     falhar_notas = False
     falhar_bloqueio = False
+    falhar_cnpj = False
+    falhar_detalhes = False
     chamadas: list = []
 
     def __init__(self, *a, **k):
@@ -364,6 +465,25 @@ class _ErpFalso:
                 (5754, 0, None, "   \r\n  "),                               # só espaços: fica de fora
                 (4765, None, None, b"AUTORIZA\xc7\xc3O DO FINANCEIRO"),       # texto em bytes (cp1252)
             ]
+        if sql.startswith("SELECT ID_CLIENTE, CGC FROM CLIENTES"):
+            if type(self).falhar_cnpj:
+                raise RuntimeError("Column unknown CGC")
+            return [(11734, "11.222.333/0001-81"), (9300, "123.456.789-09"),  # CPF fica de fora
+                    (10908, b"22333444000155"), (5754, "   "), (4765, "00.000.000/0000-00"), (4766, "11222333000181")]
+        if sql.startswith("SELECT p.ID_PARCELA,"):
+            # (parcela, título, número, vencimento, vencimento anterior, quitação, quitado, paga em parte, valor,
+            #  recebido, juros, abatimento), como o ERP guarda
+            return [
+                (7002, 500, 2, dt.datetime(2026, 11, 21), dt.datetime(2026, 11, 21), dt.datetime(1899, 12, 30), 0, 0,
+                 100.0, None, None, None),                                   # em aberto: o "zero" do ERP na quitação
+                (7001, 500, 1, dt.datetime(2026, 11, 14), dt.datetime(2026, 11, 10), dt.datetime(2026, 11, 20), 1, None,
+                 100.0, 100.0, 1.5, 0.0),                                    # vencimento alterado; paga com juros
+                (7003, 501, None, dt.datetime(2026, 10, 1), None, None, 0, 1, 50.0, 20.0, 0, 2.5),  # paga em parte
+            ]
+        if sql.startswith("SELECT c.ID_CONTARECEBER, c.ID_VENDA,"):
+            if type(self).falhar_detalhes:
+                raise RuntimeError("Column unknown ID_VENDA")
+            return [(500, 749743, " 055770 ", "14  E 21 DIAS"), (501, None, "", None), (502, 749750, "055771", "14 E 21 DIAS")]
         if "FROM LISTAPEDIDOVENDA" in sql:
             if type(self).falhar_itens:
                 raise RuntimeError("Table unknown LISTAPEDIDOVENDA")
@@ -384,6 +504,8 @@ class TestPedidosUmAUm(unittest.TestCase):
         self.ini.read_dict({"cache": {"arquivo": "cache.duckdb", "inicio": "2024-01-01"},
                             "banco": {"arquivo": str(banco), "usuario": "SYSDBA", "senha": "x"}})
         _ErpFalso.falhar_itens, _ErpFalso.falhar_notas, _ErpFalso.falhar_bloqueio = False, False, False
+        _ErpFalso.falhar_cnpj = False
+        _ErpFalso.falhar_detalhes = False
         _ErpFalso.chamadas = []
 
     def tearDown(self):
@@ -472,6 +594,51 @@ class TestPedidosUmAUm(unittest.TestCase):
         self.assertNotIn("bloqueio_erro", c.info)
         c._con.close()
 
+    def test_cnpj_dos_clientes(self):
+        c = self.atualizar()
+        self.assertFalse(c.sem_cnpj)
+        # só os 14 dígitos; CPF, vazio e zeros ficam de fora; dois códigos podem ter o mesmo CNPJ
+        self.assertEqual(sorted(c.consulta("SELECT id, cnpj FROM clientes_cnpj")),
+                         [(4766, "11222333000181"), (10908, "22333444000155"), (11734, "11222333000181")])
+        self.assertNotIn("cnpj_erro", c.info)
+        c._con.close()
+
+    def test_falha_no_cnpj(self):
+        _ErpFalso.falhar_cnpj = True
+        c = self.atualizar()
+        self.assertTrue(c.sem_cnpj)
+        self.assertIn("CGC", c.info["cnpj_erro"])
+        self.assertIn("clientes_bloqueio", {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")})
+        self.assertFalse(c.desatualizado())  # espera a próxima cópia
+        c._con.close()
+
+    def test_parcelas_uma_a_uma(self):
+        c = self.atualizar()
+        self.assertFalse(c.sem_parcelas_detalhe)
+        # gravadas por vencimento (sem índice, como os pedidos); número e valores vazios viram zero
+        self.assertEqual(c.consulta("SELECT * FROM parcelas_receber"), [
+            (7003, 501, 0, dt.date(2026, 10, 1), None, None, 0, 1, 50.0, 20.0, 0.0, 2.5),
+            (7001, 500, 1, dt.date(2026, 11, 14), dt.date(2026, 11, 10), dt.date(2026, 11, 20), 1, 0, 100.0, 100.0, 1.5, 0.0),
+            (7002, 500, 2, dt.date(2026, 11, 21), dt.date(2026, 11, 21), None, 0, 0, 100.0, 0.0, 0.0, 0.0),
+        ])
+        # a nota em texto, com o zero da frente e sem espaços; o prazo sem os espaços repetidos; vazios viram nulo
+        self.assertEqual(c.consulta("SELECT * FROM titulos_detalhes"), [
+            (500, 749743, "055770", "14 E 21 DIAS"), (501, None, None, None), (502, 749750, "055771", "14 E 21 DIAS")])
+        self.assertNotIn("parcelas_detalhe_erro", c.info)
+        c._con.close()
+
+    def test_falha_nas_parcelas_uma_a_uma(self):
+        # as duas tabelas vêm juntas ou nenhuma: a falha na segunda leitura deixa as parcelas de fora também
+        _ErpFalso.falhar_detalhes = True
+        c = self.atualizar()
+        self.assertTrue(c.sem_parcelas_detalhe)
+        self.assertIn("ID_VENDA", c.info["parcelas_detalhe_erro"])
+        nomes = {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")}
+        self.assertFalse(nomes & {"parcelas_receber", "titulos_detalhes"})
+        self.assertTrue({"titulos_receber", "titulos_parcelas"} <= nomes)  # o crédito segue
+        self.assertFalse(c.desatualizado())  # espera a próxima cópia
+        c._con.close()
+
     def test_falha_no_bloqueio(self):
         _ErpFalso.falhar_bloqueio = True
         c = self.atualizar()
@@ -482,6 +649,136 @@ class TestPedidosUmAUm(unittest.TestCase):
         self.assertIn("clientes_detalhes", nomes)  # o resto da extração segue
         self.assertFalse(c.desatualizado())  # espera a próxima cópia
         c._con.close()
+
+
+class TestGravaConformeLe(unittest.TestCase):
+    """Cada tabela vai para o cache novo assim que é lida, e não todas juntas no fim (a extração inteira na memória
+    passava de 1,8 GB). O resultado é o mesmo; o que muda é o que acontece quando algo falha no meio."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self._tmp.name)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        self.ini = configparser.ConfigParser()
+        self.ini.read_dict({"cache": {"arquivo": "cache.duckdb", "inicio": "2024-01-01"},
+                            "banco": {"arquivo": str(banco), "usuario": "SYSDBA", "senha": "x"}})
+        _ErpFalso.falhar_itens = _ErpFalso.falhar_notas = _ErpFalso.falhar_bloqueio = False
+        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = False
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_so_o_que_o_resto_da_extracao_usa_fica_na_memoria(self):
+        gravadas = []
+        d = _Dados(lambda nome, linhas: gravadas.append((nome, linhas)))
+        d["vendas_itens"] = [(dt.date(2026, 11, 5), 1, 2, 3.0, 4.0)]  # o último dia com venda sai daqui
+        d["clientes"], d["produtos"] = [(1, "A", 2)], [(9, "QUEIJO", 1, "FRIOS", "KG", 0)]
+        d.update(motivos=[(1, "VENCIDO")], info=[("data_ref", "2026-11-05")])  # o update também passa pela gravação
+        self.assertEqual(gravadas, [("produtos", [(9, "QUEIJO", 1, "FRIOS", "KG", 0)]), ("motivos", [(1, "VENCIDO")])])
+        self.assertIs(d["produtos"], GRAVADA)
+        self.assertIs(d["motivos"], GRAVADA)
+        self.assertEqual((d["clientes"], d["info"]), ([(1, "A", 2)], [("data_ref", "2026-11-05")]))
+        self.assertEqual(len(d["vendas_itens"]), 1)
+        self.assertEqual(NA_MEMORIA, {"info", "vendas_itens", "clientes", "clientes_detalhes"})
+
+    def test_falha_de_gravacao_para_a_extracao_inteira(self):
+        # numa tabela de um grupo opcional: a leitura do ERP que falha deixa o cache sem ela, mas a gravação que falha
+        # não pode deixar um cache com a tabela pela metade
+        boa = Cache._gravar
+
+        def gravar(con, nome, linhas):
+            if nome == "pedidos_venda_itens":
+                raise duckdb.ConversionException("Could not convert string 'x' to INT32")
+            boa(con, nome, linhas)
+        c = Cache(self.ini, self.pasta)
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso), mock.patch.object(Cache, "_gravar", staticmethod(gravar)), \
+                self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertIn("não deu para gravar pedidos_venda_itens", c.estado["erro"])
+        self.assertFalse(c.pronto())
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["copia.gdb"])  # nem o cache novo pela metade
+
+    def test_restos_de_uma_extracao_interrompida_sao_limpos(self):
+        # o processo foi encerrado à força no meio (docker stop, tempo máximo): sobram o cache novo pela metade e o
+        # registro de gravação dele, que não podem atrapalhar nem entrar na extração seguinte
+        (self.pasta / "cache.novo.duckdb").write_bytes(b"pela metade")
+        (self.pasta / "cache.novo.duckdb.wal").write_bytes(b"lixo de outra extracao")
+        c = Cache(self.ini, self.pasta)
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso):
+            c.atualizar()
+        self.assertIsNone(c.estado["erro"])
+        self.assertTrue(c.pronto())
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["cache.duckdb", "copia.gdb"])
+        c._con.close()
+
+    def test_erp_fora_do_ar_nao_deixa_arquivo(self):
+        class ForaDoAr(_ErpFalso):
+            def __init__(self, *a, **k):
+                raise RuntimeError("Unable to complete network request to host")
+        c = Cache(self.ini, self.pasta)
+        with mock.patch("bi.fb.BancoSomenteLeitura", ForaDoAr), self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertIn("Unable to complete", c.estado["erro"])
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["copia.gdb"])
+        # e, com um cache bom em uso, ele continua valendo depois da falha
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso):
+            c.atualizar()
+        self.assertTrue(c.pronto())
+        with mock.patch("bi.fb.BancoSomenteLeitura", ForaDoAr), self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertTrue(c.pronto())
+        self.assertEqual(sorted(p.name for p in self.pasta.iterdir()), ["cache.duckdb", "copia.gdb"])
+        c._con.close()
+
+
+class TestTabelasDoErp(unittest.TestCase):
+    """TABELAS_ERP é a lista das tabelas que a extração lê: o coletor dá GRANT SELECT só nelas e confere uma a uma."""
+
+    def test_acompanha_o_sql_da_extracao(self):
+        # os textos do método (o Python já junta os pedaços de cada SQL) e, neles, o nome depois de FROM e de JOIN;
+        # o "FROM v.DATA" do EXTRACT não é tabela
+        arvore = ast.parse(textwrap.dedent(inspect.getsource(Cache._extrair)))
+        textos = [n.value for n in ast.walk(arvore) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        lidas = {t for texto in textos if texto.lstrip().upper().startswith("SELECT")
+                 for t in re.findall(r"\b(?:FROM|JOIN)\s+([A-Z][A-Z0-9_$]+)\b(?!\.)", texto)}
+        self.assertEqual(lidas, set(TABELAS_ERP))
+        self.assertEqual(list(TABELAS_ERP), sorted(set(TABELAS_ERP)))  # sem repetir, em ordem
+
+
+class TestLeituraAoVivo(unittest.TestCase):
+    """O coletor lê o banco em uso, de outra máquina: não há arquivo para olhar a data."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.pasta = Path(self._tmp.name)
+        self.ini = configparser.ConfigParser()
+        self.ini.read_dict({"cache": {"arquivo": "cache.duckdb", "inicio": "2024-01-01"},
+                            "banco": {"arquivo": r"D:\Dados\NAO-EXISTE-AQUI.GDB", "usuario": "BI_LEITURA", "senha": "x",
+                                      "host": "10.0.0.5", "isolamento": "read_committed"}})
+        _ErpFalso.falhar_itens = _ErpFalso.falhar_notas = _ErpFalso.falhar_bloqueio = False
+        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = False
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_a_data_dos_dados_e_a_hora_da_leitura(self):
+        c = Cache(self.ini, self.pasta)
+        c.ao_vivo = True
+        antes = dt.datetime.now().replace(second=0, microsecond=0)
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso):
+            c.atualizar()
+        self.assertIsNone(c.estado["erro"])
+        self.assertGreaterEqual(dt.datetime.fromisoformat(c.info["banco_copia"]), antes)
+        self.assertEqual(c.info["origem"], "coletor")
+        self.assertEqual(c.dia_da_copia(), dt.date.today())
+        c._con.close()
+
+    def test_copia_no_pc_continua_pela_data_do_arquivo(self):
+        c = Cache(self.ini, self.pasta)  # sem ao_vivo, e o arquivo não existe: a extração falha como antes
+        with mock.patch("bi.fb.BancoSomenteLeitura", _ErpFalso), self.assertLogs("bi.cache", "ERROR"):
+            c.atualizar()
+        self.assertIsNotNone(c.estado["erro"])
 
 
 if __name__ == "__main__":

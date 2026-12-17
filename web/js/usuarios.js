@@ -6,7 +6,7 @@
 import { api, esc, fmt, icone, toast } from "./util.js";
 import { PAPEL, iniciais } from "./conta.js";
 
-const ICONE_PAGINA = { metas: "alvo", projecoes: "tendencia", sugestao: "foguete", premiacoes: "trofeu", devolucoes: "devolucao", assistente: "conversa", gestao: "quadro", credito: "cartao" };
+const ICONE_PAGINA = { metas: "alvo", projecoes: "tendencia", sugestao: "foguete", premiacoes: "trofeu", devolucoes: "devolucao", assistente: "conversa", gestao: "quadro", credito: "cartao", manejo: "loja", crm: "estrela", inadimplencia: "ampulheta" };
 const DESCRICAO_PAGINA = {
   metas: "Metas do mês por vendedor e produto",
   projecoes: "Faturamento previsto para 6 meses",
@@ -16,6 +16,9 @@ const DESCRICAO_PAGINA = {
   assistente: "Perguntas sobre os dados, respondidas por IA",
   gestao: "Objetivos, campanhas e o histórico de cada vendedor",
   credito: "Limite, compras, pontualidade e títulos de cada cliente",
+  manejo: "Clientes sugeridos para passar para a central ou inativar, com a justificativa do supervisor e o veredito",
+  crm: "A nota de 0 a 100 de cada cliente: aderência à frequência, pontualidade, mix ideal e rentabilidade",
+  inadimplencia: "As parcelas vencidas há mais de 7 dias: quanto é, a evolução, a lista de cobrança, por vendedor e como os clientes pagam",
 };
 const MODOS = [
   { id: "todos", nome: "Todos os vendedores", icone: "pessoas" },
@@ -124,9 +127,12 @@ function notaMetas(u, f) {
 }
 
 const TITULO_ABA_PREMIACOES = { vendedores: "Vendedores", supervisores: "Supervisores", comissao: "Comissão" };
+// Os quadros da aba Comissão (bi/premiacoes.py QUADROS_COMISSAO); sem a escolha salva, os três.
+const QUADROS_COMISSAO = { vendedores: "Comissão dos vendedores", produtos: "Comissão por produto", terceirizados: "Terceirizados e PJ" };
 
-// A nota de Premiações: as abas e os quadros de supervisor escolhidos em Premiações › Configurar e o que some por causa
-// dos vendedores do acesso (o quadro de um supervisor soma a carteira inteira do estado dele).
+// A nota de Premiações: as abas, os quadros de supervisor e os da Comissão escolhidos em Premiações › Configurar e o que
+// some por causa dos vendedores do acesso (o quadro de um supervisor soma a carteira inteira do estado dele; o dos
+// terceirizados e PJ, todos os vendedores).
 function notaPremiacoes(u, f) {
   if (!u) return { pagina: "premiacoes", aviso: true, texto: "depois de criar o acesso, escolha as abas em Premiações › Configurar; até isso, a página fica vazia para ela" };
   const link = `#/config-premiacoes?u=${encodeURIComponent(u.login)}`;
@@ -137,20 +143,37 @@ function notaPremiacoes(u, f) {
   const estados = !e || e.modo === "alguns" ? new Set() : e.modo === "todos" ? null : new Set(e.equipes);
   const quadros = (dados.supervisores_premiacoes || [])
     .filter((s) => (p.supervisores || []).includes(s.id) && (estados === null || estados.has(s.estado)));
-  const vistas = abas.filter((a) => a !== "supervisores" || quadros.length);
-  if (!vistas.length) return { pagina: "premiacoes", aviso: true, link, texto: "os quadros de supervisor escolhidos ficam fora dos vendedores do acesso: a página fica vazia para ela" };
+  const marcados = p.comissao ?? Object.keys(QUADROS_COMISSAO);
+  const daComissao = Object.keys(QUADROS_COMISSAO).filter((q) => marcados.includes(q)
+    && (q !== "terceirizados" || estados === null) && (q !== "produtos" || marcados.includes("vendedores")));
+  const vistas = abas.filter((a) => (a !== "supervisores" || quadros.length) && (a !== "comissao" || daComissao.length));
+  if (!vistas.length) return { pagina: "premiacoes", aviso: true, link, texto: "os quadros escolhidos ficam fora dos vendedores do acesso: a página fica vazia para ela" };
   const sups = vistas.includes("supervisores") ? ` (${quadros.length === 1 ? "o quadro" : "os quadros"} de ${emLista(quadros.map((s) => s.nome))})` : "";
-  const fora = abas.includes("supervisores") && !vistas.includes("supervisores") ? "; Supervisores não aparece (soma a carteira inteira do estado)" : "";
-  return { pagina: "premiacoes", link, texto: `${vistas.length === 1 ? "aba" : "abas"} ${emLista(vistas.map((a) => TITULO_ABA_PREMIACOES[a]))}${sups}${fora}` };
+  const com = vistas.includes("comissao") && daComissao.length < Object.keys(QUADROS_COMISSAO).length
+    ? `; na Comissão, só ${emLista(daComissao.map((q) => QUADROS_COMISSAO[q]))}` : "";
+  const fora = (abas.includes("supervisores") && !vistas.includes("supervisores") ? "; Supervisores não aparece (soma a carteira inteira do estado)" : "")
+    + (abas.includes("comissao") && !vistas.includes("comissao") ? "; Comissão não aparece (o quadro Terceirizados e PJ soma todos os vendedores)" : "");
+  return { pagina: "premiacoes", link, texto: `${vistas.length === 1 ? "aba" : "abas"} ${emLista(vistas.map((a) => TITULO_ABA_PREMIACOES[a]))}${sups}${com}${fora}` };
+}
+
+// A nota do Manejo da Base: se a pessoa pode justificar os clientes (marcado em Manejo da Base › Configurar) ou só
+// consulta as listas.
+function notaManejo(u) {
+  if (!u) return { pagina: "manejo", texto: "depois de criar o acesso, marque em Manejo da Base › Configurar se a pessoa pode justificar" };
+  const link = `#/config-manejo?u=${encodeURIComponent(u.login)}`;
+  const justifica = u.papel !== "admin" && u.manejo?.justifica === true;
+  return { pagina: "manejo", link, texto: justifica ? "pode justificar os clientes dos vendedores do acesso"
+    : "só consulta; para justificar, marque em Manejo da Base › Configurar" };
 }
 
 // O que muda de uma página para outra (o resto é igual em todas: só os vendedores do acesso). u: o cadastro salvo
-// (as abas de Metas e de Premiações vêm dele); f: o formulário.
+// (as abas de Metas e de Premiações e a marca de quem justifica no Manejo da Base vêm dele); f: o formulário.
 function notasDasPaginas(u, f) {
   const e = f.escopo;
   const notas = [];
   if (f.paginas.includes("metas")) notas.push(notaMetas(u, f));
   if (f.paginas.includes("premiacoes")) notas.push(notaPremiacoes(u, f));
+  if (f.paginas.includes("manejo")) notas.push(notaManejo(u));
   if (f.paginas.includes("devolucoes") && e?.modo === "todos") notas.push({ pagina: "devolucoes", texto: "inclusive os terceirizados (vendedores sem equipe)" });
   if (f.paginas.includes("credito") && e && e.modo !== "todos") notas.push({ pagina: "credito", texto: "só os clientes da carteira desses vendedores ou com títulos deles" });
   return notas;

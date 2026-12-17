@@ -1,17 +1,45 @@
-"""Dados do Serasa (página Reavaliação de Crédito): quem analisa o crédito de um cliente sobe o PDF do "Relato – Pessoa
-Jurídica" e o painel grava só o que interessa ao crédito: a data de fundação, o score (com a probabilidade de
-inadimplência e o risco), o histórico de pagamento comercial (títulos por faixa de atraso e a pontualidade em R$) e as
-anotações negativas (tipo, quantidade e valor). O PDF é lido na memória e descartado: o CPF dos sócios e o resto do
-relatório não ficam no painel.
+"""Dados do Serasa (página Reavaliação de Crédito): o que o painel guarda do PDF do "Relato – Pessoa Jurídica".
 
-- ler_relato: o PDF -> os campos, sem banco. O relatório vem do Chrome, com texto de verdade (sem OCR nem IA). A ordem
-  das linhas é a que a pypdf tira dele; os testes usam um texto do mesmo formato.
-- Cada envio é uma linha nova na tabela credito_serasa (migração 038) e não muda depois. Um engano se corrige excluindo
-  (quem enviou ou um administrador); a linha fica guardada (excluido_em). O mesmo PDF de novo para o cliente não grava
-  outra vez.
-- A idade dos dados conta da data em que o Serasa emitiu o relatório (pode chegar hoje um PDF antigo); passando da
-  validade das regras do crédito (ConfigCredito, bi/reanalise.py), a página avisa que está desatualizado.
-- Só no site (ativo), como as reanálises. O último envio entra no retrato de cada reanálise registrada.
+O que é guardado: quem analisa o crédito de um cliente sobe o PDF do "Relato – Pessoa Jurídica" e o painel grava só o
+que interessa ao crédito: a data de fundação; o score (de 0 a 1000), com a probabilidade de inadimplência, o risco de
+crédito, a recomendação das "Práticas de mercado" (venda a prazo, com garantias adicionais ou à vista) e o aviso da
+caixa vermelha, quando há; o histórico de pagamento comercial (os títulos por faixa de atraso, com a quantidade e o %,
+e a pontualidade em R$, com o total, o médio e o % de cada faixa e o total do mês); e as anotações negativas (7 tipos:
+pendências comerciais, pendências bancárias, dívidas vencidas, protestos, cheques sem fundos, ações judiciais e
+falências; a quantidade e o valor de cada um). As faixas de atraso são: pontual, 8 a 15 dias, 16 a 30, 31 a 60, mais
+de 60 dias e à vista. O PDF é lido na memória e descartado: o CPF dos sócios e o resto do relatório não ficam no
+painel.
+
+Leitura do PDF: ler_relato tira os campos do PDF, sem banco. O relatório vem do Chrome, com texto de verdade (sem OCR
+nem IA); a ordem das linhas é a que a pypdf tira dele, e os testes usam um texto do mesmo formato. O arquivo pode ter
+até 10 MB e 20 páginas. Sem o CNPJ, a data de emissão ou a tabela das anotações negativas, ele é recusado (não é o
+Relato). A fundação, o score e o histórico de pagamento podem faltar: ficam vazios, e a página mostra o que faltou. O
+Serasa informa quantidades, valores e percentuais em faixas ("200 a 250", "93% - 95%"): o painel guarda o começo e o
+fim de cada faixa.
+
+Envios: cada envio é uma linha nova na tabela credito_serasa (migração 038) e não muda depois. Um engano se corrige
+excluindo (quem enviou ou um administrador); a linha fica guardada (excluido_em). O mesmo PDF de novo para o cliente
+não grava outra vez. Quando o nome do relatório não bate com o do cadastro do cliente, a página pergunta antes de
+gravar. O envio que vale (o "atual") é o de emissão mais recente no Serasa, e não o último enviado ao painel; os
+outros ficam como anteriores. Só no site (ativo), como as reanálises.
+
+Validade: a idade dos dados é contada em dias, da data em que o Serasa emitiu o relatório (pode chegar hoje um PDF
+antigo) até a data de hoje (a data real, não o dia da extração dos dados do ERP). A validade é configurável pelo
+administrador, em Configurar (regras do crédito, ConfigCredito, em bi/reanalise.py): de 1 a 365 dias; o padrão é 90.
+Os dados passam da validade quando a idade é maior que ela: com 90 dias, no 90º dia ainda valem e no 91º a página
+avisa que estão desatualizados ("Passou da validade").
+
+Validade — o que muda: é só um aviso. Os dados vencidos continuam valendo para a capa de análise de crédito (os pontos
+não mudam) e entram no retrato das reanálises. Na capa já registrada, a idade mostrada é a que a consulta tinha no dia
+em que a capa foi registrada, comparada com a validade de hoje.
+
+Onde os dados são usados: o envio de emissão mais recente entra no retrato de cada reanálise registrada
+(bi/reanalise.py). Na capa de análise de crédito (bi/capa_credito.py), o envio escolhido dá os pontos de 6 itens: o
+score, a recomendação, o risco, a data de fundação, o % "pontual" da pontualidade em R$ e as anotações negativas.
+
+Cadastro novo: o PDF da capa de um cadastro novo (bi/capa_credito.py) é gravado sem o código do cliente, que ainda não
+está no ERP (id_cliente vazio, migração 046). Ele aparece na página do cliente quando o CNPJ dele chega do ERP (tabela
+clientes_cnpj do cache): a ligação é feita na leitura, pelos dígitos do CNPJ, e não é gravada.
 """
 from __future__ import annotations
 
@@ -110,6 +138,13 @@ def percentual(texto: str | None) -> dict | None:
     return {"texto": texto.strip(), "de": round(de, 6), "ate": round(ate, 6)}
 
 
+def _fantasia(texto: str | None) -> str | None:
+    """O nome fantasia do relatório; "NÃO INFORMADO" (empresa sem nome fantasia) ou "-" -> None."""
+    if texto is None or _sem_acento(texto) in ("", "-", "NAO INFORMADO"):
+        return None
+    return texto
+
+
 def _data(texto: str) -> dt.date | None:
     try:
         return dt.datetime.strptime(texto, "%d/%m/%Y").date()
@@ -183,7 +218,7 @@ def ler_texto(texto: str) -> dict:
     fundacao = _data(fundacao_txt.strip()) if fundacao_txt else None
     saida = {
         "versao": VERSAO, "cnpj": cnpj, "razao_social": depois("RAZAO SOCIAL"),
-        "nome_fantasia": depois("NOME FANTASIA"), "emitido_em": emitido, "fundacao": fundacao,
+        "nome_fantasia": _fantasia(depois("NOME FANTASIA")), "emitido_em": emitido, "fundacao": fundacao,
         "score": _score(norm, linhas, tudo), "faixas": _faixas(norm, linhas), "pontualidade": _pontualidade(norm, linhas),
         "anotacoes": _anotacoes(norm, linhas, inicio_anotacoes),
     }
@@ -192,6 +227,12 @@ def ler_texto(texto: str) -> dict:
                                             ("pontualidade em R$", saida["pontualidade"])) if not v]
     return saida
 
+
+# A prática de mercado que o Serasa recomenda: chave e a palavra que a identifica no texto (sem acento), na ordem em que
+# são conferidas ("VENDA COM GARANTIAS ADICIONAIS" também tem "VENDA").
+RECOMENDACOES = (("garantias", "GARANTIA"), ("a_vista", "VISTA"), ("a_prazo", "PRAZO"))
+_FIM_DA_RECOMENDACAO = ("INTERPRETACAO", "HISTORICO DE PAGAMENTO", "LEGENDA", "QUADRO SOCIAL", "ANOTACOES NEGATIVAS",
+                        "SERASA SCORE")
 
 _FIM_DO_AVISO = ("PRATICAS DE MERCADO", "PROBABILIDADE DE INADIMPLENCIA", "RISCO DE CREDITO", "INTERPRETACAO",
                  "LEGENDA", "HISTORICO DE PAGAMENTO")
@@ -221,7 +262,29 @@ def _score(norm: list[str], linhas: list[str], tudo: str) -> dict | None:
             aviso.append(linhas[i])
     alerta = " ".join(aviso)[:300] or None
     return {"valor": int(m.group(1)), "probabilidade": round(float(p.group(1).replace(",", ".")) / 100, 6) if p else None,
-            "risco": risco, "alerta": alerta}
+            "risco": risco, "alerta": alerta, "recomendacao": _recomendacao(norm, linhas)}
+
+
+def _recomendacao(norm: list[str], linhas: list[str]) -> dict | None:
+    """A recomendação das "Práticas de mercado": depois do risco vem o título "Venda à prazo" e, logo abaixo, a
+    recomendação ("Venda a prazo", "Venda com garantias" + "adicionais" na linha seguinte, ou "Venda à vista").
+    {"texto", "chave" (RECOMENDACOES)}; None se o quadro não tem a linha ou ela não é uma das três."""
+    risco = next((i for i, x in enumerate(norm) if x == "RISCO DE CREDITO"), None)
+    if risco is None:
+        return None
+    titulo = next((i for i in range(risco + 1, min(risco + 5, len(norm))) if norm[i] == "VENDA A PRAZO"), None)
+    if titulo is None:
+        return None
+    partes = []
+    for i in range(titulo + 1, min(titulo + 4, len(norm))):
+        if norm[i].startswith(_FIM_DA_RECOMENDACAO):
+            break
+        partes.append(i)
+    junto = " ".join(norm[i] for i in partes)
+    chave = next((c for c, palavra in RECOMENDACOES if palavra in junto), None) if junto.startswith("VENDA") else None
+    if chave is None:
+        return None
+    return {"texto": " ".join(linhas[i] for i in partes), "chave": chave}
 
 
 def _secao(norm: list[str], titulo: str) -> range | None:
@@ -353,6 +416,13 @@ def _json(d: dict) -> dict:
 
 CAMPOS = ("id", "id_cliente", "cliente", "cnpj", "razao_social", "emitido_em", "fundacao", "score", "dados",
           "enviado_em", "enviado_por", "enviado_por_nome")
+CNPJ_SQL = "regexp_replace(cnpj, '[^0-9]', '', 'g')"  # o CNPJ do relatório só com os dígitos, como no cache
+
+
+def digitos(cnpj: str | None) -> str | None:
+    """"11.222.333/0001-81" -> "11222333000181" (None se não tiver 14 dígitos)."""
+    d = re.sub(r"\D", "", cnpj or "")
+    return d if len(d) == 14 else None
 
 
 class DadosSerasa:
@@ -369,17 +439,25 @@ class DadosSerasa:
         return self.config.atual()["serasa_validade_dias"] if self.config else VALIDADE_PADRAO
 
     def _linhas(self, con, cliente: int, limite: int = MAX_LISTA) -> list[dict]:
-        """Os envios do cliente (sem os excluídos), da emissão mais recente para a mais antiga."""
+        """Os envios do cliente (sem os excluídos), da emissão mais recente para a mais antiga: os do código dele e os de
+        uma capa de cadastro novo (sem código) com o CNPJ dele, quando o CNPJ já chegou do ERP."""
+        cnpj = self.credito.cnpj_de(cliente)
+        onde, params = "id_cliente = %s", [cliente]
+        if cnpj:
+            onde = f"({onde} OR (id_cliente IS NULL AND {CNPJ_SQL} = %s))"
+            params.append(cnpj)
         return [dict(zip(CAMPOS, r)) for r in con.execute(
-            f"SELECT {', '.join(CAMPOS)} FROM credito_serasa WHERE id_cliente = %s AND excluido_em IS NULL "
-            "ORDER BY emitido_em DESC, id DESC LIMIT %s", [cliente, limite]).fetchall()]
+            f"SELECT {', '.join(CAMPOS)} FROM credito_serasa WHERE {onde} AND excluido_em IS NULL "
+            "ORDER BY emitido_em DESC, id DESC LIMIT %s", [*params, limite]).fetchall()]
 
     @staticmethod
     def _item(r: dict, usuario: dict, validade: int, hoje: dt.date) -> dict:
         d = r["dados"]
         idade = (hoje - r["emitido_em"].date()).days
         return {
-            "id": r["id"], "cnpj": r["cnpj"], "razao_social": r["razao_social"], "nome_fantasia": d.get("nome_fantasia"),
+            "id": r["id"], "cnpj": r["cnpj"], "razao_social": r["razao_social"],
+            "nome_fantasia": _fantasia(d.get("nome_fantasia")),
+            "do_cadastro": r["id_cliente"] is None,  # enviado na capa de um cadastro novo (ligado pelo CNPJ)
             "emitido_em": r["emitido_em"].isoformat(timespec="minutes"), "enviado_em": hora(r["enviado_em"]),
             "enviado_por": r["enviado_por_nome"] or "usuário excluído",
             "pode_excluir": eh_admin(usuario) or r["enviado_por"] == usuario["id"],
@@ -440,9 +518,11 @@ class DadosSerasa:
                 id_, ja_existia = linha[0], False
         return {"id": id_, "ja_existia": ja_existia, **self.listar(cliente, usuario)}
 
-    def excluir(self, usuario: dict, id_) -> dict:
+    def excluir(self, usuario: dict, id_, cliente=None) -> dict:
         """Tira um envio da página e do retrato das próximas reanálises; a linha fica, com quem excluiu e quando. Só quem
-        enviou ou um administrador. Não existe ou já saiu -> NaoEncontrada; de outra pessoa -> PermissionError."""
+        enviou ou um administrador. Não existe ou já saiu -> NaoEncontrada; de outra pessoa -> PermissionError.
+        cliente: o da página, para a resposta (o envio de uma capa de cadastro novo não tem código); sem ele, a lista do
+        código do envio (ou vazia)."""
         if not self.ativo:
             raise ValueError(AVISO_PC)
         try:
@@ -459,7 +539,71 @@ class DadosSerasa:
             con.execute("UPDATE credito_serasa SET excluido_em = now(), excluido_por = "
                         "(SELECT id FROM usuarios WHERE id = %s), excluido_por_nome = %s WHERE id = %s",
                         [usuario["id"], usuario["nome"], id_])
-        return self.listar(linha[0], usuario)
+        alvo = cliente if cliente not in (None, "") else linha[0]
+        return self.listar(alvo, usuario) if alvo is not None else {"ativo": True, "atual": None, "anteriores": []}
+
+    # --- a capa de análise de crédito (bi/capa_credito.py) -----------------------------------
+    def enviar_cadastro(self, usuario: dict, conteudo: bytes) -> dict:
+        """Lê o PDF e grava os dados sem o código do cliente (que ainda não está no ERP). O mesmo PDF de novo não grava
+        outra vez (ja_existia). PDF que não é o Relato -> ValueError. Devolve {"id", "ja_existia", "item"} (o item no
+        formato da página, com cnpj_digitos)."""
+        if not self.ativo:
+            raise ValueError(AVISO_PC)
+        d = ler_relato(conteudo)
+        if not digitos(d["cnpj"]):
+            raise ValueError(f"o CNPJ do relatório não tem 14 dígitos ({d['cnpj']})")
+        sha = hashlib.sha256(conteudo).hexdigest()
+        score = (d["score"] or {}).get("valor")
+        nome = d["nome_fantasia"] or d["razao_social"] or d["cnpj"]
+        with self.banco.conexao() as con:
+            linha = con.execute(
+                "INSERT INTO credito_serasa (id_cliente, cliente, cnpj, razao_social, emitido_em, arquivo_sha256, "
+                "fundacao, score, dados, enviado_por, enviado_por_nome) VALUES (NULL, %s, %s, %s, %s, %s, %s, %s, "
+                "%s::jsonb, (SELECT id FROM usuarios WHERE id = %s), %s) "
+                "ON CONFLICT (arquivo_sha256) WHERE id_cliente IS NULL AND excluido_em IS NULL DO NOTHING RETURNING id",
+                [nome, d["cnpj"], d["razao_social"], d["emitido_em"], sha, d["fundacao"], score,
+                 json.dumps(_json(d), ensure_ascii=False), usuario["id"], usuario["nome"]]).fetchone()
+            if linha is None:  # o mesmo PDF de novo
+                id_ = con.execute("SELECT id FROM credito_serasa WHERE arquivo_sha256 = %s AND id_cliente IS NULL "
+                                  "AND excluido_em IS NULL", [sha]).fetchone()[0]
+                ja_existia = True
+            else:
+                id_, ja_existia = linha[0], False
+        return {"id": id_, "ja_existia": ja_existia, "item": self.envio(id_, usuario)}
+
+    def envio(self, id_, usuario: dict, cliente: int | None = None) -> dict:
+        """Um envio para a capa de análise, no formato da página, com cnpj_digitos. Sem cliente (cadastro novo): um envio
+        sem código. Com cliente (reanálise): um dos envios dele (_linhas: do código dele ou ligado pelo CNPJ). Não
+        existe, já saiu ou é de outro -> NaoEncontrada."""
+        if not self.ativo:
+            raise ValueError(AVISO_PC)
+        try:
+            id_ = int(id_)
+        except (TypeError, ValueError):
+            raise NaoEncontrada("envie o PDF do Serasa") from None
+        with self.banco.conexao() as con:
+            if cliente is None:
+                r = con.execute(f"SELECT {', '.join(CAMPOS)} FROM credito_serasa WHERE id = %s AND id_cliente IS NULL "
+                                "AND excluido_em IS NULL", [id_]).fetchone()
+                r = dict(zip(CAMPOS, r)) if r else None
+            else:
+                r = next((x for x in self._linhas(con, int(cliente)) if x["id"] == id_), None)
+        if r is None:
+            raise NaoEncontrada("os dados do Serasa não foram encontrados; envie o PDF de novo")
+        item = self._item(r, usuario, self.validade(), dt.date.today())
+        return {**item, "cnpj_digitos": digitos(item["cnpj"])}
+
+    def por_id(self, id_, usuario: dict) -> dict:
+        """Um envio pelo id, mesmo excluído ou de outro cliente: o Serasa de uma capa já registrada (que não muda). Não
+        existe -> NaoEncontrada."""
+        if not self.ativo:
+            raise ValueError(AVISO_PC)
+        with self.banco.conexao() as con:
+            r = con.execute(f"SELECT {', '.join(CAMPOS)} FROM credito_serasa WHERE id = %s", [int(id_)]).fetchone()
+        if r is None:
+            raise NaoEncontrada("os dados do Serasa da capa não foram encontrados")
+        item = self._item(dict(zip(CAMPOS, r)), usuario, self.validade(), dt.date.today())
+        return {**item, "pode_excluir": False, "cnpj_digitos": digitos(item["cnpj"])}
 
     def ultimo(self, cliente: int) -> dict | None:
         """O envio mais recente do cliente, para o retrato de uma reanálise (None = nenhum, ou no PC)."""

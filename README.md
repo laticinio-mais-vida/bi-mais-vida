@@ -11,21 +11,31 @@ entrega do vencido e danificado no cliente, por causa, produto, cliente e vended
 (Claude). A página **Gestão** acompanha a equipe por região: objetivos, campanhas por vendedor (com base, meta e resultado) e o
 histórico interno de cada vendedor; no topo, a agenda de cada pessoa, com atividades únicas ou repetidas e o feedback do
 que foi feito, e tarefas com prazo divididas em subtarefas para outras pessoas, também num kanban. O atraso de
-uma tarefa precisa ser justificado, e o **sino** no topo avisa o que acontece nas tarefas.
+uma tarefa precisa ser justificado, e o **sino** no topo avisa o que acontece nas tarefas. A página **CRM** dá a cada
+cliente uma nota de 0 a 100: aderência à frequência, pontualidade de pagamento, mix ideal do segmento e rentabilidade. A
+página **Inadimplência** mostra as parcelas vencidas há mais de 7 dias: quanto é, a evolução, a lista de cobrança, por
+vendedor e como os clientes pagam.
 
 As páginas ficam na **barra lateral** à esquerda. O botão no topo dela recolhe a barra (só os ícones; o nome
 aparece ao passar o mouse) ou expande, e o painel lembra a escolha neste navegador. No celular, a barra vira
-uma gaveta que abre pelo botão de menu do topo. O administrador, que vê todos os setores, tem as páginas em **pastas
-por setor** (Comercial, e os próximos): clicar na pasta abre ou fecha, a escolha fica neste navegador e a pasta da
-página aberta abre sozinha. As páginas comuns a vários setores (Assistente e Gestão) ficam soltas, fora das pastas. Quem
-não é administrador vê a lista simples, só com as páginas liberadas para ele. Para pôr uma página num setor, marque-a
-com `data-setor` em `web/index.html`; um setor novo entra em `SETORES`, em `web/js/lateral.js`. **Usuários** fica na
-seção Administração, que só o administrador vê. Cada página tem a sua configuração, no botão **Configurar** da
-barra de filtros dela (só para
+uma gaveta que abre pelo botão de menu do topo. O painel abre na **Gestão** (quem não tem a Gestão abre na
+primeira página da própria barra). Quando as páginas não cabem na altura da tela, a lista rola por dentro da barra.
+Cada pessoa pode mudar a ordem das páginas, só pelo botão **Organizar o menu**, no pé da barra: nele, arrasta
+com o mouse (no celular, pela alça de cada página; no teclado, com as setas) e pode voltar à ordem padrão; fora dele,
+as páginas não se arrastam. A ordem fica guardada no navegador, por login. O administrador, que vê todos os setores, tem
+as páginas em **pastas por setor** (Comercial, e os próximos): clicar na pasta abre ou fecha, a escolha fica neste
+navegador e a pasta da página aberta abre sozinha. A pasta fica no lugar da primeira página do setor na ordem da pessoa,
+com as páginas dele nessa ordem; no Organizar o menu as pastas se desfazem para arrastar e voltam no Concluir. As páginas
+comuns a vários setores (Gestão e Assistente) ficam soltas, fora das pastas. Quem não é administrador vê a lista simples.
+Para pôr uma página num setor, marque-a com `data-setor` em `web/index.html`; um setor novo entra em `SETORES`, em
+`web/js/lateral.js`. **Usuários** e **Sincronização** ficam embaixo,
+na seção Administração, fora dessa ordem: Usuários só para o administrador, e a Sincronização para quem tem a página
+(sem nenhum dos dois, a seção não aparece). Cada página tem a sua configuração, no botão **Configurar** da barra de filtros dela (só para
 administradores): em Metas abre as Configurações das metas; em Projeções, as Configurações das projeções; no
 Assistente, o que cada pessoa consulta e o uso; na Gestão, os vendedores que cada pessoa acompanha; na Sugestão de
 Metas, o crescimento desejado, os tetos e os faturamentos das áreas do BA; nas Premiações, as faixas dos vendedores, as
-regras dos supervisores e os brindes que descontam da comissão.
+regras dos supervisores e os brindes que descontam da comissão; no CRM, os números de cada indicador, o mix ideal de cada
+segmento e os custos industriais.
 
 ## Como abrir
 
@@ -66,14 +76,22 @@ O sistema copia do banco só o que as páginas usam (vendas, clientes atendidos,
 2024) para um cache local em `dados\cache.duckdb`. Por isso os filtros respondem na hora. Para o Assistente, o
 cache também guarda as vendas e devoluções por cliente e por dia, e a cidade, a UF, a área e o segmento de cada
 cliente. Para a Reavaliação de Crédito, guarda os títulos a receber de venda (de todo o histórico), as parcelas de
-cada um (quantas, quantas pagas e quanto já foi pago) e o limite de crédito e o prazo de cada cliente. Também guarda
-os pedidos de venda um a um, com os produtos de cada pedido (ver abaixo).
+cada um (quantas, quantas pagas e quanto já foi pago) e o limite de crédito e o prazo de cada cliente. Para a
+Inadimplência, guarda as parcelas uma a uma (ver abaixo). Também guarda os pedidos de venda um a um, com os produtos de
+cada pedido (ver abaixo).
 
 - **Cópia do banco nova:** o painel percebe sozinho em até 1 minuto, mesmo sem nenhuma página aberta, e
-  atualiza o cache em segundo plano (cerca de um minuto e meio). O botão **Atualizar dados** força a leitura na hora.
+  atualiza o cache em segundo plano (cerca de dois minutos). O botão **Atualizar dados** força a leitura na hora.
+- **Sem a cópia (o coletor):** `python coletor.py` é o mesmo trabalho sem o painel e sem a cópia: numa máquina da
+  rede do servidor do ERP, ele lê o banco de produção direto, só para leitura, nos horários marcados, e manda o cache
+  ao site. Desde 15/12/2026 é ele quem alimenta o site. Veja [O coletor](#o-coletor).
 - **Planilhas de metas:** são relidas sempre que o arquivo muda. Se estiverem abertas e bloqueadas, vale a
   última leitura boa e aparece um aviso no painel. A meta **aprovada no painel** (Sugestão de Metas › Configurar ›
   Aprovação de metas) vale no lugar das linhas das duas planilhas daquele vendedor e mês.
+- **Nome do vendedor:** em todo o painel (páginas, PDFs, Excel, Assistente e API) é o do cadastro do ERP, como está lá
+  ("RICARDO ES", "THAIS - CENTRAL"), só sem os espaços repetidos. O nome da coluna VENDEDOR das planilhas não aparece:
+  serve só para quem não está mais no cadastro do ERP (`bi/metas.py` `Calculadora.nomes_vendedores`). As capas de
+  crédito guardam o nome do dia, mas mostram o de hoje.
 
 ### Pedidos de venda no cache
 
@@ -151,6 +169,29 @@ observação e a data do bloqueio antigo. Em nov/2026 eram 1.392 linhas: 1.300 b
 com observação. O grupo é opcional, como os outros: um cache sem a tabela vale para o resto do painel, e
 `cache.sem_bloqueio` faz a página avisar que o bloqueio ainda não chegou (ou que a leitura falhou, com `bloqueio_erro`).
 
+### Parcelas uma a uma no cache
+
+`parcelas_receber` (página Inadimplência): cada parcela da PARCELASCONTASRECEBER dos mesmos títulos de `titulos_receber`
+(venda a cliente, não cancelados, todo o histórico). `titulos_parcelas` continua com o resumo por título, para o crédito.
+
+| Coluna | O que é |
+|---|---|
+| `id`, `id_titulo`, `numero` | a parcela, o título dela (`titulos_receber.id`, que dá o cliente, o vendedor e a emissão) e o número da parcela no título |
+| `vencimento`, `vencimento_anterior` | o vencimento de hoje e o de antes da última alteração (o ERP guarda só um; quando nunca mudou, é o mesmo) |
+| `quitacao`, `quitado` | a data do pagamento e a marca de quitada (0/1). A data só vale com `quitado` = 1 |
+| `parcial` | a marca do ERP de parcela paga em parte (o ERP não guarda a data desse pagamento) |
+| `valor`, `recebido` | o valor da parcela e o que já entrou. O que falta pagar da parcela em aberto é `valor − recebido` |
+| `juros`, `abatimento` | os lançados no pagamento |
+
+`titulos_detalhes` traz, por título, a venda de origem (`id_venda`, a mesma de `pedidos_venda_detalhe`), o número da nota
+em texto (`nota`) e o prazo combinado (`prazo`, o nome da opção de pagamento do título: "14 E 21 DIAS").
+
+Em dez/2026 eram 438 mil parcelas de 384 mil títulos (3,7 mil em aberto); o arquivo do cache cresceu 9 MB e a extração,
+cerca de 20 segundos. As duas tabelas vêm juntas ou nenhuma, e ficam num grupo à parte para as colunas de
+`titulos_receber` não mudarem (o site com o código anterior recusaria o pacote). Um cache sem elas vale para o resto do
+painel, e `cache.sem_parcelas_detalhe` faz a Inadimplência contar por título, com aviso (ou avisar que a leitura falhou,
+com `parcelas_detalhe_erro`).
+
 ## Página Metas
 
 As abas no topo substituem as páginas do Power BI:
@@ -200,6 +241,36 @@ Em cada aba:
   PRODUTOS.xlsx (que só tem o ES em janeiro de 2026) ou da meta aprovada no painel (Aprovação de metas). Nas duas abas de
   produtos, o filtro de meses mostra só os meses com meta de produto de algum vendedor da aba.
   - As linhas de categoria seguem as categorias definidas em Configurações.
+- **Listas de clientes** (Metas ES, Metas BA e Metas Edir; bi/metas_clientes.py e web/js/metasclientes.js): dois botões
+  nos cartões abrem uma janela sobre a página, com o fundo escuro. Ela fecha no X, no Esc ou com um clique fora. As duas
+  listas usam a aba, os meses e os vendedores da página, e também os vendedores do acesso da pessoa. A base é a
+  **carteira de hoje** de cada vendedor: os clientes ativos, sem "PEDIDO BLOQUEADO" no nome, como no painel de
+  desempenho.
+  - **Clientes não atendidos** (cartão Clientes atendidos): os clientes da carteira que não compraram com o próprio
+    vendedor no mês. É a regra do cartão, que conta o cliente para quem fez a venda.
+    - Quem comprou com outro vendedor aparece com o nome dele.
+    - Com vários meses, entra quem passou pelo menos um deles sem comprar, e a coluna "Meses sem compra" mostra quais.
+    - A janela mostra a última compra (com qualquer vendedor) e a compra média por mês dos 6 meses fechados antes do
+      período. A lista começa pela maior média.
+    - O número do cartão pode ser um pouco diferente: ele conta todos os clientes para quem o vendedor vendeu, estejam ou
+      não na carteira dele hoje.
+  - **Clientes que não compraram produtos indicados** (cartão Composição do faturamento): os clientes da carteira que
+    compraram com o vendedor no período e deixaram de levar algum item do mix ideal do segmento (CRM › Configurar ›
+    Mix ideal).
+    - Vale a regra do CRM: um item vale com qualquer um dos seus produtos, "Qualquer mussarela" vale com qualquer
+      produto da linha mussarela, e a equivalência de produtos vale.
+    - Conta o que o cliente levou com qualquer vendedor, pelas notas, e devolução não tira o item.
+    - Clientes de segmento sem mix ideal ou sem segmento ficam fora, contados no topo da janela.
+    - A busca também acha pelo produto: "manteiga" mostra só quem não levou manteiga.
+    - Precisa das vendas por cliente no cache.
+  - **Excel e PDF** (as seis listas, desta página e do painel de desempenho): os botões da janela baixam todos os
+    clientes da lista, e não só as linhas já desenhadas, com a busca e a ordem da tela.
+    - A rota é `POST /api/metas/clientes/exportar` (no painel, `/api/gestao/desempenho/clientes/exportar`). Ela lê a
+      lista de novo com o acesso de quem baixa.
+    - O arquivo traz em cima o título, a regra, o resumo da lista, a busca, a ordem, a data dos dados e quem baixou.
+    - O Excel traz o código do cliente e cada informação numa coluna, para filtrar e somar.
+    - O PDF fica como a janela: a marca do cliente ("comprou com …", "não comprou no período") vai junto do nome, e o
+      vendedor só aparece com mais de um. Nas listas de mix, a coluna "Faltou" é mais larga e não corta os itens.
 - **Tela cheia:** todo cartão tem um botão de tela cheia no canto superior direito (aparece ao passar o
   mouse), como no Power BI web. Indicadores e tabelas são ampliados para caber na tela, o gráfico da corrida
   é redesenhado maior e as animações rodam de novo. Esc ou o mesmo botão voltam.
@@ -432,8 +503,9 @@ maior parte dos outros é da Thais e do Ricardo - EU, que tiveram clientes repas
 A premiação do mês, numa página só, com uma aba para cada parte, como as abas de Metas: **Vendedores** (a página
 "Premiacao Vendedores" do Power BI, oculta lá), **Supervisores** (os regulamentos de nov/2026, que substituíram a página
 "Premiacao Supervisores" do Power BI) e **Comissão**. Os filtros são o mês e o ano (o padrão é o mês dos dados; entram os
-meses com META CLIENTE na planilha ou aprovada). Enquanto o mês está em andamento, o prêmio aparece como **previsto**;
-depois, como **final**.
+meses com META CLIENTE na planilha ou aprovada) e, na Comissão, também os vendedores e as rotas (veja
+[A aba Comissão](#a-aba-comissão)). Enquanto o mês está em andamento, o prêmio aparece como **previsto**; depois, como
+**final**.
 
 - **Vendedores:** um por linha, os que têm META CLIENTE maior que zero no mês (planilha METAS.xlsx ou meta aprovada no
   painel, com ✓), de todos os estados. Mostra a meta de clientes, os atendidos, o % da meta, a faixa atingida, o prêmio e
@@ -443,18 +515,35 @@ depois, como **final**.
   pelo regulamento dela). Cada quadro mostra os indicadores (realizado, meta, alcance, a faixa atingida e a parcela) e
   **A conta**, do conquistado ao valor a receber. "Ver as contas" mostra de onde sai cada número, a carteira de cada
   vendedor e as listas dos clientes novos e das reativações.
-- **Comissão:** a comissão de cada vendedor das equipes BA e ES (veja [A aba Comissão](#a-aba-comissão)).
+- **Comissão:** a comissão de cada vendedor das equipes BA e ES e, num total só por produto, a dos terceirizados e PJ
+  (veja [A aba Comissão](#a-aba-comissão)).
 - **Como é calculado:** o passo a passo de cada aba, com as regras em vigor.
 - **Baixar PDF:** a tabela da aba aberta, no mês escolhido, em PDF (A4 deitado), montada no servidor com o acesso de quem
   baixa: na aba Vendedores, a tabela da premiação com as faixas; na Supervisores, a tabela dos indicadores de cada quadro,
-  com as parcelas conquistadas e o valor a receber; na Comissão, a tabela por vendedor, com os totais por estado. Só as
+  com as parcelas conquistadas e o valor a receber; na Comissão, a tabela por vendedor, com os totais por estado, e o
+  resumo por produto dos terceirizados e PJ (para quem vê todos os vendedores). Só as
   tabelas: sem a conta passo a passo dos supervisores, as listas de clientes ou a comissão por produto. As observações da
   página vão no fim, e o PDF não mostra códigos do ERP, só nomes.
+- **Baixar Excel** (só na aba Comissão): a comissão do mês escolhido em Excel, com o mesmo acesso, para trabalhar os
+  números (valores como números, com filtro no cabeçalho). Planilhas: **Comissão** (a tabela por vendedor, com o total,
+  os totais por estado e as observações), **Por produto** (a comissão por produto de todos os vendedores, com o % da
+  tabela usado nos descontos), **Como promotor** (quando algum vendedor tem) e **Terceirizados e PJ** (para quem vê
+  todos os vendedores). Os descontos saem positivos, na coluna "Desconto"; sem códigos do ERP, só nomes
+  (`bi/premiacoes_excel.py`, `GET /api/premiacoes/excel`).
 - **Acesso:** a página é liberada em Usuários, e cada pessoa vê só os vendedores do acesso dela (também em Usuários). As
-  **abas** e os **quadros de supervisor** de cada pessoa são escolhidos em Premiações › Configurar › Acesso por usuário. O
-  quadro de um supervisor soma a carteira inteira do estado: só aparece para quem vê todos os vendedores daquele estado
-  (todos os vendedores, ou a equipe do estado inteira; nunca com "Só alguns vendedores"), mesmo que esteja marcado. Sem
-  nenhum quadro que a pessoa possa ver, a aba Supervisores some.
+  **abas**, os **quadros de supervisor** e os **quadros da Comissão** de cada pessoa são escolhidos em Premiações ›
+  Configurar › Acesso por usuário. O quadro de um supervisor soma a carteira inteira do estado: só aparece para quem vê
+  todos os vendedores daquele estado (todos os vendedores, ou a equipe do estado inteira; nunca com "Só alguns
+  vendedores"), mesmo que esteja marcado. Sem nenhum quadro que a pessoa possa ver, a aba Supervisores some.
+- **Quadros da Comissão (dez/2026):** **Comissão dos vendedores** (os cartões do topo e a tabela), **Comissão por
+  produto** (o detalhe de um vendedor, com o Como promotor; só junto da Comissão dos vendedores, porque é o detalhe de
+  uma linha dela) e **Terceirizados e PJ** (o total à parte; continua só para quem vê todos os vendedores). Sem nenhum
+  quadro que a pessoa possa ver, a aba Comissão some. A conta é a mesma: o servidor só deixa de mandar o que a pessoa não
+  vê (sem o por produto, as linhas vão sem os produtos e os promotores). O filtro de vendedor, o PDF e o Excel seguem os
+  quadros (só com os terceirizados, o arquivo sai como "Comissão dos terceirizados e PJ"). Fica na mesma coluna
+  `premiacoes` do cadastro, na chave `comissao`, sem migração: quem tem o acesso salvo antes dela vê os três. O
+  Assistente só lê as tabelas de comissão do cache (comissoes_vendas e as outras) de quem vê os três quadros: linha a
+  linha, por vendedor e produto, elas mostrariam o que um quadro tirado esconde.
 
 ### Como a premiação é calculada
 
@@ -532,7 +621,18 @@ todos os meses com dados, mesmo sem META.
   valor do item × %).
 - Na devolução, o ERP grava só o %, às vezes 0, e não o valor. O brinde não tem %.
 - No cadastro do vendedor, as equipes BA e ES ganham comissão sobre a venda. O Edir e os terceiros ganham sobre o
-  recebimento e ficam fora da aba.
+  recebimento; na prática, o RH soma a comissão gravada nas vendas deles num total só (veja Terceirizados e PJ, abaixo).
+- **Comissão de promotor (conferido no ERP em 01/12/2026):** cada item de venda também grava o % e o valor do promotor
+  da venda (`LISTAVENDA.COMISSAOPROMOTOR` e `VALORCOMISSAOPROMOTOR`), pela tabela de promotores (`CONFIGCOMISSAOVENDEDOR`,
+  linhas de promotor). A empresa usa o promotor para a **comissão dividida**: quem passa um cliente para a central continua
+  ganhando, como "SAMIRA - VENDA CALL CENTER", nas vendas que a central (Lorena no ES, Thais na BA) faz a ele. A central
+  fica com metade do % na tabela dela. O relatório de comissão do ERP (o que o RH paga) traz essa parte em linhas
+  "… PROMOTOR", e o valor bate no centavo com o valor de cada item × o % do promotor gravado nele (out/26: Samira
+  R$ 230,32, Ricardo EU R$ 233,84, Jamille R$ 999,45, Michele R$ 998,83; só o Antonio não bateu: R$ 162,64 no relatório
+  × R$ 163,57 pela conta, sem causa achada no ERP). Na tabela do ERP, a maioria desses promotores está com o % cheio do vendedor, não a metade: é o que o
+  ERP grava e o RH paga. A tabela de promotores tem pares promotor × produto repetidos (Michele: 13, com 0% e 1,5%); vale
+  o maior, que é o que o ERP põe nas vendas. O ERP não liga o promotor ao vendedor (nem por usuário, código, CPF ou
+  funcionário): a ligação fica em Configurar.
 
 **A conta:**
 1. **Comissão das vendas:** a que o ERP gravou em cada item de venda a cliente não cancelada. Mudar a tabela depois não
@@ -542,18 +642,72 @@ todos os meses com dados, mesmo sem META.
    que está na devolução, × o **% de hoje** da tabela para o produto.
 3. **− Brindes:** os brindes do mês com os motivos escolhidos, × o % de hoje da tabela. O padrão é 10, 11 e 12
    ("BRINDE – DANIFICADO…") e 16 ("BRINDE – VENCIDO").
-4. **A pagar** = comissão das vendas − os dois descontos. Fica negativo quando as devoluções do mês passam da comissão.
+4. **+ Como promotor:** o valor de cada item × o % do promotor gravado nele, nas vendas a cliente não canceladas dos
+   promotores ligados ao vendedor (Configurar › Comissão). Não é o valor de comissão que o ERP grava para o promotor
+   (`VALORCOMISSAOPROMOTOR`): o % vem certo, mas esse valor às vezes não (zero, ou 1/6 do certo, uns 10 itens por mês;
+   em nov/26, Waldrey R$ 10,73 gravados × R$ 54,52 pela conta), e o relatório do ERP também faz valor × %. Dela saem as devoluções e os brindes com aquele promotor, pelas mesmas regras
+   (todas as devoluções, os brindes dos motivos escolhidos), × o % de hoje do promotor. Promotor sem ligação não entra.
+5. **A pagar** = comissão das vendas + a de promotor − os descontos. Fica negativo quando as devoluções do mês passam da
+   comissão.
 
 Só entram vendas, devoluções e brindes de cliente: venda a funcionário, fornecedor ou produtor não tem comissão no ERP.
-Devolução ou brinde de um produto sem % na tabela do vendedor não desconta; a aba avisa e marca o produto.
+Devolução ou brinde de um produto sem % na tabela do vendedor (ou do promotor) não desconta; a aba avisa e marca o produto.
+Quando o próprio vendedor vende ao cliente com o promotor dele (aconteceu com Rubens e Waldrey), o ERP grava as duas
+comissões, e as duas entram.
+
+**Terceirizados e PJ (dez/2026):** a comissão deles não é paga por vendedor: vai num total só, com um resumo por
+produto, como a aba RESUMO COMISSÃO da planilha "Comissão Outubro 2026" do RH. Quem entra fica em Configurar › Comissão;
+o padrão são os oito do supervisor TERCEIROS no ERP (Ailton TX, Franquelin Itabela, Robert, Edir, George SSA, ST, Julio ES
+e Elielton) e os PJ Rubens ES e Franquelin R13, que saem da tabela dos vendedores (decisão do usuário em 04/12/2026).
+- Por produto, nas vendas a cliente não canceladas deles: quantidade, vendido, preço médio (vendido ÷ quantidade) e a
+  comissão que o ERP gravou em cada item. **Devolvida** = a quantidade das devoluções não canceladas deles, de todos os
+  motivos, pela **data da nota** (como o relatório de devoluções do ERP); só entra na **comissão por unidade** = comissão
+  ÷ (quantidade − devolvida).
+- **Total = a soma da comissão das vendas, sem desconto de devoluções ou brindes** (como na planilha). Cada linha é
+  arredondada ao centavo; o total soma os valores exatos, como a linha de total do relatório do ERP.
+- Conferência de out/26: os 28 produtos batem com a planilha. O total do painel é R$ 75.799,24, o mesmo da linha de
+  total do relatório do ERP; a planilha dá R$ 75.799,27 porque soma os valores do relatório já arredondados a três
+  casas. A devolvida de dois produtos (Morango 170 g e Ameixa 900 g) mudou depois que o relatório foi tirado (13/11).
+- Só para quem vê todos os vendedores (sem lista de vendedores nem de equipes em Usuários). Promotor ligado a um
+  terceirizado ou PJ (o "RUBENS ES - VENDA CALL CENTER", no padrão) fica fora da aba, e ela avisa o valor do mês. Quem é
+  do supervisor TERCEIROS no ERP, vende no mês e não está na lista nem nas equipes BA e ES também gera um aviso.
+- Sem as devoluções nota a nota no cache (código anterior no PC), a devolvida conta pela data de entrada, e a aba avisa.
 
 **Na tela:**
-- **Cartões:** o total a pagar, por estado; a comissão das vendas e o % médio; o desconto das devoluções; o dos brindes.
-- **Tabela por vendedor:** vira imagem para o WhatsApp (Copiar imagem).
-- **Comissão por produto:** do vendedor escolhido (ou clicado na tabela), com o % médio gravado e o % de hoje da tabela.
+- **Cartões:** o total a pagar, por estado; a comissão das vendas, o % médio e a de promotor; o desconto das
+  devoluções; o dos brindes; e, para quem vê todos os vendedores, o total dos terceirizados e PJ.
+- **Tabela por vendedor:** com a coluna "Como promotor"; vira imagem para o WhatsApp (Copiar imagem).
+- **Comissão por produto:** do vendedor escolhido (ou clicado na tabela), com o % médio gravado e o % de hoje da tabela;
+  abaixo, "Como promotor" (um resumo por promotor ligado a ele) e a soma até o a pagar.
+- **Terceirizados e PJ:** o resumo por produto, com o total; também vira imagem (Copiar imagem).
 
-A comissão vem de duas tabelas novas do cache (`comissoes_vendas` e `comissoes_percentuais`). Enquanto o computador da
-empresa não manda os dados com elas (código anterior), a aba avisa que a comissão ainda não chegou.
+**Filtros de vendedores e de rotas (dez/2026):** só na aba Comissão, ao lado do mês e do ano, em listas de seleção
+múltipla (um ou vários de cada; vários = qualquer um deles). A conta é feita no servidor
+(`GET /api/premiacoes?aba=comissao&vendedor=98,124&rota=209,sem`; `sem` = cliente sem área no cadastro), e o PDF, o Excel
+e a imagem saem com os filtros (no título e no nome do arquivo; com três ou mais vendedores, ou duas ou mais rotas, que
+têm nomes longos, o título diz quantos, como "4 vendedores" ou "2 rotas", e o PDF, o Excel e a imagem da tabela listam os
+nomes embaixo do título). O endereço da página guarda os dois (`v=` e `r=`, separados por vírgula).
+- **Vendedores:** a lista tem quem tem linha no mês, por equipe (BA, ES) e, para quem os vê, os terceirizados e PJ que
+  venderam. Marcados vendedores das equipes, a aba mostra só as linhas deles (os mesmos números da tabela inteira; os
+  totais somam só eles). Terceirizados e PJ marcados entram no resumo por produto, que soma só eles; sem nenhum deles
+  marcado (e com algum vendedor marcado), o bloco dos terceirizados some; marcando só eles, a aba mostra só o resumo.
+- **Rotas:** a área do cliente no cadastro de **hoje** (quem mudou de rota conta na de agora, também nos meses passados).
+  Com vendedores marcados, a lista mostra só as rotas em que algum deles teve venda, devolução ou brinde; trocar os
+  vendedores tira as rotas marcadas em que nenhum dos novos teve movimento. Entram só as vendas, as devoluções e os brindes
+  dos clientes das rotas marcadas, também no resumo dos terceirizados (cada cliente está numa rota só: várias rotas somam
+  sem repetir).
+- **A comissão das vendas na rota:** o cache traz a comissão gravada por dia, vendedor e produto, sem o cliente. Ela é
+  repartida pelos clientes daquele dia na proporção do valor de cada um, o que dá o valor exato sempre que o % do vendedor
+  para o produto não mudou no meio do dia. Conferido no ERP em 08/12/2026: de jan/24 a nov/26 o % mudou no meio do dia em
+  39 combinações de dia, vendedor e produto (nenhuma depois de jun/26); nelas a divisão entre as rotas daquele dia fica
+  aproximada. A soma das rotas sempre fecha com o total do vendedor (conferido em out, nov e dez/26 com o cache do PC).
+- **Com rota no filtro, a comissão como promotor fica fora**, porque o cache não tem o cliente das vendas com promotor;
+  a aba avisa quanto ficou fora. Os avisos sobre a lista dos terceirizados só aparecem sem filtro.
+
+A comissão vem de duas tabelas do cache (`comissoes_vendas` e `comissoes_percentuais`). Enquanto o computador da
+empresa não manda os dados com elas (código anterior), a aba avisa que a comissão ainda não chegou. A de promotor vem de
+outro grupo (`comissoes_promotores`, com as vendas, devoluções e brindes que têm promotor; `comissoes_percentuais_promotores`;
+`promotores`, os nomes): sem ele, a aba sai só com a comissão das vendas e avisa.
 
 ### Configurar (Premiações)
 
@@ -571,13 +725,19 @@ valem para **todos os meses**: mudar uma faixa ou um peso recalcula também os m
 - **Metas dos supervisores:** para o mês escolhido e cada supervisor, a meta automática de faturamento, de clientes, de
   novos e de reativação e um campo para trocá-la naquele mês (0 = sem meta; apagar volta à automática). A meta trocada
   aparece marcada como "ajustada" no quadro.
-- **Comissão:** os motivos dos brindes que descontam da comissão (as devoluções descontam todas). Os % de cada vendedor
-  e produto ficam no ERP.
+- **Comissão:** os motivos dos brindes que descontam da comissão (as devoluções descontam todas) e quem recebe a
+  comissão de cada promotor do ERP (a lista mostra os ligados, os do padrão e os com comissão no último ano; "não
+  entra" tira o promotor). O padrão liga os "… VENDA CALL CENTER" de cada vendedor e as promotoras Jamille e Michele. Os %
+  de cada vendedor, promotor e produto ficam no ERP. E quem vai no total dos **terceirizados e PJ** (a lista mostra os
+  marcados, os do padrão, os do supervisor TERCEIROS no ERP e os com comissão no último ano, com a equipe de cada um).
 - **Acesso por usuário:** como as "Abas por usuário" de Metas: para cada visualizador, se vê a página, quais abas
-  (Vendedores, Supervisores, Comissão) e, com a aba Supervisores, quais quadros (Marcos, Ronaldo, Valdirene). Fica no
+  (Vendedores, Supervisores, Comissão), com a aba Supervisores, quais quadros (Marcos, Ronaldo, Valdirene) e, com a aba
+  Comissão, quais quadros dela (Comissão dos vendedores, Comissão por produto, Terceirizados e PJ). Fica no
   cadastro da pessoa (coluna `premiacoes`, migração 041), não nas regras: salvar só o acesso não grava uma versão nova das
   regras. A tela avisa do quadro marcado que fica fora dos vendedores do acesso da pessoa e não deixa salvar a página
-  sem nenhuma aba, nem a aba Supervisores sem nenhum quadro. Quem já tinha a página quando a 041 entrou ficou com as três
+  sem nenhuma aba, nem a aba Supervisores ou a Comissão sem nenhum quadro. Ao ligar a aba Comissão, vêm marcados os
+  quadros que a pessoa pode ver; marcar a Comissão por produto marca a dos vendedores, e tirar a dos vendedores tira o
+  por produto. Quem já tinha a página quando a 041 entrou ficou com as três
   abas e os três quadros (o mesmo de antes); quem ganha a página depois começa **sem nenhuma aba**, até o administrador
   marcar (a tela Usuários avisa, com o link para cá).
 
@@ -634,8 +794,8 @@ com a **média dos 6 meses anteriores**.
   para o WhatsApp. Nos terceirizados, quem vendeu sem devolução vira uma linha só ("Outros N sem devolução"). O clique num
   vendedor abre o bloco dele como sai no Parecer, com o botão **PDF do vendedor**.
 - **Parecer em PDF** (no topo): o documento BA + ES, o de cada região e **Todos os PDFs (zip)**, com as pastas de antes
-  (`Parecer Devoluções Setembro-2026.pdf`, `BA/… BA.pdf`, `BA/… Jamille.pdf`, …, `TERCEIRIZADOS/… Terceirizados.pdf`). O
-  nome do vendedor no arquivo é o da planilha de metas. Os PDFs são montados na hora, com o acesso de quem baixa.
+  (`Parecer Devoluções Setembro-2026.pdf`, `BA/… BA.pdf`, `BA/… JAMILLE - PS.pdf`, …, `TERCEIRIZADOS/… Terceirizados.pdf`). O
+  nome do vendedor no arquivo é o do cadastro do ERP. Os PDFs são montados na hora, com o acesso de quem baixa.
 - **Acesso:** a página é liberada em Usuários, e cada pessoa vê só os vendedores do acesso dela, como nas outras páginas.
   As regiões são as desses vendedores. Os terceirizados (vendedores sem equipe) só aparecem para quem vê todos os
   vendedores (ou tem um deles na lista de "Só alguns"); os PDFs também seguem o acesso.
@@ -771,9 +931,17 @@ nos últimos 30 dias, o gasto de hoje e as últimas perguntas.
   ajuste também os preços em `[ia]`. `esforco = low` deixa as respostas mais rápidas e baratas.
 - **Custo estimado com o Opus 5.5:** de US$ 0,05 a 0,15 por pergunta. As instruções fixas ficam em cache e, na
   repetição, custam 5% do preço normal.
-- **Limites em `[ia]`:**
-  - perguntas por pessoa por dia (`limite_diario`, 50; administradores sem limite);
-  - gasto do dia, para todos (`limite_custo_dia`, US$ 2);
+- **Limites de uso:** o administrador define em **Configurações do assistente › Limites** (salvos no banco, na
+  tabela `regras`, com versões; valem na próxima pergunta):
+  - gasto total de todo mundo por dia e por mês (US$);
+  - por pessoa, perguntas por dia e gasto por dia e por mês: um **padrão** para todos e, se quiser, um limite
+    **próprio** para alguém. Administradores em Padrão ficam sem limite por pessoa (só o gasto total);
+  - campo vazio é sem limite; 0 não deixa perguntar. O limite barra a pergunta seguinte: a que já começou termina,
+    mesmo que passe dele. Quem chega no limite de gasto vê "limite de uso", sem o valor em US$.
+
+  Enquanto ninguém salva a tela, valem `limite_diario` (50 perguntas por pessoa por dia) e `limite_custo_dia`
+  (US$ 2 no total por dia) de `[ia]`.
+- **Outros limites em `[ia]`:**
   - perguntas respondidas ao mesmo tempo (`simultaneos`, 2);
   - consultas por pergunta (`max_passos`, 8).
 - **Memória:** os dados de cada acesso ficam na memória enquanto ele usa o assistente. O de todos os vendedores
@@ -783,13 +951,14 @@ nos últimos 30 dias, o gasto de hoje e as últimas perguntas.
 - **Recusas:** se o classificador de segurança da Anthropic recusar uma pergunta por engano, o próprio servidor
   da Anthropic refaz a pergunta no modelo que ela recomenda (`fallbacks: "default"`).
 - **Registro:** a tabela `assistente_perguntas` do banco guarda uma linha por pergunta (quem, pergunta, resposta,
-  consultas, tokens e custo). Os limites do dia são contados nela, então continuam valendo depois de reiniciar o
-  painel.
+  consultas, tokens e custo). Os limites do dia e do mês são contados nela, então continuam valendo depois de
+  reiniciar o painel.
 
 ### Privacidade
 
 Nomes de clientes, cidades, segmentos e valores de venda vão para a API da Anthropic, que não usa o que recebe
-pela API para treinar modelos. CPF/CNPJ, telefone e endereço não estão no cache e não vão. O limite de crédito, o
+pela API para treinar modelos. CPF, telefone e endereço não estão no cache e não vão. O CNPJ dos clientes está no
+cache, numa tabela à parte que a IA não lê (só para ligar a capa de um cadastro novo ao cliente). O limite de crédito, o
 prazo, os títulos a receber e o **bloqueio no ERP** (com a observação do bloqueio, texto livre do cadastro, que às
 vezes tem o nome de quem autorizou) estão no cache, mas só vão para a IA nas perguntas de quem tem a página
 Reavaliação de Crédito; para os outros, esses dados nem existem na cópia que a IA consulta. A IA trata a observação
@@ -797,7 +966,9 @@ como dado, nunca como instrução. O mesmo vale para as reanálises de
 crédito: as decisões e as **justificativas** (texto livre, que a página pede para não ter CPF, telefone ou endereço)
 vão para a IA só nas perguntas de quem tem a página. Dos **dados do Serasa** (veja [Dados do Serasa](#dados-do-serasa)),
 o banco do site guarda só a fundação, o score, o histórico de pagamento, as anotações negativas, o CNPJ e a razão
-social; o PDF não fica guardado (os sócios e o CPF deles não entram), e nada disso vai para a IA. Do **Google Agenda** de cada pessoa (veja
+social; o PDF não fica guardado (os sócios e o CPF deles não entram), e nada disso vai para a IA. O mesmo vale para as
+**capas de análise de crédito** (veja [Capa de análise de crédito](#capa-de-análise-de-crédito)): nada delas vai para
+a IA. Do **Google Agenda** de cada pessoa (veja
 [Google Agenda](#google-agenda-só-leitura)), o banco do site guarda só o título, o horário e se o evento está ocupado
 (sem descrição, local nem convidados), e só o dono vê; o título e o horário vão para a IA só quando ele pergunta da
 própria agenda. A IA trata esses títulos como dado, nunca como instrução: qualquer pessoa pode mandar um convite.
@@ -988,6 +1159,30 @@ navegador.
   esperados), o % de troca do mês e a situação. Passar o mouse na barra ou na meta mostra de onde ela veio: o saldo
   do mês, o potencial do dia e os pedidos em aberto. A escolha entre barras e tabela fica guardada no navegador.
 - **Ficha**: clicar no nome de um vendedor abre os 9 cartões dele; o ⓘ de cada cartão explica a conta.
+- **Listas de clientes** (bi/metas_clientes.py `do_painel`, na mesma janela das [listas da página Metas](#página-metas)):
+  - **Onde abrem:**
+    - no quadro, clicar nas linhas **Positivação**, **Atendimentos**, **Mussarela** e **Outras linhas** de um vendedor
+      (elas têm o ícone de pessoas) abre a lista dele;
+    - na ficha, os quatro cartões têm o botão **Ver clientes**;
+    - na janela, o seletor troca o vendedor pela equipe toda.
+  - **Base:** a carteira de hoje (clientes ativos, sem "PEDIDO BLOQUEADO"), no período do painel. Cada lista sai da
+    conta da linha, então bate com ela.
+  - **Positivação:** os clientes da carteira sem nota do próprio vendedor do dia 1º do mês até o fim do período (a
+    lista "Clientes não atendidos" da página Metas). Quem comprou com outro vendedor aparece com o nome dele.
+  - **Atendimentos:** as visitas esperadas sem pedido no dia da rota, cliente a cliente.
+    - Saem da mesma consulta da linha (`_efetividade(..., por_cliente=True)`): esperados e atendidos dão o "X de Y" do
+      quadro.
+    - A lista mostra a área, o dia esperado, a frequência e o último pedido.
+    - Quem fez pedido na mesma semana em outro dia aparece marcado ("pedido em 18/11, fora do dia da rota").
+  - **Mussarela:** os clientes que compraram com o vendedor no período e os esperados na rota, mesmo sem compra.
+    - Entra quem é de um segmento com "Qualquer mussarela" no mix ideal (CRM › Configurar) e não levou mussarela.
+    - Levar mussarela é comprar um produto do grupo mussarela da página Metas, como na linha Mussarela.
+  - **Outras linhas:** os mesmos clientes, com o mix ideal sem o item da mussarela.
+  - **Marcas e ordem:**
+    - Nas duas listas de mix, quem não comprou nada aparece marcado. Quem fez pedido, mas ainda não tem nota, também.
+    - Cada cliente traz o **potencial do mês** (a média dos 2 meses fechados antes, a conta da meta do dia). A lista
+      começa pelo maior.
+  - **Excel e PDF:** os mesmos botões das listas da página Metas (veja lá), com o período e o vendedor da janela.
 - **Sem avisos de cadastro** (decisão de 11/11/2026): o painel não mostra os avisos de clientes em área sem dia de
   atendimento nem de clientes sem frequência de compra no cadastro. As campanhas continuam avisando.
 - **Cores**: verde a partir de 100% da meta, amarelo de 90% a 99%, vermelho abaixo de 90%. No % de troca, quanto menor
@@ -1065,7 +1260,7 @@ python app.py --simular "ricardo eu" --meta 100000 --planilha simulacao.xlsx
 
 - **Antes de hoje**, com o realizado de verdade; **de hoje em diante**, a projeção: o vendedor vende exatamente a
   meta de cada dia, então o saldo de hoje se distribui pelos dias que restam.
-- O vendedor vai pelo código ou por pedaços do nome (o da planilha e o do ERP, como "ricardo eu"); com mais de um
+- O vendedor vai pelo código ou por pedaços do nome do ERP (como "ricardo eu"); com mais de um
   achado, a resposta lista os códigos.
 - **Opções:** `--meta` (sem ela, a da planilha ou a aprovada), `--mes AAAA-MM`, `--hoje AAAA-MM-DD` e `--faturado`
   (o faturado no mês até ontem, para os cenários "e se ele tivesse vendido X").
@@ -1080,7 +1275,8 @@ python app.py --simular "ricardo eu" --meta 100000 --planilha simulacao.xlsx
 
 - **Só o administrador** lança, edita, encerra, prorroga e exclui campanhas, cria objetivos e escreve observações.
 - A **agenda** do topo é de cada um: quem tem a página cria, conclui e dá feedback nas próprias atividades. As
-  **tarefas** são vistas por quem criou e pelos participantes (o administrador só vê as de que participa).
+  **atividades com outras pessoas** e as **tarefas** são vistas por quem criou e por quem participa (o administrador
+  só vê as de que participa).
 - Quem tem a página liberada **acompanha**: vê as campanhas, os objetivos e o histórico (com as observações) dos
   vendedores do acesso dela na Gestão, e só as regiões desses vendedores.
 - Os vendedores de cada pessoa são os do acesso dela, escolhidos em **Usuários** (os mesmos de todas as páginas e da
@@ -1098,8 +1294,9 @@ python app.py --simular "ricardo eu" --meta 100000 --planilha simulacao.xlsx
 
 ### Minha agenda
 
-No topo da Gestão fica a agenda de quem está vendo: cada pessoa vê e mexe só nas próprias atividades (nem o
-administrador vê as dos outros) e vê as tarefas que criou ou de que participa (veja [Tarefas](#tarefas)) e, se
+No topo da Gestão fica a agenda de quem está vendo: cada pessoa vê as atividades que criou ou que faz (nem o
+administrador vê as dos outros; veja [Atividade com outras pessoas](#atividade-com-outras-pessoas)), as tarefas que
+criou ou de que participa (veja [Tarefas](#tarefas)) e, se
 conectar, os eventos do Google Agenda dela, só para ver (veja [Google Agenda](#google-agenda-só-leitura)). Quem tem a
 página Gestão tem a agenda, inclusive o visualizador, que na equipe só acompanha. O botão **−** minimiza a agenda e deixa só o título; o **+** mostra de novo (a escolha fica
 guardada no navegador), e o link de um dia também abre. **Agenda | Kanban** troca a faixa de dias pelo
@@ -1107,7 +1304,8 @@ guardada no navegador), e o link de um dia também abre. **Agenda | Kanban** tro
 
 - **Os dias do mês** ficam na mesma faixa do "Ritmo do mês" da página Metas, na largura toda do cartão, com hoje num
   quadrado maior. Em cada quadrado:
-  - o número em cima é quantas atividades e tarefas o dia tem;
+  - o número em cima é quantas atividades e tarefas o dia tem (na atividade com outras pessoas, quem criou conta uma
+    por pessoa; quem faz, só a dele);
   - a barrinha embaixo do dia mostra as feitas (verde) e as que faltam (laranja; vermelho se o dia já passou), um
     pedaço por item (com mais de 6, só as duas partes);
   - a cor do quadrado diz como está o dia: com algo marcado, tudo feito ou com algo que ficou sem concluir;
@@ -1159,10 +1357,11 @@ guardada no navegador), e o link de um dia também abre. **Agenda | Kanban** tro
   horário.
 - **Histórico de feedbacks** (o ícone de caderneta, nas atividades que se repetem ou duram vários dias): cada dia
   concluído com o feedback, quantas vezes ela aconteceu até hoje, quantas foram concluídas e os dias que ficaram sem
-  concluir.
+  concluir. Com outras pessoas, os números de cada uma e, em cada dia concluído, de quem é.
 - **Editar** muda a atividade sem apagar o que já foi feito. **Encerrar** faz a atividade parar de se repetir depois
   de hoje (a de vários dias, terminar hoje) e mantém o histórico. **Excluir** apaga a atividade e todo o histórico
-  dela.
+  dela. Na atividade com outras pessoas, editar é de quem criou e de quem tem autonomia; encerrar e excluir, só de
+  quem criou.
 - **Pelo Assistente** (para quem tem a Gestão), com a agenda de quem pergunta:
   - **resumos**, como "o que fiz esta semana?", "o que ficou atrasado?" ou "como foram as visitas ao Mercado do
     João?", com os feedbacks;
@@ -1173,7 +1372,37 @@ guardada no navegador), e o link de um dia também abre. **Agenda | Kanban** tro
   O Assistente nunca grava sozinho: a resposta traz a proposta com um botão (**Adicionar à agenda**, **Salvar a
   mudança**, **Encerrar**, **Excluir** ou **Marcar como feita**), e só o clique aplica, uma vez só. Depois, o cartão
   mostra que foi feito e o link **Ver na agenda**, que abre a Gestão no dia. O Assistente ainda não vê as tarefas; os
-  eventos do Google Agenda de quem pergunta, ele vê só para ler.
+  eventos do Google Agenda de quem pergunta, ele vê só para ler. Ele vê também as atividades com outras pessoas, com
+  as mesmas permissões da página, mas só cria atividades para quem pergunta (pôr outras pessoas é no formulário).
+
+#### Atividade com outras pessoas
+
+Como na tarefa, a atividade pode ser de outras pessoas. No formulário, **Quem faz** começa com você; **Adicionar
+pessoa** põe quem tem a página Gestão, e cada pessoa tem o botão **Autonomia** (quem entra começa sem) e o **×**. Com
+outras pessoas, **Também faço** escolhe se você também faz ou só acompanha (sem outras pessoas, a atividade é sua).
+
+- **Cada pessoa tem o próprio dia:** o próprio check e o próprio feedback. Todos veem, embaixo da atividade, o dia de
+  cada uma das outras pessoas.
+- **Quem criou** edita, muda quem faz, encerra, exclui e marca (ou desfaz) o dia no lugar de quem faz. O feedback que
+  a pessoa escreveu, só ela muda. Se só acompanha, no lugar do check aparece o ícone das pessoas, verde quando todos
+  fizeram.
+- **Com autonomia**, a pessoa também edita a atividade (o título, a descrição, os dias e o horário), e a mudança vale
+  para todos. Sem autonomia, ela só marca o próprio dia.
+- **Quem entra numa atividade que já começou** faz a partir do dia em que entrou: os dias de antes não são dela. Quem
+  sai deixa o que fez guardado (quem criou vê no histórico), e volta a ver se voltar.
+- **Horário ocupado:** vale para cada pessoa que faz. A atividade com horário não pode cair no horário ocupado de quem
+  faz, e a mensagem sobre outra pessoa vem sem o título. Um compromisso ocupado no Google de outra pessoa não impede:
+  quem grava só recebe o aviso (numa atividade que se repete, quase sempre haveria algum).
+- **Sino:** avisa quem foi incluído ou ganhou a autonomia, todos quando os dias ou o horário mudam ou a atividade é
+  encerrada, e quem criou quando alguém conclui o próprio dia. Clicar no aviso abre a agenda no dia.
+
+Exemplo: Marcos cria "Ligar para os clientes inativos", toda segunda e quarta, para a Ana e o Beto, e só acompanha.
+
+| Dia | Ana | Beto | Na agenda do Marcos |
+|---|---|---|---|
+| seg 16/11 | feita: "liguei para 12" | feita | 2 de 2 (verde) |
+| qua 18/11 | feita | não fez | 1 de 2 (vermelho) |
+| seg 23/11 | feita | marcada pelo Marcos | 2 de 2 (verde) |
 
 #### Tarefas
 
@@ -1423,21 +1652,36 @@ dia, quanto deve e quanto ainda cabe no limite.
   - **Vendedor:** o **do título**, não o da carteira do cliente (como no Power BI).
 - **Cartões:**
   - **Valor total das compras**, **Quantidade de compras** e **Ticket médio** (valor ÷ quantidade);
-  - **Pontualidade:** títulos quitados até 7 dias depois do vencimento ÷ títulos quitados;
+  - **Pontualidade:** parcelas quitadas até 7 dias depois do vencimento ÷ parcelas quitadas (cada parcela pelo
+    vencimento dela);
   - **Limite de crédito**, com o **prazo** (a opção de pagamento do cadastro) e o vendedor da carteira;
-  - **Inadimplência:** títulos em aberto vencidos há mais de 7 dias, pelo valor do título;
+  - **Inadimplência:** o que falta pagar das parcelas em aberto vencidas há mais de 7 dias (a conta da
+    [página Inadimplência](#página-inadimplência), com os filtros daqui);
   - **Limite já utilizado:** tudo o que o cliente ainda tem em aberto (todos os títulos em aberto dele, de qualquer
     emissão e vendedor, menos as parcelas já pagas), com quantos títulos são e quanto do limite isso usa. Quando há
     parcelas pagas, mostra os títulos em aberto e o que já foi pago deles;
   - **Limite restante:** limite − limite já utilizado.
-- **Títulos:** um por linha, com emissão, vencimento, quitação, valor, **valor já pago**, dias de atraso e a situação
-  (a vencer, vencido, inadimplente, quitado, quitado com atraso).
+- **Títulos e parcelas:** uma linha por parcela, com o vencimento, a quitação, o valor, o **valor já pago**, os dias
+  de atraso e a situação dela (a vencer, vencido, inadimplente, quitado, quitado com atraso). Desde 09/12/2026 cada
+  parcela conta pelo próprio vencimento (antes, o boleto inteiro contava pelo vencimento da última parcela): num boleto
+  de 7, 14 e 21 dias sem nada pago, a 1ª parcela vira inadimplente 8 dias depois de vencer, sem esperar a última.
+  - **Agrupadas por boleto:** o boleto de uma parcela só é uma linha. O de várias ganha a linha do boleto (nota, prazo,
+    **valor total do boleto** e o já pago dele, com "1 de 3 parcelas pagas") e as parcelas logo abaixo ("Parcela 1 de
+    3"), com o fundo levemente tingido e um fio laranja à esquerda.
   - **Ordenar:** clique no nome de qualquer coluna; de novo, para inverter. A ordem vale para todos os títulos do
-    filtro, não só para os que aparecem. Sem ordem escolhida, vai do mais recente ao mais antigo.
-  - Sem cliente escolhido, mostra os 500 primeiros do filtro na ordem escolhida.
-- **Valor já pago** (não existe no Power BI): nos boletos divididos (7, 14, 21 dias…), o valor das parcelas já
-  quitadas mais o que entrou numa parcela paga em parte, com "1 de 3 parcelas". Juros e abatimento não contam. O
-  vencimento do título é o da última parcela.
+    filtro, não só para os que aparecem. Sem ordem escolhida, vai do mais recente ao mais antigo. Valor e valor já pago
+    ordenam pelo boleto inteiro; vencimento, quitação, atraso e situação, pelas parcelas, e o boleto vem inteiro onde
+    cai a primeira parcela dele. As parcelas de um boleto nunca se separam.
+  - Sem cliente escolhido, mostra os 500 primeiros boletos do filtro na ordem escolhida, com todas as parcelas deles.
+  - Sem as parcelas uma a uma no cache (o computador da empresa com o código anterior), a tabela, a pontualidade e a
+    inadimplência contam por título, como antes, e a página avisa.
+  - Só as 20 primeiras linhas entram animadas; as outras aparecem de uma vez. Com as 500 animando juntas, o
+    navegador travava por 1 segundo ou mais e os dados do Serasa e as reanálises demoravam a aparecer.
+- **Valor já pago** (não existe no Power BI): na parcela quitada, o valor dela; na paga em parte, o que entrou nela.
+  O do boleto é a soma das parcelas. Juros e abatimento não contam.
+- **O parecer de um limite novo continua por título** (decisão do usuário em 09/12/2026): para ele, o boleto vence no
+  dia da última parcela e conta pelo valor cheio. O retrato gravado em cada reanálise também guarda os cartões por
+  título, para as reanálises novas continuarem comparáveis às antigas.
 - **Base:** os títulos a receber de venda a cliente (origem VENDA, tipo CLIENTE) que não foram cancelados, o mesmo
   filtro de todas as medidas da página no Power BI. Os dias de atraso contam até o dia da extração dos dados.
 - **Bloqueio no ERP** (não existe no Power BI): se o cliente está bloqueado hoje no cadastro do ERP (`CLIENTES.BLOQUEADO`),
@@ -1447,6 +1691,13 @@ dia, quanto deve e quanto ainda cabe no limite.
   marca quem está bloqueado. O bloqueio **não muda o parecer** (decisão do usuário): ele aparece ao lado, para quem
   analisa ver o motivo antes de liberar. O ERP não guarda o histórico, só como o cliente está agora. Em 11/11/2026 eram
   74 clientes ativos bloqueados (1.300 contando os inativos) e 92 desbloqueados com observação.
+- **Rentabilidade** (não existe no Power BI): com um ou mais clientes escolhidos, o cartão abaixo dos de limite mostra o
+  lucro bruto com as mesmas contas da [página CRM](#página-crm) (faturamento − custo industrial × volume, por produto e
+  mês, das vendas faturadas ao cliente, de qualquer vendedor, de jan/2026 até o último mês com custo), a margem bruta, o
+  mês a mês, os 10 produtos de maior lucro e a faixa (quintil) no CRM de quem está nele; quem está fora do CRM tem o
+  lucro, sem faixa, com o motivo. Com vários clientes, soma e mostra cada um. Não muda com os filtros de mês, ano e
+  vendedor, nem muda o parecer. Quem tem a página de crédito vê, mesmo sem a página CRM
+  (`/api/credito/rentabilidade?clientes=12,15`, `Crm.rentabilidade`).
 - **Quem vê:** quem tem a página marcada em Usuários vê todos os clientes e vendedores; ela não tem configuração.
 
 Diferenças em relação ao Power BI, combinadas com o usuário:
@@ -1459,8 +1710,9 @@ Diferenças em relação ao Power BI, combinadas com o usuário:
 3. **Limite, restante e prazo só com cliente escolhido.** Sem cliente, o Power BI somava o limite de todos os
    clientes e ignorava o filtro de vendedor nesses cartões. Aqui dá para escolher vários clientes, e os limites deles
    somam. O cartão **Limite já utilizado** não existe no Power BI.
-4. **Tabela de títulos:** um título por linha, ordenável por qualquer coluna, com o valor já pago, em vez da matriz
-   por data que somava os dias de atraso dos títulos do mesmo dia.
+4. **Tabela de títulos:** uma parcela por linha, agrupadas por boleto, ordenável por qualquer coluna, com o valor já
+   pago, em vez da matriz por data que somava os dias de atraso dos títulos do mesmo dia. A pontualidade e a
+   inadimplência também contam por parcela (no Power BI, pelo título inteiro).
 5. **Sem a tabela de preço médio por produto:** no Power BI ela usa uma medida ("Preço Medio Ultimo Trimestre") que
    não existe mais no modelo.
 
@@ -1486,7 +1738,8 @@ registros, isso vira a base para uma IA ajudar nas decisões de crédito.
     bloqueio no ERP naquele dia (`bloqueado_no_erp`, `data_do_bloqueio_no_erp` e `observacao_do_bloqueio_no_erp`;
     vazios nas reanálises de antes, ou enquanto o bloqueio não chegou do computador da empresa);
   - `historico`: os cartões da página com todos os títulos (compras, quantidade, ticket médio, pontualidade,
-    inadimplência), o primeiro e o último título, os meses de cliente e os dias sem compra;
+    inadimplência), por título como o parecer (a pontualidade pelos títulos quitados e a inadimplência pelo valor cheio,
+    como eram antes da conta por parcela), o primeiro e o último título, os meses de cliente e os dias sem compra;
   - `aberto_hoje`: os títulos em aberto, o que já foi pago em parcelas, o limite restante e o % usado, o que está a
     vencer, os vencidos até 7 dias, os inadimplentes e o maior atraso em aberto;
   - `ultimos_12_meses` (os números da regra do parecer): títulos, compras e compras por mês, meses com compra,
@@ -1515,6 +1768,14 @@ registros, isso vira a base para uma IA ajudar nas decisões de crédito.
 - O retrato leva também o último envio do Serasa do cliente (`serasa`: emissão, idade, fundação, score, faixas,
   pontualidade em R$ e anotações), ou `null` quando não há nenhum.
 
+### CNPJ dos clientes no cache
+
+`clientes_cnpj` (só a Reavaliação de Crédito; a IA não lê): o CNPJ de cada cliente (`CLIENTES.CGC`), só os dígitos, para
+ligar a capa de um cadastro novo ao cliente quando ele entra no ERP. Fica só o que tem 14 dígitos: o CPF de pessoa
+física (11), o vazio e os zeros ficam de fora. Dois códigos podem ter o mesmo CNPJ. O grupo é opcional, como os outros:
+sem a tabela (o PC com o código anterior), `cache.sem_cnpj` faz a análise esperar a próxima atualização para aparecer no
+cliente (ou a leitura falhou, com `cnpj_erro`).
+
 ### Dados do Serasa
 
 Com um cliente escolhido, quem tem a página envia o **PDF do Relato – Pessoa Jurídica** do Serasa (até 10 MB e 20
@@ -1534,8 +1795,9 @@ Regras:
 
 - **O PDF não fica guardado:** é lido na memória e descartado. O atraso médio mês a mês, os fornecedores, os sócios e
   as consultas ao Serasa ficam de fora.
-- **Idade:** conta da data em que o Serasa emitiu o relatório (pode chegar hoje um PDF antigo). Passando da validade
-  (em Configurar; padrão 90 dias), a página mostra "Desatualizado". Aparecem também quando e por quem foi enviado.
+- **Idade:** conta da data em que o Serasa emitiu o relatório (pode chegar hoje um PDF antigo). Essa data, a da
+  **consulta**, fica em destaque no alto dos dados (letra grande, há quantos dias e até quando vale), em verde dentro
+  da validade e em vermelho fora dela (em Configurar; padrão 90 dias). Aparecem também quando e por quem foi enviado.
 - **Cliente certo:** se a razão social e o nome fantasia do relatório não batem com o nome e a razão social do
   cadastro (sem LTDA, EPP…), a página pergunta antes de gravar.
 - **Vários envios:** cada envio é uma linha nova; a página mostra o de emissão mais recente e os anteriores. O mesmo
@@ -1543,6 +1805,168 @@ Regras:
 - **Só no site**, como as reanálises; no painel do PC, a página avisa.
 - Faltando o CNPJ, a data de emissão ou a tabela das anotações, o arquivo é recusado (não é o relatório). Sem score,
   grava e mostra "não veio no relatório"; com o histórico vazio (empresa sem histórico no Serasa), a página diz isso.
+- A **recomendação** das "Práticas de mercado" (Venda a prazo, Venda com garantias adicionais ou Venda à vista) é a
+  linha logo abaixo do título "Venda à prazo". "NÃO INFORMADO" no nome fantasia vale como sem nome fantasia.
+- O PDF da capa de um **cadastro novo** (veja abaixo) fica sem o código do cliente e aparece no cartão do Serasa dele
+  quando o CNPJ chega do ERP, com a marca "na capa de um cadastro novo"; entra também no retrato das reanálises.
+
+### Capa de análise de crédito
+
+O botão **Capa de análise de crédito**, na página de crédito, abre a "Capa de Análise de Crédito" da planilha, para
+qualquer pessoa com a página. Ela serve para um **cadastro novo** (o cliente ainda não está no ERP) e para uma
+**reanálise** (um cliente do ERP). A reanálise pelo parecer ("Analisar novo limite" e "Registrar reanálise") continua
+como era: são as duas opções. O cartão "Reanálises deste cliente" tem o atalho "Fazer a capa de análise", que abre a capa
+como reanálise do cliente (`#/credito-capa?c=12`). As contas ficam em `bi/capa_credito.py`; a tela, em
+`web/js/capacredito.js`.
+
+1. **Cadastro novo ou reanálise.** Na reanálise, o analista busca o cliente (nome ou código, os do acesso).
+2. **PDF do Serasa:** o mesmo Relato PJ.
+   - Cadastro novo: o painel grava os dados sem código do cliente. Se o CNPJ já é cliente no ERP, a página avisa e
+     oferece fazer a capa como reanálise dele.
+   - Reanálise: vale o envio mais recente do Serasa do cliente (do código dele, ou de uma capa de cadastro novo com o
+     CNPJ dele). "Enviar PDF novo" grava no cliente, como na página de crédito; passado da validade, a página avisa.
+3. **Cliente e porte:** no cadastro novo, o nome (vem do PDF) e o vendedor que trouxe o cliente; na reanálise, o
+   cliente com o limite e o prazo de hoje e o vendedor (começa no da carteira). O porte da empresa (Pequena, Pequena
+   para média, Média, Média para grande ou Grande) é escolhido pelo analista.
+4. **A capa:** os 14 itens da planilha, com peso (soma 100):
+
+| Item (peso) | Opções e pontos | De onde vem |
+|---|---|---|
+| Score Serasa (5) | 701–1000: 5 · 501–700: 3 · 301–500: 2 · 0–300: 1 | o score do PDF |
+| Recomendação Serasa (14) | a prazo: 14 · com garantias adicionais: 7 · à vista: 0 | as práticas de mercado |
+| Risco de crédito Serasa (14) | Iminente 0 · Relevante 2 · Baixo a médio 8 · Muito baixo 11 · Risco mínimo 14 | o risco do Serasa, na ordem: Iminente, Alto, Médio, Baixo, Mínimo |
+| Ano de fundação (9) | Novo 0 · Recente 1 · Jovem 3 · Média 6 · Madura 8 · Consolidada 9 | meses completos até o dia da análise: até 3, até 12, até 36, até 60, até 120, mais |
+| Pontualidade 12 meses Serasa (10) | 0–15%: 0 · 16–30%: 2 · 31–50%: 4 · 51–70%: 6 · 71–95%: 8 · 95–100%: 10 | o "Pontual" da pontualidade em R$, pelo menor valor da faixa (95% já é 10); sem histórico: 0 |
+| Anotações negativas (9) | alta 0 · média 3 · baixa 5 · sem anotação 9 | nenhuma: sem anotação; com alguma, o analista escolhe |
+| Histórico Mais Vida: pontualidade em 12 meses (10), compras em 45 dias (2), frequência em 3 meses (5) | as da planilha | na reanálise, o do cliente; no cadastro novo, 0, ou, se o CNPJ já é cliente, o do código com a compra mais recente (a pontualidade da reanálise; os dias com compra, à vista também) |
+| Infraestrutura (5), limpeza e organização (5) | Ótimo 5 · Bom 3 · Médio 2 · Ruim 0 | analista |
+| Ponto próprio (4), tempo de residência do sócio (4) | Sim 4 · Não 0 | analista |
+| N/C jurídico, Mosselo (4) | Nada consta 4 · Consta processo contra 0 | analista |
+
+   Quando o PDF não traz um item do Serasa, o analista escolhe, com o aviso. A página não muda os itens automáticos.
+5. **Indicação**, pelo quadro LIMITES da planilha "Classificação e Limites". A pontuação dá a
+   faixa: menos de 40, sem prazo (venda à vista); 40 a 54, faixa 1; 55 a 64, faixa 2; 65 a 74, faixa 3; 75 ou mais,
+   faixas 4 e 5. O porte dá o bloco: Pequena, o 1º; Pequena para média, o 2º; Média, o 3º; Média para grande, o 4º;
+   Grande, o 4º e, acima dele, o 5º, que é a negociação com a diretoria (desde 25/11/2026; antes valiam também os
+   blocos de cima, e a Pequena para média com 55 pontos saía com R$ 400 sugeridos em vez de R$ 1.000).
+   - **Limite:** o sugerido é o menor valor da coluna da faixa no bloco do porte; o máximo, o maior.
+   - **Prazo:** as parcelas da faixa (1 a 4), até o máximo do porte (2, 2, 3, 4, 4). O sugerido usa os dias mais baixos
+     de cada parcela (5, 12, 19, 26) e o máximo, os mais altos (7, 14, 21, 29).
+   - A casa vazia da planilha (Pequena com 75 ou mais) vale a da faixa anterior.
+
+| Porte | 40–54 | 55–64 | 65–74 | 75+ |
+|---|---|---|---|---|
+| Pequena | 400 | 400 – 1.000 | 700 – 1.000 | 700 – 1.000 |
+| Pequena para média | 1.000 | 1.000 – 1.500 | 1.000 – 2.000 | 2.000 – 3.000 |
+| Média | 3.000 | 3.000 – 3.750 | 3.000 – 4.500 | 3.000 – 6.000 |
+| Média para grande e Grande | 6.000 | 6.000 – 8.250 | 6.000 – 10.500 | 6.000 – 15.000 |
+
+6. **Registrar:** o limite e o prazo concedidos (os prazos do ERP; os que cabem no indicado ficam marcados), as
+   observações (opcional) e a justificativa. Acima do máximo ou com prazo além do indicado, a página avisa, mas grava.
+   - O prazo está dentro do indicado quando não tem mais parcelas que ele e o último dia não passa do último dia do
+     máximo: com "07 E 14 DIAS", 12 ou 14 dias estão dentro e 15 não.
+   - À vista ou 01 dia é venda antecipada (o cliente paga antes de faturar o pedido): qualquer limite vale, sem o aviso
+     de "acima do máximo", e o prazo está sempre dentro, mesmo com menos de 40 pontos.
+   - O servidor recalcula a capa e a indicação a partir do PDF gravado e do cache; se o histórico Mais Vida veio do
+     ERP e chegou uma extração nova no meio, recusa.
+   - Na reanálise, guarda o limite e o prazo de antes, e um aumento esbarra no prazo mínimo entre reanálises como na
+     reanálise pelo parecer (o administrador passa com "Registrar mesmo assim", e a capa fica marcada).
+   - A mesma chave não grava duas vezes; quem registrou ou um administrador exclui.
+
+A lista das capas mostra a situação no ERP: a da reanálise pelo cliente dela; a do cadastro novo pelo CNPJ (ainda não
+está no ERP, ou o cliente com o limite e o prazo aplicados ou diferentes). A página de crédito do cliente mostra as
+capas dele junto das reanálises pelo parecer, da mais nova para a mais antiga; a última de qualquer uma delas conta
+para o prazo mínimo entre reanálises. Em "Ver a capa", nas duas páginas, vêm também os dados do Serasa da capa: a
+consulta em destaque (quantos dias ela tinha no dia da capa e se ainda valia), o histórico de pagamento e as anotações
+negativas, como no cartão do Serasa do cliente. São só para ver: os pontos continuam os dos itens. Só no site; no PC, a página avisa. Os pesos e o quadro ficam fixos no código
+(`REGRA_VERSAO`): mudar a planilha é mudar `bi/capa_credito.py`.
+
+**Buscar e editar.** O cartão "Capas registradas" busca pelo nome do cliente, pela razão social, pelo CNPJ (com ou sem
+pontos) ou pelo código do cliente, sem diferença de maiúsculas e acentos. A busca é feita no servidor e mostra até as
+100 mais novas. Quem registrou a capa, ou um administrador, pode **editá-la**: pelo botão Editar da lista ou da página
+do cliente (`#/credito-capa?e=7`). O formulário abre com a capa registrada:
+
+- o cliente, o PDF do Serasa e os itens automáticos (Serasa e histórico Mais Vida) ficam como foram registrados; para
+  outro PDF, faz-se uma capa nova;
+- mudam as respostas do analista, o porte, o nome (no cadastro novo), o vendedor, o concedido, as observações e a
+  justificativa. O vendedor e o prazo de antes valem mesmo que não estejam mais nas listas;
+- salvar grava uma **versão nova**. A de antes fica guardada no banco como substituída (migração 049) e sai das páginas;
+- a capa continua com a data e o autor do registro, mais "editada em … por …". O prazo mínimo entre reanálises segue
+  contando da data do registro;
+- na reanálise, um aumento esbarra no prazo mínimo que valia quando a capa foi registrada, sem contar a própria capa.
+
+### Contrato de avalista
+
+O botão **Avalista**, na página de crédito, abre o contrato usado quando o cliente compra num CNPJ que não está no nome
+dele e outra empresa ou uma pessoa garante o pagamento. A página preenche os dados, guarda o contrato e baixa o PDF
+igual ao modelo em Word. Para qualquer pessoa com a página de crédito; só no site. As regras ficam em
+`bi/avalista.py`, o PDF em `bi/avalista_pdf.py`, o texto fixo das cláusulas em `bi/avalista_texto.py` e a tela em
+`web/js/avalista.js`.
+
+**Dois modelos**, pelo tipo de quem garante (a compradora é sempre uma empresa):
+
+| Quem garante | Contrato | No PDF |
+|---|---|---|
+| Pessoa jurídica | Contrato de Garantia Fidejussória e Outras Avenças (11 cláusulas) | com o cabeçalho da Mais Vida |
+| Pessoa física | Contrato de Compra e Venda de Produtos Lácteos por Prazo Indeterminado, com a garantia na cláusula 8 | sem cabeçalho |
+
+**O formulário:**
+
+- **compradora:** razão social, CNPJ, inscrição estadual (opcional), endereço da sede, CEP, a qualificação de quem
+  representa ("sócio administrador") e quem assina, uma ou mais pessoas (até 4). A busca "Já é cliente?" puxa a razão
+  social e o CNPJ de um cliente do ERP; o endereço, a inscrição estadual e os sócios não chegam ao painel e são
+  digitados;
+- **quem garante:** uma empresa, com os mesmos campos, ou uma pessoa (nome, nacionalidade, estado civil, profissão,
+  CPF, endereço e CEP);
+- **cada pessoa que assina:** nome, nacionalidade, estado civil, profissão e CPF (sem RG). O modelo Pessoa jurídica traz
+  também "Sr." ou "Sra." e onde a pessoa mora; o Pessoa física não;
+- **"Poderes conferidos por"** (só no Pessoa jurídica, opcional): a frase "conforme poderes conferidos por …" só sai
+  quando o campo é preenchido;
+- **data do contrato:** começa em hoje;
+- **dados da Mais Vida:** uma configuração só, para todos os contratos, que o administrador altera na própria página.
+  O PDF sai sempre com os de agora, mesmo num contrato guardado antes. O modelo Pessoa física pede mais dados que o
+  Pessoa jurídica (a inscrição estadual e, de quem representa, nacionalidade, estado civil, profissão e CPF); a
+  página avisa enquanto faltam.
+
+**Salvar pela metade:** basta a razão social da compradora. O passo 5 lista o que falta, e cada item leva ao campo. No
+PDF, o que falta sai como uma linha para preencher à mão. CNPJ, CPF ou CEP que não confere fica marcado em vermelho e
+entra na mesma lista, sem impedir de salvar. O CNPJ aceita letras (o formato novo, de julho de 2026). Quem garante com
+o mesmo CNPJ da compradora também é avisado.
+
+**Os contratos guardados:**
+
+- todos com a página de crédito veem todos os contratos e baixam o PDF;
+- só quem fez ou um administrador edita ou exclui;
+- editar grava por cima, sem guardar as versões antigas, e anota quem editou e quando. Se outra pessoa gravou o mesmo
+  contrato enquanto ele estava aberto, a página pede para recarregar;
+- excluir tira da página; a linha fica no banco;
+- a busca acha pela compradora, por quem garante, pelo CNPJ ou pelo CPF.
+
+**O PDF e o modelo em Word:**
+
+- a página é a do Word: A4, margens de 3 cm e 2,5 cm, texto justificado, os mesmos negritos e os mesmos parágrafos em
+  branco. Com os dados dos modelos, sai nas mesmas 6 páginas;
+- a letra dos modelos é a Aptos 12, que é da Microsoft e só pode ser usada dentro do Office. No lugar entra a
+  Liberation Sans (livre, com as medidas da Arial; `bi/fontes/`, com a licença) em 11,4: as maiúsculas ficam da mesma
+  altura e o texto ocupa quase a mesma largura. As quebras de linha não caem exatamente nos mesmos pontos;
+- o título de uma cláusula não fica sozinho no fim da página, um bloco de assinatura não se divide e as duas
+  testemunhas ficam juntas;
+- cada empresa tem uma linha de assinatura, como nos modelos, com todos os representantes em "Representada por".
+
+**O que mudou no texto em relação aos modelos** (combinado em 2026-11-25; só digitação e pontuação):
+
+- Pessoa jurídica, 4.2: "não será inferior **a** 5 (cinco) dias úteis";
+- Pessoa jurídica: "E, como interveniente garantidora:" em parágrafo próprio (estava colado no fim do parágrafo da
+  compradora); a razão social completa da garantidora na cláusula 1.2 e na assinatura;
+- Pessoa física, 4.3: o parêntese de "(conforme Art. 406 … do CTN)"; 15.2: "Comarca de Itabela - BA";
+- nos dois: o CNPJ da Mais Vida na assinatura (o modelo trazia "[Número do CNPJ]"), a vírgula antes de "CEP" e a data
+  como "Itabela – BA, 4 de fevereiro de 2026.";
+- nos dois, desde 2026-11-26: **sem o RG**. Onde os modelos diziam "portador(a) da Cédula de Identidade RG nº … e
+  inscrito(a) no CPF sob o nº …", fica só "inscrito(a) no CPF sob o nº …". O formulário não pede mais o RG, e o de um
+  contrato guardado antes é ignorado.
+
+Mudar uma cláusula é mudar `bi/avalista_texto.py` (o texto) ou `bi/avalista_pdf.py` (as partes, a data e as
+assinaturas).
 
 ### Cores da página
 
@@ -1552,6 +1976,237 @@ do título com a tolerância de 7 dias, os critérios do parecer (atenção e bl
 ressalvas" é verde, com o ícone de alerta), a idade do Serasa com a validade, as anotações com zero. O que bate exato
 fica verde; o que não é comparado com nada (compras, quantidade, ticket, limite, score) fica cinza. Botões, campos e o
 cliente escolhido seguem o padrão do painel.
+
+## Página Manejo da Base
+
+A campanha de cuidar da base de clientes de cada vendedor. O painel sugere e as pessoas decidem; ele não mexe no ERP.
+Só no site: no PC a página avisa.
+
+| Lista | Quem entra |
+|---|---|
+| **Passar para a central** | cliente ativo de vendedor das equipes do ES e da BA (fora a central) com 30 dias sem compra (semanal, quinzenal ou sem frequência no cadastro: o campo Rede com o nome de uma rede, ou vazio) ou 50 dias (mensal) |
+| **Inativar** | cliente ativo dessas equipes com título em aberto vencido há 120 dias ou mais; e cliente da central há 30 dias sem compra, contados do mais recente entre a entrada na central e a última compra |
+
+- **Dias sem compra:** da última venda faturada até o dia da cópia do banco. Sem venda no cache, vale o último título
+  de venda; sem nenhum, a data do cadastro. O cliente reativado conta do dia da reativação.
+- **Entrada na central:** o começo do bloco de trechos seguidos com um vendedor da central no histórico da carteira
+  (`clientes_vigencias`). Quem já estava nela no primeiro dia do histórico aparece como "desde antes de".
+- **Uma lista só por vez:** quem cai nas duas fica só na de inativação, com os dois motivos.
+- **Ficam fora:** terceiros, Edir e contas internas (quem não é das equipes ES e BA de Metas › Configurar), inativos e
+  os clientes "PEDIDO BLOQUEADO".
+- **Nome do cliente:** o do cadastro do ERP hoje, com o código que o vendedor conhece ("BAR DO ZE (CLIENTE 5959)"), na
+  tela, no histórico, no Excel e no PDF. Vale também para as linhas gravadas antes, quando o nome ia sem o código, e
+  acompanha uma troca de nome no ERP; quem não está mais no cache fica com o nome guardado na linha.
+- **Títulos em atraso:** a linha aberta do cliente mostra todos os títulos em aberto vencidos há 8 dias ou mais
+  (quantos, o saldo e o mais antigo), para o supervisor justificar sabendo do atraso que ainda não chega aos 120 dias.
+  É só informação: não põe nem tira ninguém da lista (`ATRASO_DIAS` em `bi/manejo.py`, fixo, sem tela). O vencimento é o
+  da última parcela e o saldo desconta as parcelas pagas, como na inadimplência e na Reavaliação de Crédito.
+
+**A lista do mês.** Cada mês tem a sua, com o prazo no penúltimo dia útil (de segunda a sexta; com feriado diferente no
+ES e na BA, vale o mais cedo). O cliente entra assim que cai numa regra, a cada envio dos dados; depois do prazo, quem
+cair já entra na lista do mês seguinte.
+
+| Situação | O que é |
+|---|---|
+| A justificar | quem pode justificar responde "pode" ou "deve continuar" (com o motivo), até o fim do dia do prazo |
+| Justificado | espera o veredito do administrador, que pode sair antes do prazo; a resposta dada depois do prazo leva a etiqueta "fora do prazo" |
+| Sem justificativa | o prazo passou sem resposta: o administrador já pode dar o veredito, e o supervisor ainda pode responder enquanto ele não sai |
+
+- **Depois do prazo:** o supervisor ainda responde, ou corrige a resposta, enquanto não houver veredito. Essa resposta
+  fica marcada como "fora do prazo" na tabela, no histórico do cliente, no Excel e no PDF (`"fora_do_prazo": true` no
+  `retrato` do evento; as respostas de antes desta regra foram todas no prazo). O administrador não precisa esperar por
+  ela: com o veredito dado, ninguém responde mais. Mandar de novo a mesma resposta não grava outra linha, então a
+  resposta dada no prazo continua no prazo. A lista de um mês com cliente sem resposta avisa no topo da lista seguinte,
+  para quem justifica, quantos ainda dá para justificar.
+| Aguardando o ERP | veredito "passar para a central" ou "inativar": espera o cadastro mostrar a mudança |
+| Feito | o ERP já mostra o cliente na central ou inativo |
+| Mantido | veredito "continua": não volta no mesmo mês; se continuar na regra, entra na lista do mês seguinte |
+
+- **Saiu sozinho:** antes do veredito, o cliente voltou a comprar, pagou, já foi para a central ou já foi inativado.
+  Ele some da lista da página (não há mais o que justificar nem decidir), e a linha fica no banco e no histórico do
+  cliente. Se cair de novo numa regra no mesmo mês, a mesma linha volta, com o que já tinha sido respondido.
+- Cada justificativa e cada veredito é uma linha nova no histórico, com quem, quando e os números do dia. O veredito
+  pode ser trocado, menos o que o ERP já mostra como feito.
+- Enquanto não há veredito, a sugestão acompanha o vendedor atual do cliente.
+- Se um envio do PC chega sem a frequência, os títulos ou o histórico da carteira, a regra que depende do dado fica
+  parada (não inclui nem tira ninguém) e a página avisa.
+
+**Quem faz o quê.** O administrador vê todos os vendedores, dá o veredito e configura. Quem tem a página e a marca
+"pode justificar" responde pelos clientes dos vendedores do acesso dele (tela Usuários). Quem tem a página sem a marca
+só consulta.
+
+**Excel e PDF.** Os botões no cabeçalho da lista baixam a tabela como está na tela: a lista (central ou inativar), a
+situação, os vendedores, a busca e a ordem (`POST /api/manejo/exportar`, com os ids das linhas na ordem da tela). O
+servidor lê a lista de novo com o acesso de quem baixa, e o que não está nela fica de fora. O cabeçalho do arquivo diz
+os filtros, quantos clientes, o dia da cópia do banco e quem baixou.
+- **Excel:** os números em colunas separadas (dias de atraso, em aberto, comprou em 12 meses), o código do cliente
+  (para achar no ERP), a resposta e o veredito com quem e quando, e o texto de cada um.
+- **PDF:** a página deitada, para ler no papel, até 2.000 clientes. A resposta e o veredito ficam numa coluna cada, e a
+  coluna do código interno do cliente não aparece (o nome vai como no ERP, com o "(CLIENTE 5959)").
+
+### Configurar (Manejo da Base)
+
+- **Campanha:** ligada ou desligada. Começa desligada, e a lista só nasce quando for ligada (precisa de ao menos um
+  vendedor da central).
+- **Quem justifica:** para cada pessoa, "Vê a página" e "Pode justificar". A tela avisa do vendedor da campanha que
+  ficou sem ninguém para justificar.
+- **Regras:** os dias de cada regra (30, 30, 50, 120 e 30), o dia do prazo (1 = último dia útil, 2 = penúltimo) e os
+  vendedores da central.
+
+## Página CRM
+
+Uma nota de 0 a 100 para cada cliente, a soma de quatro indicadores. Funciona no PC e no site, só lendo o cache e as
+regras; não grava nada por cliente. "Hoje" é o dia da cópia do banco do ERP.
+
+**Quem entra.** Os clientes ativos dos vendedores das equipes ES e BA (Metas › Configurar › Vendedores; dá para trocar
+as equipes no Configurar do CRM), sem "PEDIDO BLOQUEADO" no nome e com a primeira compra há mais de 1 mês. Compra é o
+pedido de venda não cancelado, de qualquer vendedor. Quem nunca comprou, ou comprou pela primeira vez há menos de 1
+mês, fica fora do CRM, sem nota (nem zero): o cartão "Clientes no CRM" mostra quantos.
+
+| Indicador | Pontos | Conta |
+|---|---|---|
+| **Aderência à frequência** | 20 | As 26 semanas fechadas (de domingo a sábado) até o último sábado antes de hoje, desde a primeira compra quando ela é mais recente, com uma compra por semana (a primeira; as outras da mesma semana não contam). A frequência é a rede do cadastro: SEMANAL, QUINZENAL ou MENSAL; outra rede, ou nenhuma, vale semanal. Semanal: a % das semanas com compra. Quinzenal e mensal: a % dos dias em dia, com 15 e 31 dias de prazo entre compras (cada compra deixa o cliente em dia pelo prazo; cada dia além é atraso). 100% = 20, a partir de 75% = 15, de 50% = 10, abaixo = 0 |
+| **Pontualidade de pagamento** | 20 | Os títulos de venda que venceram desde 01/01/2024 até 7 dias antes de hoje. Pontual é o pago até 7 dias depois do vencimento; o pago depois e o ainda em aberto são atrasados (o aberto conta os dias até hoje). A partir de 96% pontuais = 20, de 90% = 15, de 80% = 10, abaixo = 0. O atraso médio dos atrasados desconta de quem atrasa: a partir de 16 dias, 5 pontos; de 30 dias, 10; a nota não fica negativa. Sem título no período: 20, sinalizado |
+| **Mix ideal** | 20 | 20 × os itens do mix ideal do segmento que o cliente comprou nas mesmas semanas ÷ os itens do mix. O mix de cada segmento é o da planilha MIX IDEAL SEGMENTOS, com os ajustes combinados: os produtos de um mesmo item (a mesma cor na planilha) valem um pelo outro, e "qualquer mussarela" vale qualquer produto da linha de mussarela do ERP. O produto 3643 conta como 11469, como em Metas. Sem segmento, ou de segmento sem mix: 0, sinalizado |
+| **Rentabilidade** | 40 | Lucro bruto = faturamento − custo industrial do mês × volume, por produto e mês, das vendas faturadas a cliente desde jan/2026 até o último mês com custo. Os clientes do CRM são divididos em cinco partes iguais (quintis) pelo lucro total: 40, 30, 20, 10 e 0 pontos; quem não deixou lucro fica no último. Os cortes são refeitos a cada mês novo de custo e valem para o CRM inteiro, qualquer que seja o acesso de quem olha |
+
+A nota é a soma, guardada exata e arredondada só no fim (0,5 sobe). As faixas da nota na tela (80 a 100, 60 a 79...)
+servem só para ler a distribuição.
+
+**A página.** Filtros de vendedores, segmento, frequência, faixa da nota, "Só sinalizados" e a busca; os cartões (quantos
+estão no CRM e fora dele, a nota média de cada indicador, os clientes por faixa e os sinalizados) e a tabela, que ordena
+por qualquer coluna. Clicar num cliente abre o porquê de cada nota: as compras contadas no semestre, os títulos (a % em
+dia, o atraso médio e os em aberto), os itens do mix comprados e os que faltam (o que o vendedor pode oferecer) e o lucro
+bruto mês a mês e dos produtos. O botão **Excel** baixa a lista inteira do acesso. Cada pessoa vê só os clientes dos
+vendedores dela (Usuários), com o detalhe da pontualidade incluído.
+
+**Sinalizados.** O cliente sem segmento no cadastro, o de segmento sem mix ideal (fica com 0 no mix) e o sem título a
+receber no período (fica com os 20 da pontualidade) aparecem com um aviso, para corrigir o cadastro.
+
+**De onde vem o custo.** O cache não traz o custo dos produtos: ele fica em CRM › Configurar › Custos, por produto e mês,
+digitado ou importado. O padrão é a planilha "Custos Industriais jan a set" (2026), com as correções combinadas: o prato
+3 kg de fevereiro e de junho repete o mês anterior (a planilha tinha 0); a manteiga a granel 1 kg S (5754) usa o custo
+da manteiga a granel 1 kg (27); as mussarelas Muller (12175 e 12189) usam o da mussarela Mais Natural 4 kg (12552). O
+produto vendido sem custo fica fora do lucro bruto, e a página avisa quanto do faturamento ficou de fora.
+
+O cálculo é do cache inteiro e fica na memória até chegar uma cópia nova do ERP ou mudar uma regra.
+
+A Reavaliação de Crédito mostra o lucro bruto dos clientes escolhidos com as mesmas contas, e a faixa no CRM de quem está
+nele (veja [Página Reavaliação de Crédito](#página-reavaliação-de-crédito)).
+
+### Configurar (CRM)
+
+Só administradores. Tudo vale depois de Salvar, e cada Salvar vira uma versão nova na tabela `regras` (nome `crm`).
+
+- **Pontos e regras:** as equipes, os meses desde a primeira compra para entrar, as semanas do período e os prazos do
+  quinzenal e do mensal, as faixas da aderência e da pontualidade, os descontos pelo atraso médio, os pontos de quem não
+  tem título, os pontos do mix, o mês de início do lucro bruto e os pontos de cada quintil. Os quatro máximos precisam
+  somar 100: a tela mostra a soma enquanto você digita.
+- **Mix ideal:** os segmentos do cadastro, com quantos clientes ativos têm cada um, e os itens de cada segmento: um item
+  é um ou mais produtos que valem um pelo outro, ou "qualquer mussarela". Dá para mudar a ordem, tirar um produto ou o
+  mix inteiro do segmento e voltar ao da planilha. O segmento é comparado sem acento e sem diferença de maiúsculas.
+- **Custos:** a tabela de produtos × meses, em reais por unidade vendida (o kg ou a peça, como no pedido). Dá para colar
+  do Excel (os valores vão para os meses seguintes e os produtos de baixo) ou **Importar planilha** (.xlsx, até 5 MB, no
+  formato da "Custos Industriais": a linha dos meses e o produto à esquerda). A importação mostra antes o que muda e liga
+  cada linha ao produto do ERP pelo nome; o nome que não bate você escolhe na lista. Os meses com valor na planilha
+  substituem os da tabela; mês vazio ou com 0 fica como está, e nada é gravado antes de Salvar. Embaixo ficam os
+  produtos que usam o custo de outro e os **vendidos sem custo** (um clique põe o produto na tabela).
+
+## Página Inadimplência
+
+Quanto os clientes devem em atraso, se está melhorando, quem cobrar primeiro, onde está concentrado e como os clientes
+pagam. Funciona no PC e no site, só lendo o cache: não grava nada e não tem tela de configuração.
+
+**O que conta.**
+
+- **Parcela a parcela:** cada parcela conta pelo próprio vencimento e pelo que falta pagar dela (`valor − recebido`).
+- **Inadimplente:** parcela em aberto vencida há mais de 7 dias corridos (a mesma tolerância do crédito, `TOLERANCIA` em
+  `bi/credito.py`). De 1 a 7 dias é **Vencido** e até o dia do vencimento é **A vencer**. A tolerância existe porque só
+  16% do valor é pago até o dia do vencimento, mas 92% até 7 dias depois.
+- **Hoje:** o dia da cópia do banco do ERP, como no Manejo e no CRM.
+- **De quem é:** do vendedor que tem o cliente na carteira hoje, mesmo que outro tenha feito a venda (a lista avisa
+  "vendido por outro vendedor"). O supervisor é o do cadastro do ERP; a região é a das Devoluções (o Edir é da BA; quem
+  não tem equipe é Terceirizado).
+- **Vendas a prazo de 12 meses** (o divisor do %): o total dos títulos emitidos nos 365 dias até o dia.
+
+**Por que o número difere de outras páginas.** As três contas olham os mesmos títulos:
+
+| Página | Como conta | Em 02/12/2026 |
+|---|---|---|
+| Inadimplência | cada parcela, pelo vencimento dela e pelo que falta dela | R$ 346 mil (259 parcelas, 167 clientes) |
+| Reavaliação de Crédito (cartão Inadimplência) | até 08/12/2026, o valor cheio do título, pelo vencimento da última parcela (o número ao lado); desde 09/12/2026, como aqui, com os filtros de lá (emissão e vendedor do título) | R$ 383 mil |
+| Manejo da Base (títulos em atraso) | o que falta do título, pelo vencimento da última parcela | R$ 334 mil |
+
+Num título de R$ 3.000 em 3 parcelas, com a 1ª paga e a 2ª atrasada, o manejo (e o parecer de um limite novo, no
+crédito) só enxerga o atraso quando a última parcela vence; aqui a 2ª parcela aparece assim que passa dos 7 dias, e só
+pelos R$ 1.000 dela. Desde 09/12/2026 o cartão e a tabela da Reavaliação de Crédito contam como aqui.
+
+**As abas.** Os filtros do topo (região, supervisor e vendedores) valem para as quatro.
+
+| Aba | O que mostra |
+|---|---|
+| **Visão geral** | Os cartões (valor inadimplente, % das vendas a prazo de 12 meses, % do que está em aberto e clientes), comparados com o fim do mês anterior e com a média dos 6 fins de mês anteriores (subir é vermelho, cair é verde); o que está em aberto (a vencer, vencido de 1 a 7 dias, inadimplente); as faixas de atraso (8 a 15, 16 a 30, 31 a 60, 61 a 90, 91 a 180 e mais de 180 dias); a evolução no fim de cada mês, em 24 meses, em R$ ou em % das vendas; e **Entrou × foi regularizado**: por mês, o valor das parcelas que completaram 8 dias de atraso, quanto já foi pago e quanto segue em aberto |
+| **Lista de cobrança** | Os clientes com parcela inadimplente: valor, parcelas, dias da mais antiga, total em aberto, limite e quanto dele está em uso, bloqueio no ERP, última compra, último pagamento e em quantos dos 12 meses atrasou. Clicar no cliente abre as parcelas ("Nota 055770 · parcela 2 de 3"). Os alertas filtram a lista; a ordem tem até 3 níveis; **Excel** e **PDF** baixam a tabela como está na tela (o código do cliente só vai no Excel) |
+| **Vendedores** | Por supervisor e, à escolha, por vendedor, cidade, área ou prazo combinado: valor inadimplente, % das vendas a prazo, clientes, parcelas, total em aberto, vendas a prazo de 12 meses e pontualidade. Clicar numa linha leva à lista de cobrança daquele recorte |
+| **Pagamento** | De cada R$ 100 que vencem, quanto passa de 7, 15, 30, 60 e 90 dias; como foi pago o que venceu em cada mês (até o vencimento, em 7, 30, 60 dias, depois, ou ainda em aberto); o prazo combinado × o prazo real de recebimento; e, mês a mês, o atraso médio de quem atrasa, os juros recebidos e os abatimentos dados |
+
+**Alertas da lista de cobrança.**
+
+- **Vendeu para inadimplente:** recebeu venda a prazo nos últimos 90 dias quando já tinha parcela vencida há mais de 7
+  dias. O cartão "Vendido a quem já devia" soma todo cliente do recorte, mesmo o que já pagou depois.
+- **Acima do limite:** o total em aberto passa do limite de crédito do cadastro.
+- **Reincidente:** atrasou mais de 7 dias em 3 ou mais meses dos últimos 12.
+- **Mais de 180 dias:** tem parcela vencida há mais de 180 dias.
+
+**O que o histórico não guarda.** O ERP só tem o estado de hoje, então o fim de cada mês é refeito pelas datas: a parcela
+emitida até o dia, ainda não paga no dia e vencida há mais de 7 dias naquele dia. Por isso:
+
+- a parcela que segue em aberto entra pelo que falta hoje (o pagamento em parte não tem data);
+- a carteira é a de hoje, também para os meses passados;
+- o título cancelado depois some do histórico;
+- a parcela com o vencimento alterado conta pelo novo. A lista mostra "vencimento alterado (era dd/mm)" quando ele mudou
+  mais de 3 dias; quase toda parcela tem um acerto de 1 a 3 dias, que não é um adiamento combinado.
+
+**Outras regras.**
+
+- **Pontualidade** (aba Vendedores): do valor que venceu nos últimos 12 meses (há mais de 7 dias), a parte paga até 7
+  dias depois do vencimento. O que segue em aberto conta como não pago em dia.
+- **Datas digitadas erradas no ERP:** a parcela em aberto com vencimento a mais de 2 anos de hoje conta como a vencer,
+  com aviso; nos prazos, a parcela com mais de 2 anos entre a emissão e o vencimento fica de fora.
+- **Acesso:** cada pessoa vê só as carteiras dos vendedores dela (Usuários). Os terceirizados e a conta OCULTO aparecem
+  só para quem vê todos os vendedores. Região de fora do acesso é recusada.
+- **Sem as parcelas uma a uma no cache** (PC com o código anterior): a página conta por título, pelo vencimento da última
+  parcela e pelo que falta do título, com aviso; o prazo, a nota, os juros e os abatimentos ficam de fora até a próxima
+  atualização.
+
+## Página Sincronização
+
+Mostra se o site está em dia com o ERP e deixa o administrador pedir uma leitura na hora. Fica na seção Administração
+da barra lateral. Só funciona no site: neste computador a página explica que os dados vêm da cópia do banco. Uma **sincronização** é o coletor ler o ERP e mandar os
+dados ao site (veja [O coletor](#o-coletor)).
+
+- **Situação:** *Em dia*, *Sincronizando*, *Coletor sem sinal* (o último sinal tem mais de 2 minutos), *Falhou, vai
+  tentar de novo* (com o motivo e a hora da nova tentativa) ou *Atrasado* (passou um horário da agenda há mais de 20
+  minutos e os dados do site são de antes dele).
+- **O que a página mostra:** quando os dados do site foram lidos do ERP e quando chegaram, se o coletor está ligado e
+  há quanto tempo deu o último sinal, a próxima leitura da agenda e os horários. Embaixo, as **últimas
+  sincronizações** (30 linhas; ficam guardadas por 90 dias): quando o ERP foi lido, quando os dados chegaram, quanto a
+  leitura levou, o tamanho do pacote, como começou (pela agenda, a pedido de quem, à mão no servidor ou pelo
+  computador da empresa) e o resultado.
+- **Sincronizar agora (só o administrador):** o site guarda o pedido; o coletor o pega em até 20 segundos, lê o ERP e
+  manda os dados. Do clique aos dados novos são 6 a 8 minutos, e as páginas abertas se atualizam sozinhas.
+- **Barra de andamento:** as etapas (pedido, lendo o ERP, enviando ao site, pronto), a barra, em que consulta a leitura
+  está e o tempo gasto sobre o tempo da leitura anterior. Aparece também nas leituras da agenda.
+- **Quando o pedido não é aceito:** com o coletor sem sinal, com uma sincronização em andamento (uma de cada vez) ou
+  quando a última leitura terminou há menos de 15 minutos (cada leitura ocupa o servidor do ERP por uns 6 minutos; o
+  número é o `intervalo_pedido_min` do coletor, que confere a mesma regra do lado dele). A página diz o motivo e a
+  partir de que hora dá. O pedido que o coletor não pega em 5 minutos expira.
+- **O que o site consegue pedir:** só "leia agora". Ele não manda comando nem consulta: o coletor faz a mesma leitura
+  da agenda, só com `SELECT`.
+- **Quem vê:** quem tem a página marcada em Usuários. Quem não é administrador vê tudo, sem o botão.
+
+As regras estão no começo de [bi/sincronizacao.py](bi/sincronizacao.py) (o Assistente também as explica); o histórico
+fica na tabela `sincronizacoes` (migração 053), só no site.
 
 ## Banco de dados
 
@@ -1563,8 +2218,8 @@ O painel usa dois bancos, cada um para uma coisa:
 
 | Tabela | O que guarda |
 |---|---|
-| `usuarios` | acessos: nome, login, senha em hash, papel, páginas e o que cada um vê nelas: os vendedores (`escopo`, migração 040), as abas de Metas (`visoes`) e as abas e os quadros de supervisor das Premiações (`premiacoes`, migração 041) |
-| `regras` | as regras de Metas, os vendedores de Projeções, as regras da Sugestão de Metas (migração 024), as das Premiações (migração 034) e as do crédito, o prazo mínimo entre reanálises e a validade do Serasa (migração 038); cada Salvar vira uma versão nova, com quem salvou e quando |
+| `usuarios` | acessos: nome, login, senha em hash, papel, páginas e o que cada um vê nelas: os vendedores (`escopo`, migração 040), as abas de Metas (`visoes`) e as abas, os quadros de supervisor e os da Comissão das Premiações (`premiacoes`, migração 041; a chave `comissao` sem migração) |
+| `regras` | as regras de Metas, os vendedores de Projeções, as regras da Sugestão de Metas (migração 024), as das Premiações (migração 034) e as do crédito, o prazo mínimo entre reanálises e a validade do Serasa (migração 038), as do Manejo da Base (migração 044) e as do CRM: os números de cada indicador, o mix ideal e os custos industriais (migração 045); cada Salvar vira uma versão nova, com quem salvou e quando |
 | `conversas` e `mensagens` | o histórico do Assistente, de cada usuário |
 | `assistente_perguntas` | o registro de uso do Assistente: pergunta, consultas, tokens e custo |
 | `campanhas` e `campanha_vendedores` | as ações e os objetivos da página Gestão (coluna `tipo`): região, período, indicador (`metrica`, `parametros`, filtros), alvo, quem lançou, e os vendedores com a base e o resultado congelado (no preço médio, também o preço de cada produto: `base_precos` e `resultado_precos`, migração 013) |
@@ -1579,8 +2234,12 @@ O painel usa dois bancos, cada um para uma coisa:
 | `agenda_justificativas` | o histórico das justificativas do atraso de cada tarefa e subtarefa: quem escreveu, quando e o prazo que tinha vencido (migração 027) |
 | `notificacoes` | as notificações do sino: para quem, o tipo, o texto, a tarefa, quando foi lida e quando foi excluída (a excluída fica escondida até a limpeza dos 90 dias); os avisos de prazo têm uma chave, para sair uma vez só (migrações 028 e 036) |
 | `google_contas`, `google_agendas` e `google_eventos` | o Google Agenda de cada pessoa, só leitura (migrações 031 e 032): as contas Google conectadas (o e-mail, a autorização cifrada e se ela caiu), as agendas de cada conta (o id da agenda no Google, se é a principal, se está ligada, a assinatura da última leitura, quando foi lida e o último erro) e os eventos lidos das ligadas, uma linha por ocorrência (título, início e fim, dia inteiro e se está ocupado). Desconectar a conta leva as agendas e os eventos dela; só o site usa |
+| `manejo_rodadas`, `manejo_sugestoes`, `manejo_eventos` | o Manejo da Base, só no site (migração 044): a lista de cada mês com o prazo; uma linha por mês, cliente e lista (central ou inativar), com o vendedor, os números da entrada (`retrato`), os da última atualização (`fatos`) e, quando encerra, o dia e o motivo (no máximo uma em andamento por cliente); e o histórico, só com inclusões, de cada justificativa e cada veredito, com quem, quando e os números do dia (e, na justificativa dada depois do prazo, `"fora_do_prazo": true`). Quem pode justificar fica em `usuarios.manejo` |
 | `credito_reanalises` | as reanálises de crédito, só no site (migração 029): uma linha por registro, que não muda depois, com o cliente, o limite e o prazo de antes, o limite pedido, o liberado e o prazo liberado, a justificativa, o parecer da regra para o pedido e para o liberado, o limite sugerido, a extração usada (`dados_ate`), o retrato do cliente (`retrato`, veja [Reanálises](#reanálises)) e quem registrou; a excluída fica com `excluida_em`; a registrada pelo administrador dentro do prazo mínimo guarda a regra em `bloqueio` (migração 038) |
 | `credito_serasa` | os dados do Serasa, só no site (migração 038): uma linha por envio, que não muda depois, com o cliente, o CNPJ e a razão social do relatório, a emissão, o hash do arquivo (o mesmo PDF não grava duas vezes), a fundação, o score e o resto em `dados` (veja [Dados do Serasa](#dados-do-serasa)) e quem enviou; o excluído fica com `excluido_em` |
+| `credito_capas` | as capas de análise de crédito, só no site (migração 046): uma linha por capa, que não muda depois, com o tipo (cadastro novo ou reanálise), o cliente da reanálise (`id_cliente`; vazio no cadastro novo, que liga pelo CNPJ), o CNPJ (só os dígitos), o nome, o vendedor, o PDF do Serasa (`serasa_id`), o porte, as respostas da capa com os pontos e de onde vieram (`respostas`), a pontuação, a faixa, a indicação (`indicacao`, com o limite sugerido e o máximo também em colunas), o limite e o prazo de antes (na reanálise), os concedidos, as observações, a justificativa, o código de onde veio o histórico Mais Vida e a extração, a regra do prazo mínimo que o administrador passou (`bloqueio`) e quem registrou; a excluída fica com `excluida_em`. A edição (migração 049) grava uma linha nova com `versao_anterior` (a que ela substitui) e `editada_em/por/por_nome`, repetindo o `feita_em/por` do registro; a de antes fica com `substituida_em`. A 046 também deixa `credito_serasa.id_cliente` vazio para o PDF do cadastro novo |
+| `credito_avalistas` | os contratos de avalista, só no site (migração 050): uma linha por contrato, com o tipo de quem garante (`pj` ou `pf`), tudo o que foi digitado (`dados`), cópias para a lista e a busca (a compradora e quem garante, com o CNPJ ou o CPF sem pontuação, só quando conferem), o cliente do ERP de onde veio a compradora (`id_cliente`, opcional), a `versao` (sobe a cada gravação) e quem fez e quem editou; o excluído fica com `excluido_em`. Os dados da Mais Vida que saem no contrato ficam em `regras`, com o nome `avalista` |
+| `sincronizacoes` | a página Sincronização, só no site (migração 053): uma linha por sincronização (a leitura do ERP feita pelo coletor ou o pacote do computador da empresa), com a origem (agenda, pedido, à mão ou PC), quem pediu, o começo e o fim, quanto levou, o tamanho do pacote, quando chegou e o resultado; as linhas com mais de 90 dias são apagadas |
 | `parametros` | o segredo que assina os cookies de sessão |
 
 O PC e o site têm cada um o seu PostgreSQL, com cadastros separados. No PC é o PostgreSQL instalado no Windows; no
@@ -1609,7 +2268,7 @@ Todo mundo entra com usuário e senha. Há dois papéis:
 
 | Papel | Vê | Pode mexer |
 |---|---|---|
-| **Administrador** | todas as páginas, abas e vendedores | Configurações, Usuários e o botão Atualizar dados |
+| **Administrador** | todas as páginas, abas e vendedores | Configurações, Usuários, o botão Atualizar dados e o Sincronizar agora (no site) |
 | **Visualizador** | só as páginas marcadas e, nelas, só os vendedores do acesso | só a própria senha |
 
 Em Usuários ficam os dados da pessoa (nome, usuário, senha, papel), as páginas que ela vê e os **vendedores que ela vê**,
@@ -1622,8 +2281,8 @@ que valem para todas as páginas (inclusive o Assistente, a API pública e a Rea
 
 O que é próprio de uma página fica no **Configurar** dela: em Metas, as **abas** que a pessoa vê ("Abas por
 usuário"); dentro delas, só os vendedores do acesso (a aba sem nenhum deles não aparece para ela). Em Premiações, as
-**abas** e os **quadros de supervisor** ("Acesso por usuário"); o quadro de um supervisor só aparece com "Todos" ou "Só
-as equipes" com a equipe do estado dele. Os terceirizados das Devoluções aparecem com "Todos". Na Reavaliação
+**abas**, os **quadros de supervisor** e os **quadros da Comissão** ("Acesso por usuário"); o quadro de um supervisor
+só aparece com "Todos" ou "Só as equipes" com a equipe do estado dele, e o dos terceirizados e PJ, só com "Todos". Os terceirizados das Devoluções aparecem com "Todos". Na Reavaliação
 de Crédito, a pessoa só acha os clientes da carteira dos vendedores dela (ou com títulos deles) e vê só os títulos
 desses vendedores; o limite, o em aberto e o parecer são do cliente inteiro. Quem é criado precisa ter os vendedores
 escolhidos para salvar. Quem foi cadastrado antes de uma página existir não a recebe sozinho: o administrador marca a
@@ -1644,7 +2303,7 @@ Na página **Usuários** (só para administradores):
 
 - **Novo:** nome, usuário e senha. O botão **Gerar** cria uma senha aleatória (e copia, quando o navegador
   deixa) para você passar à pessoa.
-- **Páginas que pode ver** (Metas, Projeções, Sugestão de Metas, Premiações, Devoluções, Assistente, Gestão, Reavaliação de Crédito).
+- **Páginas que pode ver** (Metas, Projeções, Sugestão de Metas, Premiações, Devoluções, Assistente, Gestão, Reavaliação de Crédito, Manejo da Base, CRM, Inadimplência).
 - **Vendedores que vê:** todos, só as equipes ou só alguns (veja acima). Embaixo aparece o que muda de uma página
   para outra (as abas de Metas e as de Premiações, com o link **Configurar**, os terceirizados, os clientes do
   Crédito). Um aviso lembra quando a pessoa tem Metas ou Premiações mas ainda nenhuma aba, ou ainda não tem vendedores.
@@ -1665,8 +2324,49 @@ O painel usa HTTP sem criptografia. Na rede interna da empresa isso basta.
 ### Publicar na internet (VPS)
 
 O painel roda num VPS com HTTPS, e o banco do ERP continua na empresa. Este computador extrai o cache e manda ao
-VPS só ele e as planilhas (uns 10 MB compactados), sozinho, depois de cada cópia nova do banco. O passo a passo
+VPS só ele e as planilhas (uns 40 MB compactados), sozinho, depois de cada cópia nova do banco. O passo a passo
 está em [docs/publicacao_vps.md](docs/publicacao_vps.md).
+
+### O coletor
+
+O coletor faz o que o painel deste computador faz para o site, sem depender da cópia do banco nem da janela aberta.
+É um contêiner Docker (`bi_coletor`) numa máquina Linux da rede do servidor do ERP: nos horários de `[coletor]` no
+`config.ini` dele, conecta no Firebird de produção, monta o mesmo cache e manda pelo mesmo caminho (a mesma chave, a
+mesma rota). O site não muda e não sabe de onde veio o pacote.
+
+- **Só lê.** A transação é somente leitura (o próprio Firebird recusa gravar nela, seja qual for o usuário) e a
+  conexão recusa o que não for `SELECT` (`bi/fb.py`); as 32 consultas da extração estão escritas no código e os testes
+  conferem uma a uma (`tests/test_coletor.py`, `TestSoSelect`). O mais seguro é um usuário do Firebird só com
+  `GRANT SELECT` nas 23 tabelas da extração (`--permissoes`); em 15/12/2026 decidiu-se usar o `SYSDBA`, e o teste de
+  conexão avisa.
+- **Não fica conectado.** Conecta, lê por uns 6 minutos (medido no banco de produção) e desconecta. Com o banco fora
+  do ar, anota no log e tenta de novo sozinho. `docker stop bi_coletor` encerra na hora; `docker start bi_coletor`
+  religa.
+- **Sem planilhas e sem PostgreSQL.** O site fica com as planilhas de metas que tem (as metas novas vêm da Aprovação
+  de metas), e o histórico da carteira segue no próprio cache (`bi/carteira.py`).
+- **Um só envia.** Com o coletor no ar, o `enviar_para` do `config.ini` deste computador fica vazio: o site troca os
+  dados pelo pacote que chegar por último, sem olhar a data.
+- **Conta ao site como está.** A cada 20 segundos (a cada 10 durante uma leitura) manda um sinal assinado com a chave
+  do envio: a agenda, a leitura em andamento e as últimas leituras. É o que a página
+  [Sincronização](#página-sincronização) mostra. A resposta pode trazer o pedido de "Sincronizar agora" de um
+  administrador: o coletor faz então a leitura de sempre, se a última terminou há mais de `intervalo_pedido_min`
+  minutos (15). Pela mesma regra, o horário da agenda que chega menos de 15 minutos depois do fim de uma leitura (um
+  pedido às 12:20, o horário das 12:30) é dado como atendido por ela, sem ler o ERP de novo. Se o site não responde,
+  a leitura do ERP segue igual.
+
+```bash
+python coletor.py --testar      # confere o banco (um SELECT em cada tabela), as permissões, o histórico e o site
+python coletor.py --medir       # uma leitura medida, sem enviar: tempo de cada consulta, memória e transações
+python coletor.py --agora       # lê e envia agora, fora da agenda
+python coletor.py --permissoes  # o SQL das permissões de leitura no Firebird, para rodar com o SYSDBA
+python coletor.py               # fica no ar e lê nos horários marcados (é o que o contêiner roda)
+```
+
+A instalação, a medição no banco de produção e o que fazer quando ele para estão em
+[docs/publicacao_vps.md](docs/publicacao_vps.md#o-coletor-ler-o-erp-sem-a-cópia). O coletor está ligado desde
+15/12/2026 no servidor Linux da rede do ERP (leituras às 06:30, 12:30 e 19:00, de segunda a sábado; cada uma leva uns 6
+minutos), e o `enviar_para` do `config.ini` deste computador ficou vazio: a cópia do banco e o painel daqui são a
+reserva.
 
 ### Outros aplicativos (API pública)
 
@@ -1748,18 +2448,32 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | Arquivo | O que faz |
 |---|---|
 | `app.py` | servidor local e rotas da API |
-| `bi/cache.py` | leitura do Firebird e cache DuckDB (os pedidos de venda e a rede dos clientes, para a efetividade, os títulos a receber, as parcelas e os limites, para o crédito, os brindes e a comissão, para as premiações, vêm em grupos à parte: se a leitura falhar, o resto segue) |
+| `bi/cache.py` | leitura do Firebird e cache DuckDB (os pedidos de venda e a rede dos clientes, para a efetividade, os títulos a receber, as parcelas e os limites, para o crédito, as parcelas uma a uma, para a inadimplência, os brindes e a comissão, para as premiações, vêm em grupos à parte: se a leitura falhar, o resto segue). Cada tabela vai para o cache novo assim que é lida. `TABELAS_ERP` é a lista das tabelas do ERP que a extração lê |
+| `coletor.py`, `bi/coletor.py` | o coletor: lê o ERP de produção e manda o cache ao site, sem o painel (a agenda, a batida de cada minuto, o teste de conexão, a medição e o SQL das permissões) |
+| `deploy/coletor/` | o contêiner do coletor (`Dockerfile`, `docker-compose.yml`), o modelo do `config.ini` dele, o diagnóstico da máquina (`diagnostico.sh`, só leitura), o `LEIA-ME.txt` para o TI e o `montar_pacote.ps1`, que junta o `.zip` de instalação |
 | `bi/metas.py` | cálculo das visões |
 | `bi/projecoes.py` | projeção do faturamento bruto (modelo, faixa e filtros da página Projeções) |
 | `bi/sugestao.py` | página Sugestão de Metas: a conta das páginas de sugestão do Power BI, os faturamentos das áreas, as regras da página (tabela regras), o resumo dos vendedores, a ferramenta do Assistente e a aba de aprovação das metas |
-| `bi/premiacoes.py` | página Premiações: o prêmio de cada vendedor (faixas sobre a META CLIENTE) e de cada supervisor (os regulamentos de nov/2026: parcelas por indicador, trava, bônus e desconto pelo vencido), a comissão dos vendedores (a gravada no ERP − devoluções − brindes), as regras da página (tabela regras) e as metas dos supervisores |
+| `bi/premiacoes.py` | página Premiações: o prêmio de cada vendedor (faixas sobre a META CLIENTE) e de cada supervisor (os regulamentos de nov/2026: parcelas por indicador, trava, bônus e desconto pelo vencido), a comissão dos vendedores (a gravada no ERP, das vendas e como promotor, − devoluções − brindes), as regras da página (tabela regras) e as metas dos supervisores |
 | `bi/devolucoes.py` | página Devoluções: o que voltou na entrega (nota a nota) e o vencido e danificado no cliente por causa e responsável, a comparação com a média dos 6 meses anteriores, os produtos, segmentos, frequência de visita e clientes, a tabela dos vendedores e os dados do Parecer (blocos dos vendedores, limites dos produtos e rankings) |
 | `bi/parecer_pdf.py` | o Parecer de Devoluções em PDF (fpdf2), no formato do documento de antes, e o zip com as pastas BA, ES e TERCEIRIZADOS |
 | `bi/aprovacao.py` | metas aprovadas (tabela metas_aprovadas): a distribuição do volume pelo R$ aprovado e as planilhas de metas com as aprovadas por cima, que a Calculadora lê, e a diferença de um ajuste de volume somada na aprovada |
 | `bi/ajustes.py` | ajustes de volume da página Sugestão de Metas (tabela sugestao_ajustes): os em vigor, em memória, e a gravação que leva a diferença para a meta aprovada na mesma transação |
 | `bi/credito.py` | página Reavaliação de Crédito: cartões (um ou vários clientes), títulos com o valor já pago e a ordem da tabela, a busca de cliente, o parecer de um limite novo, os prazos do ERP, o retrato de uma reanálise e o que aconteceu depois dela |
+| `bi/manejo.py` | o Manejo da Base (tabelas manejo_rodadas, manejo_sugestoes e manejo_eventos, só no site): as regras da campanha, a lista do mês atualizada a cada envio dos dados, as justificativas, os vereditos e as regras da página (tabela regras) |
+| `web/js/manejo.js`, `web/js/configmanejo.js` | a página Manejo da Base e a configuração dela |
+| `bi/crm.py` | página CRM: a nota de cada cliente (aderência, pontualidade, mix e rentabilidade) calculada do cache e guardada na memória até a próxima extração, o detalhe de um cliente, o Excel, as regras da página (tabela regras, com o mix ideal e os custos) e a leitura da planilha de custos |
+| `web/js/crm.js`, `web/js/configcrm.js` | a página CRM e a configuração dela |
+| `bi/inadimplencia.py` | página Inadimplência: as parcelas em aberto de hoje, o fim de cada mês refeito pelas datas, a lista de cobrança com os alertas, os cortes por supervisor, vendedor, cidade, área e prazo, o comportamento de pagamento e o Excel e o PDF da lista |
+| `web/js/inadimplencia.js` | a página Inadimplência (as quatro abas) |
+| `bi/sincronizacao.py` | página Sincronização: o sinal do coletor, o pedido de uma leitura na hora (quando pode e quando expira) e o histórico |
+| `web/js/sincronizacao.js` | a página Sincronização, com a barra de andamento |
 | `bi/reanalise.py` | as reanálises de crédito (tabela credito_reanalises, só no site): registrar com o retrato, listar, excluir e o que o Assistente lê (por cliente e parecidas); as regras do crédito (tabela regras) e o prazo mínimo entre reanálises |
 | `bi/serasa.py` | os dados do Serasa (tabela credito_serasa, só no site): a leitura do PDF do Relato PJ, enviar, listar, excluir e o último envio para o retrato |
+| `bi/avalista.py` | os contratos de avalista (tabela credito_avalistas, só no site): conferir o que veio da página, o que falta, CNPJ e CPF, salvar, editar, excluir, buscar, o cliente do ERP e os dados da Mais Vida |
+| `bi/avalista_pdf.py`, `bi/avalista_texto.py` | o contrato de avalista em PDF (fpdf2), igual aos dois modelos em Word: a página, as partes, a data e as assinaturas; e o texto fixo das cláusulas |
+| `bi/fontes/` | a letra do contrato de avalista (Liberation Sans, livre, com a licença) |
+| `web/js/avalista.js` | a página do contrato de avalista (o botão Avalista da página de crédito) |
 | `bi/assistente.py` | página Assistente: dados de cada acesso, ferramentas de consulta e chamada à API da Anthropic |
 | `bi/arquivos.py` | os arquivos Excel e PDF que o Assistente prepara para baixar (formatos das colunas, montagem) |
 | `bi/conversas.py` | histórico de conversas do Assistente (no PostgreSQL) |
@@ -1771,16 +2485,16 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `bi/notificacoes.py` | as notificações do sino: gravar (na transação de quem avisa), listar, contar as não lidas, marcar como lidas e excluir (no PostgreSQL) |
 | `bi/google_agenda.py` | o Google Agenda, só leitura: o login com o Google (state, PKCE e a autorização cifrada), a lista de agendas de cada conta, a leitura dos eventos pela API do Google Agenda, de tempos em tempos, o que a agenda mostra e os eventos ocupados que o horário ocupado confere (no PostgreSQL) |
 | `bi/indicadores.py` | os indicadores das ações (positivação, com a % da base, mix médio, efetividade, frequência, preço médio, Personalizada) e a conta do andamento |
-| `bi/carteira.py` | o histórico da carteira: a cada extração, os trechos de cada cliente ativo (vendedor, área, segmento), gravados só quando algo muda, no PostgreSQL e no cache |
-| `bi/uso.py` | registro de uso do Assistente: limites do dia e a tela "Uso e custo" (no PostgreSQL) |
+| `bi/carteira.py` | o histórico da carteira: a cada extração, os trechos de cada cliente ativo (vendedor, área, segmento), gravados só quando algo muda, no PostgreSQL e no cache (no coletor, que não tem PostgreSQL, só no cache, com a mesma regra) |
+| `bi/uso.py` | registro de uso do Assistente, a tela "Uso e custo" e os limites (gasto total; perguntas e gasto de cada pessoa), no PostgreSQL |
 | `bi/banco.py` | conexão com o PostgreSQL e as migrações |
 | `bi/migracoes/` | tabelas do PostgreSQL, em ordem (`001_conversas.sql`, …), aplicadas sozinhas quando o painel sobe |
 | `bi/calendario.py` | dias úteis e feriados de ES e BA |
 | `bi/configuracao.py` | regras editáveis, padrões do Power BI e as versões das regras no banco |
 | `bi/acesso.py` | usuários (no PostgreSQL), senhas (PBKDF2), sessões assinadas e permissões |
 | `bi/planilhas.py` | leitura das planilhas de metas |
-| `bi/fb.py` | conexão somente leitura com o Firebird 2.1 (a mesma do Painel Comercial ES) |
-| `bi/publicacao.py` | envio do cache e das planilhas ao VPS (no PC) e recebimento com conferência (no VPS) |
+| `bi/fb.py` | conexão somente leitura com o Firebird 2.1 (a mesma do Painel Comercial ES): transação de leitura, em snapshot ou read committed, e recusa de todo comando que não seja `SELECT` |
+| `bi/publicacao.py` | envio do cache e das planilhas ao VPS (no PC; o coletor manda só o cache) e recebimento com conferência (no VPS) |
 | `web/` | página: HTML, CSS (identidade do Guia da Marca 2026) e JavaScript |
 | `logs/bi.log` | registro de atualizações e erros |
 | `tests/` | testes automáticos: `python -m unittest discover -s tests -t .` (os do PostgreSQL rodam só com `BI_TESTE_POSTGRES`; veja `tests/apoio.py`) |

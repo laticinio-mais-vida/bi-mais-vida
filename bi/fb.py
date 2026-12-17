@@ -1,20 +1,67 @@
-"""Conexão somente leitura com a cópia do banco Firebird 2.1.
+"""Conexão somente leitura com o banco Firebird 2.1 do ERP: a cópia no PC ou, no coletor (bi/coletor.py), o de produção.
 
 Adaptado de Desktop\\RAG\\gdb2sql\\gdb2sql\\firebird.py:
 - o fdb 2.x exige fb_shutdown/fb_shutdown_callback, que só existem no fbclient a partir
   do Firebird 2.5; devolvemos funções vazias quando a DLL 2.1 não as tem;
 - conectamos com charset NONE e decodificamos o texto em cp1252 sem nunca falhar;
 - todas as consultas rodam numa única transação somente leitura (snapshot).
+
+Nada aqui escreve no ERP, e três coisas garantem isso mesmo com um erro no resto do programa:
+- a transação das consultas é somente leitura (isc_tpb_read): o próprio Firebird recusa INSERT, UPDATE, DELETE e DDL;
+- a transação padrão da conexão, que o fdb abriria sozinho se alguém usasse `con.cursor()`, também é somente leitura;
+- consulta() só aceita SQL que começa com SELECT (SomenteLeitura para o resto), antes de mandar ao banco.
+consulta() é o único caminho até o banco: é o único lugar do programa que executa SQL no Firebird, e
+tests/test_coletor.py confere isso no código. No banco de produção, o mais seguro é o usuário da conexão ter só GRANT
+SELECT (veja docs/publicacao_vps.md); com o SYSDBA, valem as três de cima.
+
+Isolamento: `snapshot` (padrão) vê o banco como estava no começo, então as tabelas batem entre si; enquanto a transação
+dura, o Firebird não recolhe as versões antigas dos registros. `read_committed` não segura nada, mas cada consulta vê o
+que foi gravado até ela (os totais de duas tabelas podem diferir por uma venda feita no meio).
 """
 from __future__ import annotations
 
 import codecs
 import ctypes
+import logging
+import re
+import time
 
 import fdb
 from fdb import ibase
 
+log = logging.getLogger("bi.fb")
+
+ISOLAMENTOS = ("snapshot", "read_committed")
+PARTE = 20_000  # linhas trazidas do banco de cada vez
+_SELECT = re.compile(r"select\s", re.IGNORECASE)
+_ESCREVE = re.compile(r"\bgen_id\s*\(|\bnext\s+value\s+for\b|\bwith\s+lock\b|\bfor\s+update\b", re.IGNORECASE)
+
 _api_carregada = False
+
+
+class SomenteLeitura(RuntimeError):
+    """Pediram uma consulta que não é SELECT: nada foi mandado ao banco."""
+
+
+def tpb_somente_leitura(isolamento: str = "snapshot"):
+    """O bloco de parâmetros da transação: sempre de leitura, sem esperar por travas."""
+    if isolamento not in ISOLAMENTOS:
+        raise ValueError(f"isolamento = {isolamento!r} em [banco] no config.ini: use snapshot ou read_committed")
+    tpb = fdb.TPB()
+    tpb.access_mode = ibase.isc_tpb_read
+    tpb.isolation_level = ((ibase.isc_tpb_read_committed, ibase.isc_tpb_rec_version) if isolamento == "read_committed"
+                           else ibase.isc_tpb_concurrency)
+    tpb.lock_resolution = ibase.isc_tpb_nowait
+    return tpb
+
+
+def conferir_select(sql: str) -> None:
+    """SomenteLeitura se o SQL não for um SELECT só: comentário no começo e ponto e vírgula no meio também recusam. O
+    SELECT que mexe no banco fica de fora: GEN_ID e NEXT VALUE FOR avançam um gerador mesmo numa transação somente
+    leitura (e o Firebird 2.1 não tem permissão para gerador), e WITH LOCK trava os registros."""
+    texto = sql.strip()
+    if not _SELECT.match(texto) or ";" in texto.rstrip(";") or _ESCREVE.search(texto):
+        raise SomenteLeitura(f"só SELECT é aceito no banco do ERP (recusado: {texto[:60]!r})")
 
 
 def _instalar_shim_cliente_legado() -> None:
@@ -65,27 +112,38 @@ class BancoSomenteLeitura:
     """Uso: `with BancoSomenteLeitura(...) as bd: linhas = bd.consulta(sql, params)`."""
 
     def __init__(self, arquivo: str, usuario: str, senha: str, host: str = "localhost",
-                 fbclient: str | None = None, codificacao: str = "cp1252"):
+                 fbclient: str | None = None, codificacao: str = "cp1252", isolamento: str = "snapshot"):
         global _api_carregada
+        tpb = tpb_somente_leitura(isolamento)  # antes de conectar: um isolamento errado não chega a abrir o banco
         if not _api_carregada:
             if fbclient:
                 _instalar_shim_cliente_legado()
                 fdb.load_api(fbclient)
             _api_carregada = True
         self.codificacao = codificacao
+        self.isolamento = isolamento
         dsn = f"{host}:{arquivo}" if host else arquivo
         self.con = fdb.connect(dsn=dsn, user=usuario, password=senha, charset="NONE", sql_dialect=3)
         self.con._python_charset = _codec_tolerante(codificacao)
-        tpb = fdb.TPB()
-        tpb.access_mode = ibase.isc_tpb_read
-        tpb.isolation_level = ibase.isc_tpb_concurrency
-        tpb.lock_resolution = ibase.isc_tpb_nowait
+        # A transação que o fdb abre sozinho (con.cursor(), con.begin()) também fica somente leitura.
+        self.con.default_tpb = tpb
+        self.con.main_transaction.default_tpb = tpb
         self.tr = self.con.trans(default_tpb=tpb)
         self.cur = self.tr.cursor()
 
     def consulta(self, sql: str, params=()) -> list[tuple]:
+        conferir_select(sql)
+        t0 = time.perf_counter()
         self.cur.execute(sql, params)
-        return [tuple(self._texto(v) for v in linha) for linha in self.cur.fetchall()]
+        linhas: list[tuple] = []
+        while True:  # em partes: com fetchall, o resultado inteiro ficava duas vezes na memória (cru e tratado)
+            parte = self.cur.fetchmany(PARTE)
+            if not parte:
+                break
+            linhas.extend(tuple(self._texto(v) for v in linha) for linha in parte)
+        if log.isEnabledFor(logging.DEBUG):  # a medição do coletor (bi/coletor.py medir) liga
+            log.debug("%.2f s, %d linhas: %s", time.perf_counter() - t0, len(linhas), " ".join(sql.split())[:90])
+        return linhas
 
     def _texto(self, v):
         if isinstance(v, bytes):

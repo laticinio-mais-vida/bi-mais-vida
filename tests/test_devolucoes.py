@@ -364,7 +364,7 @@ class TestVendedores(Base):
                           v[ES]["lancamento_notas"], v[ES]["compradores"]), ("Rubens", 335.0, 245.0, 80.0, 4, 4, 2))
         self.assertEqual((v[BA]["total"], v[BA]["vencido"], v[BA]["media_pct"]), (405.0 - 0, 90.0, 0.025))
         self.assertEqual((v[EDIR]["total"], v[EDIR]["venda"]), (0.0, 700.0))  # vendeu sem devolução: entra
-        self.assertEqual((v[TERC]["nome"], v[TERC]["total"], v[TERC]["pct"]), ("George", 70.0, None))
+        self.assertEqual((v[TERC]["nome"], v[TERC]["total"], v[TERC]["pct"]), ("GEORGE", 70.0, None))  # sem nome injetado: o do cadastro do ERP
         self.assertIsNone(v[ES]["media_pct"])  # nos 6 meses o ES só teve o brinde, sem venda
         self.assertEqual([(x["id"], x["vendedores"], x["total"]) for x in t["regioes"]],
                          [("BA", 2, 405.0), ("ES", 1, 335.0), ("TERC", 1, 70.0)])
@@ -385,7 +385,7 @@ class TestVendedores(Base):
         t = self.d.calcular("vendedores", SET)["tabela"]
         ultimo = t["vendedores"][-1]  # os dois viram uma linha só, no fim dos terceirizados
         self.assertEqual((ultimo["id"], ultimo["nome"], ultimo["agrupados"], ultimo["venda"], ultimo["pct"]),
-                         (None, "Outros 2 sem devolução", ["Funcionario", "Venda Interna"], 150.0, 0.0))
+                         (None, "Outros 2 sem devolução", ["FUNCIONARIO", "VENDA INTERNA"], 150.0, 0.0))
         self.assertEqual([v["id"] for v in t["vendedores"]], [BA, EDIR, ES, TERC, None])
         self.assertEqual((t["regioes"][-1]["vendedores"], t["total"]["venda"]), (3, 7750.0))  # a venda deles continua
 

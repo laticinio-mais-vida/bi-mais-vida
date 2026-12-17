@@ -131,7 +131,7 @@ async function carregar(silencioso = false) {
 function preencherFiltros(d) {
   const op = d.opcoes;
   filtroV.definir(
-    op.vendedores.map((v) => ({ id: v.id, nome: v.nome, grupo: v.equipe, detalhe: `código ${v.id}` })),
+    op.vendedores.map((v) => ({ id: v.id, nome: v.nome, grupo: v.equipe })),
     estado.vendedores,
     op.equipes.map((e) => ({ id: e.id, nome: `Equipe ${e.nome}` })),
   );

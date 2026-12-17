@@ -9,7 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bi.carteira import Carteira, estado, ler, registrar, restaurar
+from bi.carteira import (Carteira, CarteiraNoCache, SemSemente, estado, ler, registrar, registrar_em_tabelas,
+                         restaurar)
 from tests.apoio import BA, EDIR, ES, BaseBanco, criar_calc
 
 D = dt.date
@@ -99,6 +100,95 @@ class TestRegistrar(BaseBanco):
         self.assertEqual([t[:4] for t in tabelas_novas["clientes_vigencias"]],
                          [(1, D(2026, 9, 15), None, ES), (2, D(2026, 10, 1), None, BA)])
         self.assertEqual([r[0] for r in tabelas_novas["carteira_retratos"]], [D(2026, 9, 15), D(2026, 10, 1)])
+
+
+class TestRegistrarSemBanco(unittest.TestCase):
+    """O histórico no coletor, que não tem PostgreSQL: parte das tabelas do cache anterior (registrar_em_tabelas). Os
+    mesmos casos de TestRegistrar, com os mesmos resultados."""
+
+    def setUp(self):
+        self.tabelas = {"clientes_vigencias": [], "carteira_retratos": []}
+
+    def registrar(self, ativos, data, cadastro=None):
+        self.tabelas, resumo = registrar_em_tabelas(self.tabelas, ativos, cadastro or {}, data)
+        return resumo
+
+    def trechos(self):
+        return [(c, de, ate, v) for c, de, ate, v, *_ in self.tabelas["clientes_vigencias"]]
+
+    def test_entra_sai_troca_e_volta(self):
+        r = self.registrar({1: ativo(ES), 2: ativo(BA), 3: ativo(ES)}, D(2026, 9, 15), {1: D(2026, 9, 1)})
+        self.assertEqual((r["ativos"], r["entradas"], r["saidas"], r["trocas"]), (3, 3, 0, 0))
+        self.assertEqual(self.trechos(), [(1, D(2026, 9, 15), None, ES), (2, D(2026, 9, 15), None, BA),
+                                          (3, D(2026, 9, 15), None, ES)])
+        r = self.registrar({1: ativo(ES), 3: ativo(BA), 4: ativo(EDIR)}, D(2026, 10, 19), {4: D(2026, 10, 1)})
+        self.assertEqual((r["entradas"], r["saidas"], r["trocas"]), (1, 1, 1))
+        self.assertEqual(self.trechos(), [
+            (1, D(2026, 9, 15), None, ES), (2, D(2026, 9, 15), D(2026, 10, 18), BA),
+            (3, D(2026, 9, 15), D(2026, 10, 18), ES), (3, D(2026, 10, 19), None, BA), (4, D(2026, 10, 1), None, EDIR)])
+        self.registrar({1: ativo(ES, area="ROTA 9"), 2: ativo(BA), 3: ativo(BA), 4: ativo(EDIR)}, D(2026, 10, 23))
+        self.assertEqual([t for t in self.trechos() if t[0] in (1, 2)], [
+            (1, D(2026, 9, 15), D(2026, 10, 22), ES), (1, D(2026, 10, 23), None, ES),
+            (2, D(2026, 9, 15), D(2026, 10, 18), BA), (2, D(2026, 10, 23), None, BA)])
+        antes = self.trechos()
+        r = self.registrar({1: ativo(ES, area="ROTA 9"), 2: ativo(BA), 3: ativo(BA), 4: ativo(EDIR)}, D(2026, 10, 23))
+        self.assertEqual((self.trechos(), r["entradas"], r["saidas"], r["trocas"]), (antes, 0, 0, 0))
+        self.registrar({1: ativo(BA, area="ROTA 9"), 3: ativo(BA), 4: ativo(EDIR)}, D(2026, 10, 23))
+        self.assertEqual([t for t in self.trechos() if t[0] in (1, 2)], [
+            (1, D(2026, 9, 15), D(2026, 10, 22), ES), (1, D(2026, 10, 23), None, BA),
+            (2, D(2026, 9, 15), D(2026, 10, 18), BA)])
+        self.assertEqual(self.tabelas["carteira_retratos"], [(D(2026, 9, 15), 3, 3, 0, 0), (D(2026, 10, 19), 3, 1, 1, 1),
+                                                             (D(2026, 10, 23), 3, 1, 1, 1)])
+        with self.assertRaises(ValueError):
+            self.registrar({1: ativo(ES)}, D(2026, 10, 20))
+
+    def test_bloqueado_abre_trecho(self):
+        self.registrar({7: ativo(BA)}, D(2026, 9, 15))
+        self.registrar({7: ativo(BA, bloqueado=True)}, D(2026, 9, 20))
+        self.assertEqual([(de, ate, b) for _, de, ate, _, b, *_ in self.tabelas["clientes_vigencias"]],
+                         [(D(2026, 9, 15), D(2026, 9, 19), False), (D(2026, 9, 20), None, True)])
+
+    def test_nao_mexe_nas_tabelas_de_entrada(self):
+        anterior = {"clientes_vigencias": [(1, D(2026, 9, 15), None, ES, False, "ES", 1, "ROTA 1", "MERCADO")],
+                    "carteira_retratos": [(D(2026, 9, 15), 1, 1, 0, 0)]}
+        copia = {k: list(v) for k, v in anterior.items()}
+        novas, _ = registrar_em_tabelas(anterior, {1: ativo(BA)}, {}, D(2026, 10, 1))
+        self.assertEqual(anterior, copia)  # as do cache em uso ficam como estavam se a extração falhar depois
+        self.assertEqual(len(novas["clientes_vigencias"]), 2)
+
+    def test_coletor_sem_a_semente_nao_comeca_do_zero(self):
+        carteira = CarteiraNoCache()
+        for anterior in (None, {}, {"clientes_vigencias": [], "carteira_retratos": []}):
+            with self.subTest(anterior=anterior), self.assertRaises(SemSemente):
+                carteira({1: ativo(ES)}, {}, D(2026, 10, 1), anterior)
+        tabelas = carteira({1: ativo(ES), 2: ativo(BA)}, {}, D(2026, 10, 1), {
+            "clientes_vigencias": [(1, D(2026, 9, 15), None, ES, False, "ES", 1, "ROTA 1", "MERCADO")],
+            "carteira_retratos": [(D(2026, 9, 15), 1, 1, 0, 0)]})
+        self.assertEqual([t[:4] for t in tabelas["clientes_vigencias"]],
+                         [(1, D(2026, 9, 15), None, ES), (2, D(2026, 10, 1), None, BA)])
+
+
+class TestOsDoisCaminhos(BaseBanco):
+    """A mesma sequência de retratos pelo PostgreSQL (o painel do PC) e em memória (o coletor) dá as mesmas tabelas."""
+
+    def setUp(self):
+        super().setUp()
+        self.banco.migrar()
+
+    def test_mesmo_resultado(self):
+        passos = [
+            ({1: ativo(ES), 2: ativo(BA), 3: ativo(ES)}, D(2026, 9, 15), {1: D(2026, 9, 1)}),
+            ({1: ativo(ES), 3: ativo(BA), 4: ativo(EDIR)}, D(2026, 10, 19), {4: D(2026, 10, 1)}),
+            ({1: ativo(ES, area="ROTA 9"), 2: ativo(BA), 3: ativo(BA), 4: ativo(None)}, D(2026, 10, 23), {}),
+            ({1: ativo(BA, area="ROTA 9"), 3: ativo(BA, bloqueado=True), 4: ativo(None)}, D(2026, 10, 23), {}),
+            ({1: ativo(BA, area="ROTA 9"), 5: ativo(ES, uf="BA")}, D(2026, 11, 2), {5: D(2026, 10, 30)}),
+        ]
+        em_memoria = {"clientes_vigencias": [], "carteira_retratos": []}
+        for ativos, data, cadastro in passos:
+            em_memoria, resumo = registrar_em_tabelas(em_memoria, ativos, cadastro, data)
+            with self.banco.conexao() as con:
+                self.assertEqual(registrar(con, ativos, cadastro, data), resumo)
+                self.assertEqual(ler(con), em_memoria, f"depois do retrato de {data}")
 
 
 class TestCarteiraNaExtracao(unittest.TestCase):

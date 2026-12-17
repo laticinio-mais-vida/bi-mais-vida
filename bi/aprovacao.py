@@ -1,20 +1,47 @@
 """Metas aprovadas no painel (Sugestão de Metas › Configurar › Aprovação de metas).
 
-O administrador aprova a meta que a sugestão gerou para cada vendedor num mês e pode editar o total em R$, a mussarela
-(no ES) e os clientes. A aprovada passa a valer no painel de Metas (e no Assistente, na Gestão e nas Projeções, que
-leem as mesmas metas) no lugar das linhas da METAS.xlsx e da METAS PRODUTOS.xlsx desse vendedor e mês; os outros seguem
-a planilha. Fica no banco de onde foi aprovada (o site): o painel do PC continua só com as planilhas.
+O que é: o administrador aprova a meta que a sugestão gerou para cada vendedor num mês (com a faixa e os ajustes de
+volume do momento) e pode editar o total em R$, a mussarela (só no ES; outras linhas = total − mussarela) e os
+clientes. Na tela, o total e a mussarela vêm preenchidos com a sugerida arredondada para o real inteiro, e os
+clientes, com a carteira do dia 1º do mês da meta (bi/sugestao.py, bloco "Aprovação de metas"). No BA a aprovada
+grava só o total e os clientes: mussarela e outras linhas ficam em zero. O total tem de ser maior que zero, a
+mussarela não passa do total e os clientes são um número inteiro a partir de zero.
 
-- A aprovação guarda o retrato da sugestão do momento (total, mussarela, clientes da carteira e, por produto, o volume
-  sugerido e o preço): a meta não muda quando a conta muda depois (devolução lançada tarde, troca de carteira). Editar
-  parte desse retrato; retirar e aprovar de novo refaz pela sugestão do dia.
-- A meta de volume de cada produto acompanha o R$: no BA, volume sugerido × (meta ÷ sugerida); no ES, os produtos de
-  mussarela pelo fator da mussarela e os outros pelo das outras linhas. Volume × preço soma o total aprovado.
-- Cada gravação é uma linha nova na tabela metas_aprovadas (migração 025), com quem salvou; vale a última de cada
-  vendedor × mês, e aprovada = false é a aprovação retirada.
-- Os ajustes de volume da página (bi/ajustes.py) entram na aprovada com a mesma diferença (somar_ajustes): o produto
-  ganha o volume que a linha ganhou na página e a meta em R$ ganha diferença × preço da linha; os outros produtos não
-  mudam.
+Onde a aprovada vale: no lugar das linhas da METAS.xlsx e da METAS PRODUTOS.xlsx desse vendedor e mês, para tudo que
+lê as metas pela Calculadora: o painel de Metas, a Sugestão de Metas (meta lançada e lista de vendedores), o
+Assistente, a Gestão e as Premiações. Os outros vendedores e meses seguem a planilha. Fica no banco de dados do painel
+em que foi aprovada: aprovada no site, vale no site; o painel do PC lê o banco dele e continua só com as planilhas. Se
+o banco estiver fora do ar na primeira leitura, valem só as planilhas, com aviso, até a leitura dar certo.
+
+Retrato: a aprovação guarda o retrato da sugestão do momento: a sugerida (total e mussarela), os clientes da carteira
+e o dia deles e, por produto (no BA, com as áreas somadas), o volume sugerido e o preço. O preço do retrato é a meta
+em R$ do produto ÷ a meta em volume dele, para volume × preço dar o R$ do produto; produto com meta zero não entra. A
+meta aprovada não muda quando a conta muda depois (devolução lançada tarde, troca de carteira, regra nova); só os
+ajustes de volume da página mexem nela (blocos "Ajustes de volume"). Editar uma aprovada parte desse retrato; retirar
+e aprovar de novo refaz pela sugestão do dia.
+
+Meta de volume dos produtos: acompanha o R$ aprovado. No BA, um fator só: volume sugerido × (meta ÷ sugerida). No ES,
+dois: os produtos de mussarela pelo fator da mussarela (mussarela aprovada ÷ mussarela sugerida) e os outros pelo das
+outras linhas ((meta − mussarela) ÷ sugerida das outras linhas). A sugerida aqui é a soma de volume sugerido × preço
+do retrato. Volume × preço soma o total aprovado, menos num caso: o R$ de um grupo sem produto no retrato (no ES,
+mussarela aprovada sem produto de mussarela na sugestão; ou vendedor sem nenhum produto) fica sem meta de volume, e a
+tela avisa quanto sobrou. A meta de volume é guardada com 4 casas, e o produto que fica com zero não vai para as
+metas de produto do painel.
+
+Gravação: cada gravação é uma linha nova na tabela metas_aprovadas (migração 025), com quem salvou; vale a última de
+cada vendedor × mês, e aprovada = false é a aprovação retirada. Se alguém gravou a meta do mesmo vendedor enquanto o
+administrador editava, nada é gravado e a tela pede para recarregar.
+
+Ajustes de volume da página: quando o administrador ajusta na página uma linha de um vendedor já aprovado
+(bi/ajustes.py; somar_ajustes), a aprovada ganha a mesma diferença: o produto ganha (ou perde) na meta de volume o que
+a linha ganhou (ou perdeu) na página, a meta em R$ muda a diferença × o preço médio da linha, e os outros produtos não
+mudam. No ES, a diferença de um produto de mussarela muda também a mussarela aprovada, que fica entre zero e o total.
+O retrato (volume sugerido e preço do produto, e a sugerida) anda junto, para o fator da aprovação ficar igual.
+
+Ajustes de volume, exceções: a meta de volume de um produto não fica abaixo de zero: se a diferença tiraria mais do
+que ele tem, ele zera e a meta em R$ perde só o que era dele. Produto que não está no retrato só entra se a diferença
+for para cima. A gravação inteira (o ajuste também) é recusada, com erro, quando o grupo do produto tem meta zerada
+com produtos ou meta sem produto para receber, ou quando o total aprovado ficaria zerado.
 """
 from __future__ import annotations
 

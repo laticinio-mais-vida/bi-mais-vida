@@ -277,6 +277,27 @@ class TestSugestao(unittest.TestCase):
         self.assertAlmostEqual(resumo[JAMILLE]["diferenca"], 25000.0 - um[0])
         self.assertIsNone(resumo[EDIR]["meta_lancada"])
 
+    def test_varios_vendedores_no_filtro(self):
+        um = {v: self.sug.calcular("BA", "2026-10", v) for v in (JAMILLE, EDIR)}
+        for filtro in ([JAMILLE, EDIR], f"{JAMILLE},{EDIR}", f"{EDIR}, {JAMILLE},{EDIR}"):  # lista ou texto, repetido 1x
+            r = self.sug.calcular("BA", "2026-10", filtro)
+            self.assertEqual(r["filtros"], {"vendedor": None, "vendedores": [EDIR, JAMILLE], "area": None})
+            self.assertAlmostEqual(r["cartoes"]["meta_rs"], sum(x["cartoes"]["meta_rs"] for x in um.values()))
+        # um só (número, texto ou lista): o vendedor continua no filtro, como antes
+        for filtro in (JAMILLE, str(JAMILLE), [JAMILLE]):
+            r = self.sug.calcular("BA", "2026-10", filtro)
+            self.assertEqual((r["filtros"]["vendedor"], r["filtros"]["vendedores"]), (JAMILLE, [JAMILLE]))
+            self.assertAlmostEqual(r["cartoes"]["meta_rs"], um[JAMILLE]["cartoes"]["meta_rs"])
+        self.assertEqual(self.sug.calcular("BA", "2026-10", "")["filtros"]["vendedores"], [])  # vazio = todos
+        # o resumo é sempre de todos, sem o filtro; as áreas do filtro são as dos escolhidos
+        r = self.sug.calcular("BA", "2026-10", [JAMILLE, EDIR], ORLA)
+        self.assertEqual({v["id"] for v in r["resumo"]}, {JAMILLE, EDIR})
+        self.assertEqual({a["id"] for a in r["opcoes"]["areas"]}, {ORLA, SEM_DIA})
+        with self.assertRaises(ValueError):
+            self.sug.calcular("BA", "2026-10", [JAMILLE, RUBENS])  # um deles é do ES
+        with self.assertRaises(ValueError):
+            self.sug.calcular("BA", "2026-10", "98,abc")
+
     def test_por_area(self):
         r = self.sug.calcular("BA", "2026-10")
         orla = next(a for a in r["areas"] if a["id"] == ORLA)
@@ -416,6 +437,13 @@ class TestSugestao(unittest.TestCase):
         cal = Calendario()
         du = lambda m: sum(x["peso"] for x in cal.dias_do_mes(2025, m, "BA"))  # noqa: E731
         self.assertAlmostEqual(bebida["sazonalidade"][8], (6268 / du(10)) / (5398 / du(9)) - 1)
+        # em R$: vendas − as devoluções que descontam (a cancelada e a do motivo 3 não), com a área sem dia
+        fat, fat_bebida = g["faturamento"]["total"], g["faturamento"]["produtos"][str(BEBIDA)]
+        self.assertAlmostEqual(fat_bebida["atual"][8], 15862 - 215 + 700)
+        self.assertAlmostEqual(fat_bebida["anterior"][9], 20000)
+        self.assertAlmostEqual(fat["atual"][8], 15862 - 215 + 700 + 3900)  # + a mussarela vendida pelo 111
+        self.assertIsNone(fat["atual"][10])
+        self.assertAlmostEqual(fat_bebida["sazonalidade"][8], (20000 / du(10)) / (17000 / du(9)) - 1)
 
     def test_sem_venda_no_mes_base(self):
         r = self.sug.calcular("BA", "2026-09", JAMILLE)  # base ago/26: a Jamille não vendeu

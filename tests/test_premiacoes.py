@@ -13,13 +13,14 @@ import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import duckdb
 
 from bi import premiacoes_pdf
 from bi.configuracao import Regras, padrao as padrao_metas
-from bi.premiacoes import (ConfigPremiacoes, Premiacoes, _valida, adicional_inadimplencia, alcance, clientes_para,
+from bi.premiacoes import (ConfigPremiacoes, Premiacoes, _valida, adicional_inadimplencia, alcance, centavos, clientes_para,
                            conta_supervisor, faixa_vendedor, janela, nome_cliente, padrao, pct_bonus, pct_devolucao,
                            pct_faixa, proxima, proxima_faixa)
 from bi.sugestao import ler_mes, texto_mes
@@ -28,6 +29,8 @@ from tests.apoio import BA, EDIR, ES, BaseBanco, ConfiguracaoFixa, criar_calc
 D = dt.date
 SET = D(2026, 9, 1)
 FAIXAS = padrao()["vendedores"]["faixas"]
+LIGACAO_PADRAO = padrao()["comissao"]["promotores"]  # promotor → vendedor da comissão de promotor
+TERC_PADRAO = padrao()["comissao"]["terceirizados"]  # os terceirizados e PJ do padrão
 REGRAS = padrao()["supervisores"]
 # (data, vendedor, cliente, tipo, produto, motivo, valor, quantidade)
 BRINDES = [
@@ -51,6 +54,24 @@ COMISSAO_VENDAS = [
 ]
 PERCENTUAIS = [(ES, 32, 2.0), (ES, 27, 3.0), (BA, 32, 1.5), (EDIR, 32, 10.0)]
 BRINDE_SEM_PCT = (D(2026, 9, 10), BA, 2, "CLIENTE", 999, 12, 40.0, 1.0)  # danificado no cliente; sem % na tabela
+# Comissão de promotor: (tipo, data, promotor, vendedor da nota, tipo do cliente, produto, motivo, cancelada, valor,
+# comissão gravada). O 89 ("SAMIRA - VENDA CALL CENTER") é de quem passou clientes para a central (aqui a Thais vende
+# a eles); a 70 é uma promotora; o 77 não está ligado a ninguém.
+VENDAS_PROMOTORES = [
+    ("venda", D(2026, 9, 4), 89, BA, "CLIENTE", 32, None, False, 600.0, 18.0),      # 3% gravado
+    ("venda", D(2026, 9, 4), 89, BA, "CLIENTE", 27, None, False, 100.0, 0.0),       # saiu sem % de promotor
+    ("venda", D(2026, 9, 6), 89, BA, "FUNCIONARIO", 32, None, False, 50.0, 1.5),    # funcionário: fora
+    ("devolucao", D(2026, 9, 14), 89, BA, "CLIENTE", 32, 2, False, 100.0, 3.0),     # 100 × 3% de hoje
+    ("devolucao", D(2026, 9, 15), 89, BA, "CLIENTE", 32, 2, True, 400.0, 12.0),     # cancelada: não desconta
+    ("brinde", D(2026, 9, 16), 89, BA, "CLIENTE", 27, 16, False, 20.0, 0.0),        # vencido; manteiga sem % do promotor
+    ("brinde", D(2026, 9, 16), 89, BA, "CLIENTE", 32, 26, False, 30.0, 0.0),        # degustação: não desconta
+    ("venda", D(2026, 8, 20), 89, BA, "CLIENTE", 32, None, False, 300.0, 9.0),      # agosto
+    ("venda", D(2026, 9, 7), 77, BA, "CLIENTE", 32, None, False, 200.0, 4.0),       # promotor sem ligação: fora
+    ("venda", D(2026, 9, 8), 70, ES, "CLIENTE", 32, None, False, 1000.0, 10.0),     # promotora
+]
+PERCENTUAIS_PROMOTORES = [(89, 32, 3.0), (70, 32, 1.0)]
+PROMOTORES = [(89, "SAMIRA - VENDA CALL CENTER", 0), (70, "MICHELE PROMOTOR", 0), (77, "A CONFIRMAR", 0)]
+SAMIRA = 149  # o vendedor do 89 na ligação do padrão
 
 # As regras salvas antes dos regulamentos de nov/2026 (versão 1, como o painel gravava), com alguns valores mudados.
 V1 = {
@@ -118,12 +139,29 @@ def ind(cartao: dict, k: str) -> dict | None:
 
 TEM_PYPDF = importlib.util.find_spec("pypdf") is not None
 TEM_FPDF = importlib.util.find_spec("fpdf") is not None
+TEM_XLSX = importlib.util.find_spec("xlsxwriter") is not None
 
 
 def texto_pdf(conteudo: bytes) -> str:
     """O texto de um PDF (o pypdf é o mesmo que lê o Serasa na página de crédito)."""
     from pypdf import PdfReader
     return "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(conteudo)).pages)
+
+
+def planilhas_excel(conteudo: bytes) -> dict[str, list[list]]:
+    """Cada planilha de um Excel, na ordem: as linhas com as células em ordem (vazias como None; números como texto)."""
+    from bi.planilhas import _abas, _linhas, _strings
+    saida = {}
+    with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+        strings = _strings(z)
+        for nome, caminho in _abas(z):
+            saida[nome] = [[c.get(j) for j in range(max(c, default=-1) + 1)] for c in _linhas(z, caminho, strings)]
+    return saida
+
+
+def linha_de(planilha: list[list], primeira: str) -> list:
+    """A linha que começa com o texto dado."""
+    return next(ln for ln in planilha if ln and ln[0] == primeira)
 
 
 class TestFuncoes(unittest.TestCase):
@@ -340,18 +378,42 @@ class TestRegras(unittest.TestCase):
         # as metas trocadas do ES valem para os dois supervisores do estado
         self.assertEqual(s["metas_mes"], {"2026-09": {"marcos": {"fat": 2000000}, "ronaldo": {"cli": 990},
                                                       "valdirene": {"cli": 990}}})
-        self.assertEqual((v["vendedores"], v["comissao"]), (V1["vendedores"], {"motivos_brindes": [10, 16]}))
+        self.assertEqual((v["vendedores"], v["comissao"]),
+                         (V1["vendedores"], {"motivos_brindes": [10, 16], "promotores": LIGACAO_PADRAO,
+                                             "terceirizados": TERC_PADRAO}))
         self.assertEqual([x["variavel"] for x in s["lista"]], [6000, 6000, 9000])  # o resto vem do padrão
         sem_supervisores = {k: x for k, x in V1.items() if k != "supervisores"}
         self.assertEqual(_valida(sem_supervisores)["supervisores"], padrao()["supervisores"])
         sem_comissao = {k: x for k, x in V1.items() if k != "comissao"}
-        self.assertEqual(_valida(sem_comissao)["comissao"], {"motivos_brindes": [10, 11, 12, 16]})
+        self.assertEqual(_valida(sem_comissao)["comissao"],
+                         {"motivos_brindes": [10, 11, 12, 16], "promotores": LIGACAO_PADRAO, "terceirizados": TERC_PADRAO})
 
     def test_comissao_nas_regras(self):
-        self.assertEqual(_valida(padrao())["comissao"], {"motivos_brindes": [10, 11, 12, 16]})
+        com_padrao = {"motivos_brindes": [10, 11, 12, 16], "promotores": LIGACAO_PADRAO, "terceirizados": TERC_PADRAO}
+        self.assertEqual(_valida(padrao())["comissao"], com_padrao)
         antiga = padrao()
         del antiga["comissao"]  # versão salva antes da aba Comissão
-        self.assertEqual(_valida(antiga)["comissao"], {"motivos_brindes": [10, 11, 12, 16]})
+        self.assertEqual(_valida(antiga)["comissao"], com_padrao)
+        antiga = padrao()
+        del antiga["comissao"]["promotores"]  # salva antes da comissão de promotor: fica com a ligação do padrão
+        del antiga["comissao"]["terceirizados"]  # e antes dos terceirizados: fica com a lista do padrão
+        antiga["comissao"]["motivos_brindes"] = [16]
+        self.assertEqual(_valida(antiga)["comissao"], {"motivos_brindes": [16], "promotores": LIGACAO_PADRAO,
+                                                       "terceirizados": TERC_PADRAO})
+        # os oito do supervisor TERCEIROS no ERP e os PJ Rubens ES (124) e Franquelin R13 (113)
+        self.assertEqual(TERC_PADRAO, [2, 61, 62, 85, 103, 105, 106, 113, 120, 124])
+        cfg = padrao()
+        cfg["comissao"]["terceirizados"] = ["124", 85, 85]
+        self.assertEqual(_valida(cfg)["comissao"]["terceirizados"], [85, 124])  # números, em ordem, sem repetir
+        cfg["comissao"]["terceirizados"] = []
+        self.assertEqual(_valida(cfg)["comissao"]["terceirizados"], [])  # ninguém vai para o total à parte
+        for ruim in (["Rubens"], [None], list(range(1, 400))):
+            cfg["comissao"]["terceirizados"] = ruim
+            with self.subTest(ruim=str(ruim)[:20]), self.assertRaises(ValueError):
+                _valida(cfg)
+        # os "… VENDA CALL CENTER" e as promotoras Jamille e Michele, cada um com o seu vendedor
+        self.assertEqual({x["promotor"]: x["vendedor"] for x in LIGACAO_PADRAO}[89], 149)  # Samira
+        self.assertEqual(len(LIGACAO_PADRAO), 14)
         cfg = padrao()
         cfg["comissao"]["motivos_brindes"] = ["16", 12, 16]
         self.assertEqual(_valida(cfg)["comissao"]["motivos_brindes"], [12, 16])
@@ -360,6 +422,17 @@ class TestRegras(unittest.TestCase):
         cfg["comissao"]["motivos_brindes"] = ["vencido"]
         with self.assertRaises(ValueError):
             _valida(cfg)
+        cfg = padrao()
+        cfg["comissao"]["promotores"] = [{"promotor": "89", "vendedor": 149}, {"promotor": 70, "vendedor": "115"}]
+        self.assertEqual(_valida(cfg)["comissao"]["promotores"],  # em ordem de promotor, como números
+                         [{"promotor": 70, "vendedor": 115}, {"promotor": 89, "vendedor": 149}])
+        cfg["comissao"]["promotores"] = []
+        self.assertEqual(_valida(cfg)["comissao"]["promotores"], [])  # nenhum promotor entra
+        for ruim in ([{"promotor": 89, "vendedor": 149}, {"promotor": 89, "vendedor": 151}],  # um promotor, dois vendedores
+                     [{"promotor": "Samira", "vendedor": 149}], [{"promotor": 89}], {"89": 149}):
+            cfg["comissao"]["promotores"] = ruim
+            with self.assertRaises(ValueError):
+                _valida(cfg)
 
 
 class TestPremiacoes(unittest.TestCase):
@@ -740,6 +813,14 @@ class TestPremiacoes(unittest.TestCase):
         self.assertIn(12551, produtos)  # na lista, mesmo sem venda
 
 
+class TestCentavos(unittest.TestCase):
+    def test_centavos(self):
+        # meio centavo para cima, como em dinheiro, mesmo quando a conta em binário dá 2,8349999…
+        self.assertEqual([centavos(x) for x in (94.5 * 3 / 100, 1.575, 2.565, 2.025, -2.835, 0.0049999, 0.1 + 0.2)],
+                         [2.84, 1.58, 2.57, 2.03, -2.84, 0.0, 0.3])
+        self.assertEqual(round(94.5 * 3 / 100, 2), 2.83)  # o round() do Python erraria
+
+
 class TestComissao(unittest.TestCase):
     """Setembro/26: o Rubens (ES) e a Thais (BA). Devoluções do cache sintético: ES 100 de mussarela (motivo 1) e 50 de
     manteiga (motivo 3), BA 250 de mussarela (e 500 cancelada)."""
@@ -752,10 +833,20 @@ class TestComissao(unittest.TestCase):
         self.calc.cache._con.close()
         self._tmp.cleanup()
 
-    def montar(self, cfg=None, comissao=True, brindes=True):
+    def montar(self, cfg=None, comissao=True, brindes=True, promotores=False, comissao_promotores=True,
+               vendedores_extras=(), terceirizados=(), vendas_extras=(), devolucoes_notas=True):
+        """promotores: com as vendas, devoluções e brindes de VENDAS_PROMOTORES. terceirizados: a lista da comissão
+        (vazia por padrão aqui: o ES dos testes, o 124, está no padrão da página)."""
         pasta = Path(tempfile.mkdtemp(dir=self.pasta))  # um cache novo a cada montagem
         self.calc = criar_calc(pasta, brindes=brindes, linhas_brindes=[*BRINDES, BRINDE_SEM_PCT] if brindes else (),
-                               comissao=comissao, linhas_comissao=COMISSAO_VENDAS, percentuais=PERCENTUAIS)
+                               comissao=comissao, linhas_comissao=COMISSAO_VENDAS, percentuais=PERCENTUAIS,
+                               comissao_promotores=comissao_promotores,
+                               linhas_promotores=VENDAS_PROMOTORES if promotores else (),
+                               percentuais_promotores=PERCENTUAIS_PROMOTORES, promotores=PROMOTORES,
+                               vendedores_extras=vendedores_extras, vendas_extras=vendas_extras,
+                               devolucoes_notas=devolucoes_notas)
+        cfg = copy.deepcopy(cfg) if cfg else padrao()
+        cfg.setdefault("comissao", {})["terceirizados"] = list(terceirizados)
         self.p = Premiacoes(self.calc, ConfigFixa(cfg), lambda: {ES: "Rubens", BA: "Thais", EDIR: "Edir"})
         return self.p
 
@@ -847,6 +938,86 @@ class TestComissao(unittest.TestCase):
                                                         {"id": 26, "nome": "BRINDE - DEGUSTAÇÃO"}]),
                          "dos motivos vencido e degustação")
 
+    def ligar(self, *pares):
+        cfg = padrao()
+        cfg["comissao"]["promotores"] = [{"promotor": p, "vendedor": v} for p, v in pares]
+        return cfg
+
+    def test_comissao_de_promotor(self):
+        # o 89 recebe pelo Rubens (ES) e a 70 pela Thais (BA)
+        r = self.montar(self.ligar((89, ES), (70, BA)), promotores=True).comissao("2026-09")
+        linhas = {v["id"]: v for v in r["vendedores"]}
+        es, ba = linhas[ES], linhas[BA]
+        self.assertEqual(len(es["promotores"]), 1)
+        sam = es["promotores"][0]
+        # a gravada (18 + 0; o funcionário fica fora); devolução 100 × 3% de hoje (a cancelada não); o brinde vencido de
+        # manteiga não desconta (o promotor não tem % para ela) e a degustação não é dos motivos
+        self.assertEqual((sam["nome"], sam["vendido"], sam["comissao"], sam["devolvido"], sam["desc_devolucoes"],
+                          sam["brindes"], sam["desc_brindes"], sam["sem_pct"], sam["liquido"]),
+                         ("Samira - Venda Call Center", 700, 18, 100, 3, 20, 0, 20, 15))
+        self.assertAlmostEqual(sam["pct"], 18 / 700)
+        # na linha do Rubens: a das vendas não muda; a de promotor soma, e os descontos juntam os dois
+        self.assertEqual((es["vendido"], es["comissao_vendas"], es["comissao_promotor"], es["devolvido"],
+                          es["desc_devolucoes"], es["brindes"], es["desc_brindes"], es["a_pagar"], es["sem_pct"]),
+                         (1500, 14, 18, 250, 6.5, 50, 0.9, 24.6, 20))
+        self.assertEqual((ba["comissao_vendas"], ba["comissao_promotor"], ba["a_pagar"]), (75, 10, 81.25))
+        self.assertEqual([p["nome"] for p in ba["promotores"]], ["Michele Promotor"])
+        t = r["total"]
+        self.assertEqual((t["comissao_vendas"], t["comissao_promotor"], t["a_pagar"], t["sem_pct"]), (89, 28, 105.85, 60))
+        self.assertEqual(r["por_estado"], [{"estado": "BA", "vendedores": 1, "a_pagar": 81.25},
+                                           {"estado": "ES", "vendedores": 1, "a_pagar": 24.6}])
+        self.assertFalse(r["sem_comissao_promotores"])
+        self.assertTrue(any("R$ 60,00" in a and "2 produtos" in a and "promotor" in a for a in r["avisos"]))
+        # agosto: só a venda daquele mês
+        es = next(v for v in self.p.comissao("2026-08")["vendedores"] if v["id"] == ES)
+        self.assertEqual((es["comissao_promotor"], es["a_pagar"]), (9, 6.9))  # 9 − o brinde vencido de 70 × 3%
+
+    def test_promotor_so_com_a_ligacao(self):
+        # sem ligação, nada de promotor; com a do padrão (89 → Samira), ela entra só com a comissão de promotor
+        r = self.montar(self.ligar(), promotores=True).comissao("2026-09")
+        self.assertEqual([(v["id"], v["comissao_promotor"], v["promotores"]) for v in r["vendedores"]],
+                         [(ES, 0, []), (BA, 0, [])])
+        self.assertEqual(next(v for v in r["vendedores"] if v["id"] == ES)["a_pagar"], 9.6)  # como antes
+        self.calc.cache._con.close()
+        r = self.montar(promotores=True, vendedores_extras=[(SAMIRA, "SAMIRA - ES", 3, "VALDIRENE", 0)]).comissao("2026-09")
+        sam = next(v for v in r["vendedores"] if v["id"] == SAMIRA)
+        self.assertEqual((sam["estado"], sam["vendido"], sam["comissao_vendas"], sam["pct"], sam["comissao_promotor"],
+                          sam["a_pagar"], sam["produtos"]), ("ES", 0, 0, None, 18, 15, []))
+        # a vendedora do acesso: a comissão de promotor vai junto com ela
+        self.assertEqual([v["id"] for v in self.p.comissao("2026-09", {SAMIRA})["vendedores"]], [SAMIRA])
+        self.assertEqual(self.p.comissao("2026-09", {ES})["total"]["comissao_promotor"], 0)
+
+    def test_sem_comissao_de_promotor(self):
+        # PC com o código anterior: a aba sai só com a comissão das vendas e avisa
+        r = self.montar(self.ligar((89, ES)), comissao_promotores=False).comissao("2026-09")
+        es = next(v for v in r["vendedores"] if v["id"] == ES)
+        self.assertEqual((r["sem_comissao_promotores"], es["comissao_promotor"], es["a_pagar"]), (True, 0, 9.6))
+        self.assertTrue(any("comissão de promotor ainda não chegou" in a for a in r["avisos"]))
+
+    def test_config_dos_promotores(self):
+        p = self.montar(self.ligar((89, ES), (77, 9999)), promotores=True,
+                        vendedores_extras=[(SAMIRA, "SAMIRA - ES", 3, "VALDIRENE", 0),
+                                           (150, "VENDEDOR INATIVO", 3, "VALDIRENE", 1)])
+        c = p.config_dados()
+        prom = {x["id"]: x for x in c["promotores"]}
+        # os ligados, os do padrão (mesmo sem nome no cache) e os com comissão no último ano, pela comissão
+        self.assertEqual((prom[89]["nome"], prom[89]["comissao_12m"]), ("Samira - Venda Call Center", 27))
+        self.assertEqual((prom[77]["comissao_12m"], prom[70]["comissao_12m"], prom[111]["nome"]), (4, 10, "Promotor 111"))
+        self.assertEqual(c["promotores"][0]["id"], 89)
+        # quem pode receber: BA e ES ativos, mais os já ligados (o 9999 nem existe no cache: fica de fora da lista)
+        vend = {x["id"] for x in c["vendedores_comissao"]}
+        self.assertTrue({ES, BA, SAMIRA} <= vend)
+        self.assertNotIn(150, vend)  # inativo
+        self.assertNotIn(EDIR, vend)
+        self.assertFalse(c["sem_comissao_promotores"])
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF, "precisa do fpdf2 e do pypdf")
+    def test_pdf_com_promotor(self):
+        conteudo, _ = self.montar(self.ligar((89, ES)), promotores=True).pdf("comissao", "2026-09")
+        texto = texto_pdf(conteudo)
+        for trecho in ("Como promotor", "R$ 18,00", "R$ 24,60"):
+            self.assertIn(trecho, texto)
+
     def test_sem_comissao_ou_sem_brindes(self):
         with self.assertRaises(RuntimeError):
             self.montar(comissao=False).comissao("2026-09")
@@ -856,6 +1027,493 @@ class TestComissao(unittest.TestCase):
         self.assertTrue(r["sem_brindes"])
         self.assertEqual((es["desc_brindes"], es["a_pagar"]), (0, 10.5))
         self.assertTrue(any("brindes ainda não chegaram" in a for a in r["avisos"]))
+
+    # --- terceirizados e PJ -----------------------------------------------------------------------------------------
+    # O Edir (85) e um terceiro sem equipe (501): a comissão é a de COMISSAO_VENDAS (Edir 700 com 70; 501 100 com 15) e
+    # as quantidades, as das vendas (Edir 35 kg de mussarela, na apoio; 501 5 kg, aqui).
+    VENDAS_TERC = [(D(2026, 9, 6), 501, 8, "CLIENTE", 32, 100.0, 5.0),
+                   (D(2026, 9, 7), EDIR, 9, "FUNCIONARIO", 27, 50.0, 2.0)]  # funcionário: fora
+    # (emissão, entrada, vendedor, tipo, produto, cancelada, valor, quantidade)
+    DEVOLUCOES_TERC = [
+        (D(2026, 9, 20), D(2026, 10, 2), EDIR, "CLIENTE", 32, False, 100.0, 5.0),  # nota de setembro, entrada em outubro
+        (D(2026, 8, 28), D(2026, 9, 3), EDIR, "CLIENTE", 32, False, 40.0, 2.0),    # nota de agosto: fora
+        (D(2026, 9, 21), D(2026, 9, 21), 501, "CLIENTE", 32, True, 60.0, 3.0),     # cancelada: fora
+        (D(2026, 9, 22), D(2026, 9, 22), 501, "FUNCIONARIO", 32, False, 20.0, 1.0),  # funcionário: fora
+        (D(2026, 9, 23), D(2026, 9, 23), EDIR, "CLIENTE", 27, False, 30.0, 1.0),   # manteiga, que eles não venderam
+    ]
+
+    def devolver(self, linhas, notas=True):
+        """Acrescenta as devoluções às do cache (e às notas, quando o cache as tem)."""
+        cache = self.calc.cache
+        cache._con.close()
+        con = duckdb.connect(str(cache.arquivo))
+        for k, (emissao, entrada, v, t, p, cc, val, q) in enumerate(linhas, 900):
+            con.execute("INSERT INTO devolucoes_clientes_itens VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [entrada, v, 4, t, p, 2, cc, val, q])
+            if notas:
+                con.execute(f"INSERT INTO devolucoes_notas VALUES ({', '.join('?' * 13)})",
+                            [k, str(k), "1", emissao, entrada, v, 4, t, cc, p, 2, val, q])
+        con.close()
+        cache._abrir()
+
+    def montar_terc(self, **kw):
+        notas = kw.pop("devolucoes_notas", True)
+        p = self.montar(terceirizados=kw.pop("terceirizados", [EDIR, 501]), vendas_extras=self.VENDAS_TERC,
+                        devolucoes_notas=notas, **kw)
+        self.devolver(self.DEVOLUCOES_TERC, notas)
+        return p
+
+    def test_terceirizados(self):
+        r = self.montar_terc().calcular("comissao", "2026-09")
+        self.assertEqual([v["id"] for v in r["vendedores"]], [ES, BA])  # a tabela dos vendedores não muda
+        self.assertEqual(r["total"]["a_pagar"], 80.85)
+        t = r["terceirizados"]
+        self.assertEqual(len(t["produtos"]), 1)  # a manteiga só voltou (e a venda dela foi a funcionário)
+        m = t["produtos"][0]
+        # 35 + 5 kg; 700 + 100; 70 + 15 de comissão; devolvida: só a nota de setembro (pela data da nota)
+        self.assertEqual((m["id"], m["nome"], m["unidade"], m["quantidade"], m["vendido"], m["preco_medio"],
+                          m["devolvida"], m["comissao"]), (32, "QUEIJO MUSSARELA 4KG", "KG", 40, 800, 20, 5, 85))
+        self.assertAlmostEqual(m["por_unidade"], 85 / 35)
+        # o total é a comissão, sem desconto das devoluções nem dos brindes
+        self.assertEqual(t["total"], {"vendido": 800, "comissao": 85, "produtos": 1})
+        self.assertEqual(t["vendedores"], [{"id": EDIR, "nome": "Edir", "vendeu": True},
+                                           {"id": 501, "nome": "Vendedor 501", "vendeu": True}])
+        self.assertFalse(t["sem_devolucoes_notas"])
+
+    def test_terceirizados_sem_as_notas(self):
+        # PC com o código anterior: a devolvida vai pela data de entrada, e a página avisa
+        r = self.montar_terc(devolucoes_notas=False).comissao("2026-09")
+        m = r["terceirizados"]["produtos"][0]
+        self.assertEqual((m["devolvida"], m["comissao"]), (2, 85))  # a de entrada em setembro (nota de agosto)
+        self.assertAlmostEqual(m["por_unidade"], 85 / 38)
+        self.assertTrue(r["terceirizados"]["sem_devolucoes_notas"])
+        self.assertTrue(any("data de entrada, e não pela data da nota" in a for a in r["avisos"]))
+
+    def test_comissao_por_unidade_sem_quantidade(self):
+        p = self.montar_terc()
+        self.devolver([(D(2026, 9, 24), D(2026, 9, 24), 501, "CLIENTE", 32, False, 700.0, 35.0)])  # voltou tudo
+        m = p.comissao("2026-09")["terceirizados"]["produtos"][0]
+        self.assertEqual((m["devolvida"], m["por_unidade"], m["comissao"]), (40, None, 85))
+
+    def test_terceirizado_sai_da_lista(self):
+        # o Rubens (ES) é PJ: sai da tabela dos vendedores e vai para o total; o promotor ligado a ele fica fora
+        r = self.montar(self.ligar((89, ES), (70, BA)), promotores=True, terceirizados=[ES]).comissao("2026-09")
+        self.assertEqual([(v["id"], v["comissao_promotor"], v["a_pagar"]) for v in r["vendedores"]], [(BA, 10, 81.25)])
+        self.assertEqual((r["total"]["comissao_promotor"], r["por_estado"]),
+                         (10, [{"estado": "BA", "vendedores": 1, "a_pagar": 81.25}]))
+        t = r["terceirizados"]
+        # em ordem de nome, como na planilha; a venda a funcionário fica fora
+        self.assertEqual([(p["nome"], p["quantidade"], p["vendido"], p["devolvida"], p["comissao"]) for p in t["produtos"]],
+                         [("BEBIDA LACTEA 540G", 20, 200, 0, 4), ("MANTEIGA 200G", 10, 300, 2, 0),
+                          ("QUEIJO MUSSARELA 4KG", 50, 1000, 5, 10)])
+        self.assertEqual([p["por_unidade"] for p in t["produtos"]][:2], [0.2, 0])
+        self.assertAlmostEqual(t["produtos"][2]["por_unidade"], 10 / 45)
+        self.assertEqual(t["total"], {"vendido": 1500, "comissao": 14, "produtos": 3})
+        self.assertTrue(any("Samira - Venda Call Center em setembro de 2026 (R$ 18,00) fica fora da aba" in a
+                            and "ligado a Rubens" in a for a in r["avisos"]))
+
+    def test_terceirizados_do_acesso(self):
+        p = self.montar_terc()
+        self.assertIsNotNone(p.calcular("comissao", "2026-09")["terceirizados"])  # o administrador
+        # o resumo soma todos os terceirizados: com uma lista de vendedores ou de equipes, não aparece (nem os avisos)
+        for permitidos, equipes in (({BA}, None), (None, {"ES", "BA"}), ({EDIR}, None)):
+            r = p.comissao("2026-09", permitidos, equipes)
+            self.assertIsNone(r["terceirizados"])
+            self.assertFalse(any("Terceirizados e PJ" in a for a in r["avisos"]))
+        self.calc.cache._con.close()
+        self.assertIsNone(self.montar(terceirizados=[]).comissao("2026-09")["terceirizados"])  # lista vazia
+
+    def test_aviso_de_quem_falta(self):
+        terceiro = [(501, "TERCEIRO NOVO", 8, "TERCEIROS", 0)]
+        r = self.montar(terceirizados=[EDIR], vendedores_extras=terceiro).comissao("2026-09")
+        self.assertTrue(any(a.startswith("Vendedor 501 é do supervisor TERCEIROS no ERP e vendeu em setembro de 2026")
+                            for a in r["avisos"]))
+        self.assertFalse(any("TERCEIROS" in a for a in self.p.comissao("2026-09", {BA})["avisos"]))
+        self.calc.cache._con.close()
+        r = self.montar(terceirizados=[EDIR, 501], vendedores_extras=terceiro).comissao("2026-09")
+        self.assertFalse(any("supervisor TERCEIROS" in a for a in r["avisos"]))
+
+    def test_config_dos_terceirizados(self):
+        p = self.montar(terceirizados=[EDIR], vendedores_extras=[(501, "TERCEIRO NOVO", 8, "TERCEIROS", 0)])
+        lista = p.config_dados()["terceirizaveis"]
+        t = {x["id"]: x for x in lista}
+        self.assertEqual(lista[0]["id"], EDIR)  # os marcados primeiro
+        self.assertEqual((t[EDIR]["equipe"], t[EDIR]["comissao_12m"]), ("EDIR", 70))
+        self.assertEqual((t[501]["terceiros_erp"], t[501]["equipe"], t[501]["comissao_12m"]), (True, None, 15))
+        self.assertEqual((t[ES]["equipe"], t[BA]["equipe"]), ("ES", "BA"))  # quem tem comissão pode ser marcado
+        self.assertEqual((t[2]["nome"], t[2]["comissao_12m"]), ("Vendedor 2", 0))  # os do padrão, mesmo sem dados
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF, "precisa do fpdf2 e do pypdf")
+    def test_pdf_dos_terceirizados(self):
+        p = self.montar_terc()
+        texto = texto_pdf(p.pdf("comissao", "2026-09")[0])
+        for trecho in ("Terceirizados e PJ", "Total: R$ 85,00", "QUEIJO MUSSARELA 4KG", "40,00 kg", "R$ 20,00",
+                       "R$ 2,43", "Edir e Vendedor 501", "Terceirizados e PJ: R$ 85,00", "Rubens"):
+            self.assertIn(trecho, texto)
+        self.assertNotIn("Terceirizados", texto_pdf(p.pdf("comissao", "2026-09", {BA})[0]))
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_da_comissao(self):
+        p = self.montar()
+        conteudo, nome = p.excel("comissao", "2026-09")
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026.xlsx")
+        folhas = planilhas_excel(conteudo)
+        self.assertEqual(list(folhas), ["Comissão", "Por produto"])  # sem promotor nem terceirizados neste mês
+        com = folhas["Comissão"]
+        self.assertEqual(com[0][0], "Comissão dos vendedores · Setembro de 2026")
+        self.assertEqual(linha_de(com, "Vendedor")[-1], "A pagar")
+        # os números como números: vendido, comissão, % médio, promotor, devolvido, descontos, brindes e o a pagar
+        rubens = linha_de(com, "Rubens")
+        self.assertEqual(rubens[1], "ES")
+        self.assertEqual([float(x) for x in rubens[2:4]], [1500, 14])
+        self.assertAlmostEqual(float(rubens[4]), 14 / 1500)
+        self.assertEqual([float(x) for x in rubens[6:]], [150, 3.5, 30, 0.9, 9.6])
+        self.assertEqual(float(rubens[5]), 0)  # sem comissão de promotor: zero (o "—" da tela), para somar no Excel
+        self.assertEqual(float(linha_de(com, "Thais")[-1]), 71.25)
+        self.assertEqual(float(linha_de(com, "Total (2 vendedores)")[-1]), 80.85)
+        self.assertTrue(any(ln and ln[0] and "BA: 1 vendedor, R$ 71,25" in ln[0] for ln in com))
+        self.assertTrue(any(ln and ln[0] and ln[0].startswith("• ") and "não descontam" in ln[0] for ln in com))
+        # por produto: os três do Rubens, e o brinde do produto sem % da Thais marcado
+        prod = folhas["Por produto"]
+        self.assertEqual(linha_de(prod, "Vendedor")[2:4], ["Produto", "Vendido"])
+        self.assertEqual(sum(1 for ln in prod if ln and ln[0] == "Rubens"), 3)
+        self.assertTrue(any(ln[0] == "Thais" and ln[8] == "sem % na tabela" for ln in prod if len(ln) > 8))
+        liquido = sum(float(ln[11]) for ln in prod if ln and ln[0] == "Rubens")
+        self.assertAlmostEqual(liquido, 9.6)  # o líquido dos produtos fecha com o a pagar (sem promotor)
+        total = linha_de(prod, "Total")
+        self.assertEqual((float(total[3]), float(total[5]), float(total[11])), (6900, 89, 80.85))  # o da Comissão
+        self.assertFalse(any("3643" in str(c) for ln in prod for c in ln))  # nada de código de produto
+        with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+            estilos = z.read("xl/styles.xml").decode()
+            folha = z.read("xl/worksheets/sheet1.xml").decode()
+        self.assertIn('formatCode="&quot;R$&quot; #,##0.00;-&quot;R$&quot; #,##0.00"', estilos)
+        self.assertIn('formatCode="0.00%"', estilos)
+        self.assertNotIn("<f>", folha)  # valores, não fórmulas
+        self.assertIn("<autoFilter", folha)
+        # o mesmo acesso da página; só a Comissão tem Excel
+        self.assertEqual([ln[0] for ln in planilhas_excel(p.excel("comissao", "2026-09", {BA})[0])["Comissão"]
+                          if ln and ln[0] in ("Rubens", "Thais")], ["Thais"])
+        with self.assertRaises(ValueError):
+            p.excel("vendedores", "2026-09")
+        with self.assertRaises(PermissionError):
+            p.excel("comissao", "2026-09", None, None, ["vendedores"], [])
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_com_promotor(self):
+        conteudo, _ = self.montar(self.ligar((89, ES), (70, BA)), promotores=True).excel("comissao", "2026-09")
+        folhas = planilhas_excel(conteudo)
+        self.assertEqual(list(folhas), ["Comissão", "Por produto", "Como promotor"])
+        rubens = linha_de(folhas["Comissão"], "Rubens")
+        self.assertEqual((float(rubens[5]), float(rubens[-1])), (18, 24.6))
+        sam = next(ln for ln in folhas["Como promotor"] if ln and ln[0] == "Rubens")
+        self.assertEqual(sam[2], "Samira - Venda Call Center")
+        self.assertEqual([float(x) for x in (sam[3], sam[5], sam[6], sam[8], sam[10], sam[11])], [700, 18, 100, 3, 15, 20])
+        self.assertTrue(any(ln and ln[0] and "planilha Como promotor" in ln[0] for ln in folhas["Por produto"]))
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_dos_terceirizados(self):
+        p = self.montar_terc()
+        folhas = planilhas_excel(p.excel("comissao", "2026-09")[0])
+        terc = folhas["Terceirizados e PJ"]
+        m = linha_de(terc, "QUEIJO MUSSARELA 4KG")
+        self.assertEqual(m[1], "kg")
+        self.assertEqual([float(x) for x in m[2:7]], [40, 800, 20, 5, 85])
+        self.assertAlmostEqual(float(m[7]), 85 / 35)
+        self.assertEqual(float(linha_de(terc, "Total (1 produto)")[6]), 85)
+        self.assertTrue(any(ln and ln[0] == "Entram: Edir e Vendedor 501." for ln in terc))
+        self.assertTrue(any(ln and ln[0] and "Terceirizados e PJ (planilha à parte): R$ 85,00" in ln[0]
+                            for ln in folhas["Comissão"]))
+        # quem não vê todos os vendedores não recebe a planilha deles
+        self.assertNotIn("Terceirizados e PJ", planilhas_excel(p.excel("comissao", "2026-09", {BA})[0]))
+
+    # --- filtros de vendedor e de rota ------------------------------------------------------------------------------
+    # Rotas do cache sintético: ROTA 1 (clientes 1 e 3, do Rubens), ROTA 2 (cliente 2, da Thais); os clientes 4 (Edir) e
+    # 8 (terceiro 501) não têm cadastro: "sem rota".
+    def acrescentar(self, *partes):
+        """Acrescenta linhas ao cache já montado: (sql, [linhas]) para cada parte."""
+        cache = self.calc.cache
+        cache._con.close()
+        con = duckdb.connect(str(cache.arquivo))
+        for sql, linhas in partes:
+            con.executemany(sql, linhas)
+        con.close()
+        cache._abrir()
+
+    def montar_rotas(self, **kw):
+        """O Rubens vende mais 500 de mussarela no dia 02/09 ao cliente 10, da ROTA 3: a comissão do dia para a mussarela
+        (15 sobre 1.500) se reparte em 10 para o cliente 1 (ROTA 1) e 5 para o 10."""
+        extras = [(D(2026, 9, 2), ES, 10, "CLIENTE", 32, 500.0, 25.0), *kw.pop("vendas_extras", ())]
+        p = self.montar(vendas_extras=extras, **kw)
+        self.acrescentar(
+            ("INSERT INTO comissoes_vendas VALUES (?, ?, ?, ?, ?, ?)", [(D(2026, 9, 2), ES, "CLIENTE", 32, 500.0, 5.0)]),
+            ("INSERT INTO clientes_detalhes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             [(10, "SOL HOTELARIA", "VITORIA", "ES", 3, "ROTA 3 / ORLA", 4, "HOTEL", 0, D(2023, 1, 1))]))
+        return p
+
+    def test_filtro_de_vendedor(self):
+        p = self.montar()
+        r = p.comissao("2026-09")
+        self.assertEqual([(v["id"], v["nome"], v["estado"], v["terceirizado"]) for v in r["filtros"]["vendedores"]],
+                         [(ES, "Rubens", "ES", False), (BA, "Thais", "BA", False)])
+        self.assertEqual((r["filtros"]["vendedor"], r["filtros"]["rota"], r["filtros"]["rotulo"]), (None, None, ""))
+        # só a linha dele, igual à da tabela inteira; o código vem da página como texto
+        f = p.comissao("2026-09", vendedor=str(BA))
+        self.assertEqual([v["id"] for v in f["vendedores"]], [BA])
+        self.assertEqual((f["total"]["a_pagar"], f["por_estado"]), (71.25, [{"estado": "BA", "vendedores": 1, "a_pagar": 71.25}]))
+        self.assertEqual(f["vendedores"][0]["a_pagar"], next(v for v in r["vendedores"] if v["id"] == BA)["a_pagar"])
+        self.assertEqual((f["filtros"]["vendedor"], f["filtros"]["rotulo"]), ([BA], "Thais"))
+        self.assertEqual(len(f["filtros"]["vendedores"]), 2)  # a lista continua com todos
+        # pelo calcular (a rota da API), também
+        self.assertEqual([v["id"] for v in p.calcular("comissao", "2026-09", vendedor=ES)["vendedores"]], [ES])
+        with self.assertRaises(ValueError):
+            p.comissao("2026-09", vendedor="abc")
+        with self.assertRaises(ValueError):  # fora do acesso
+            p.comissao("2026-09", {BA}, vendedor=ES)
+        with self.assertRaises(ValueError):  # o Edir não é das equipes BA e ES nem dos terceirizados aqui
+            p.comissao("2026-09", vendedor=EDIR)
+
+    def test_filtro_de_vendedor_sem_movimento(self):
+        # a Samira (ES) não vendeu em setembro: a escolha vale, a lista a mostra e a tabela fica vazia
+        p = self.montar(vendedores_extras=[(SAMIRA, "SAMIRA - ES", 3, "VALDIRENE", 0)])
+        r = p.comissao("2026-09", vendedor=SAMIRA)
+        self.assertEqual((r["vendedores"], r["total"]["a_pagar"]), ([], 0))
+        self.assertIn(SAMIRA, [v["id"] for v in r["filtros"]["vendedores"]])
+
+    def test_filtro_de_rota(self):
+        p = self.montar_rotas()
+        r = p.comissao("2026-09")
+        es = next(v for v in r["vendedores"] if v["id"] == ES)
+        self.assertEqual((es["vendido"], es["comissao_vendas"]), (2000, 19))  # 1.500 + 500; 15 + 0 + 4
+        self.assertEqual([(x["id"], x["nome"], x["vendedores"]) for x in r["filtros"]["rotas"]],
+                         [(1, "ROTA 1", [ES]), (2, "ROTA 2", [BA]), (3, "ROTA 3 / ORLA", [ES])])
+        um = p.comissao("2026-09", rota="1")
+        self.assertEqual([v["id"] for v in um["vendedores"]], [ES])
+        es1 = um["vendedores"][0]
+        # a mussarela do dia 02/09: 15 × 1.000 ÷ 1.500 = 10; a devolução e o brinde vencido são do cliente 1
+        self.assertEqual((es1["vendido"], es1["comissao_vendas"], es1["devolvido"], es1["desc_devolucoes"],
+                          es1["brindes"], es1["desc_brindes"], es1["a_pagar"]), (1500, 14, 150, 3.5, 30, 0.9, 9.6))
+        self.assertEqual(next(x for x in es1["produtos"] if x["id"] == 32)["comissao"], 10)
+        tres = p.comissao("2026-09", rota=3)
+        self.assertEqual([(v["id"], v["vendido"], v["comissao_vendas"], v["a_pagar"]) for v in tres["vendedores"]],
+                         [(ES, 500, 5, 5)])
+        self.assertEqual(tres["filtros"]["rotulo"], "Rota ROTA 3 / ORLA")
+        # a soma das rotas fecha com a tabela inteira
+        self.assertEqual(es1["comissao_vendas"] + tres["vendedores"][0]["comissao_vendas"], es["comissao_vendas"])
+        dois = p.comissao("2026-09", rota=2)
+        self.assertEqual([(v["id"], v["a_pagar"]) for v in dois["vendedores"]], [(BA, 71.25)])
+        # vendedor e rota juntos; sem rota no cadastro; rota que não existe
+        junto = p.comissao("2026-09", vendedor=BA, rota=1)
+        self.assertEqual((junto["vendedores"], junto["filtros"]["rotulo"]), ([], "Thais · Rota ROTA 1"))
+        sem = p.comissao("2026-09", rota="sem")
+        self.assertEqual((sem["vendedores"], sem["filtros"]["rotulo"]), ([], "Sem rota no cadastro"))
+        self.assertIn("sem", [x["id"] for x in sem["filtros"]["rotas"]])  # a escolhida aparece na lista
+        for rota in (99, "x"):
+            with self.assertRaises(ValueError):
+                p.comissao("2026-09", rota=rota)
+
+    def test_rota_sem_a_comissao_de_promotor(self):
+        p = self.montar(self.ligar((89, ES)), promotores=True)
+        es = next(v for v in p.comissao("2026-09")["vendedores"] if v["id"] == ES)
+        self.assertEqual((es["comissao_promotor"], es["a_pagar"]), (18, 24.6))
+        r = p.comissao("2026-09", rota=1)
+        es = r["vendedores"][0]
+        self.assertEqual((es["comissao_promotor"], es["promotores"], es["devolvido"], es["a_pagar"]), (0, [], 150, 9.6))
+        self.assertTrue(any(a.startswith("Com rota no filtro, a comissão como promotor fica fora (R$ 18,00 em "
+                                         "setembro de 2026)") for a in r["avisos"]))
+        self.assertTrue(any("de Rubens)" in a for a in p.comissao("2026-09", vendedor=ES, rota=1)["avisos"]))
+        # a Thais não tem promotor ligado: nada a avisar
+        self.assertFalse(any("como promotor fica fora" in a for a in p.comissao("2026-09", vendedor=BA, rota=2)["avisos"]))
+
+    def test_filtros_dos_terceirizados(self):
+        p = self.montar_terc()
+        r = p.comissao("2026-09")
+        terc = [(v["id"], v["terceirizado"]) for v in r["filtros"]["vendedores"] if v["terceirizado"]]
+        self.assertEqual(terc, [(EDIR, True), (501, True)])
+        self.assertEqual([(x["id"], x["vendedores"]) for x in r["filtros"]["rotas"]],
+                         [(1, [ES]), (2, [BA]), ("sem", [EDIR, 501])])
+        # um terceirizado escolhido: só o resumo dele
+        e = p.comissao("2026-09", vendedor=EDIR)
+        self.assertEqual((e["vendedores"], e["filtros"]["terceirizado"]), ([], True))
+        m = e["terceirizados"]["produtos"][0]
+        self.assertEqual((m["quantidade"], m["vendido"], m["devolvida"], m["comissao"]), (35, 700, 5, 70))
+        self.assertEqual(e["terceirizados"]["vendedores"], [{"id": EDIR, "nome": "Edir", "vendeu": True}])
+        # um vendedor das equipes: sem o resumo; os avisos da lista dos terceirizados só sem filtro
+        self.assertIsNone(p.comissao("2026-09", vendedor=ES)["terceirizados"])
+        # pela rota: os clientes deles não têm cadastro, então tudo cai em "sem rota"; na ROTA 1, nada
+        self.assertEqual(p.comissao("2026-09", rota="sem")["terceirizados"]["total"], r["terceirizados"]["total"])
+        self.assertEqual(p.comissao("2026-09", rota=1)["terceirizados"]["produtos"], [])
+        with self.assertRaises(ValueError):  # quem não vê os terceirizados não pode escolher um deles
+            p.comissao("2026-09", {BA}, vendedor=EDIR)
+
+    def test_varios_vendedores(self):
+        p = self.montar_terc()
+        r = p.comissao("2026-09")
+        linhas = {v["id"]: v for v in r["vendedores"]}
+        # vários: as linhas deles, iguais às da tabela inteira; o texto da página ("124,141") ou uma lista
+        for filtro in (f"{ES},{BA}", [BA, ES], f" {BA} , {ES},{ES}"):
+            f = p.comissao("2026-09", vendedor=filtro)
+            self.assertEqual(f["vendedores"], [linhas[ES], linhas[BA]])
+            self.assertEqual(f["total"], r["total"])
+            self.assertEqual((f["filtros"]["vendedor"], f["filtros"]["rotulo"]), (sorted([ES, BA]), "Rubens e Thais"))
+            self.assertIsNone(f["terceirizados"])  # sem terceirizado escolhido, sem o resumo
+        # um das equipes e um terceirizado: a linha dele e o resumo só do terceirizado
+        m = p.comissao("2026-09", vendedor=[ES, EDIR])
+        self.assertEqual(([v["id"] for v in m["vendedores"]], m["filtros"]["terceirizado"]), ([ES], False))
+        self.assertEqual([v["id"] for v in m["terceirizados"]["vendedores"]], [EDIR])
+        self.assertEqual(m["terceirizados"]["total"]["comissao"], 70)
+        # só terceirizados: só o resumo, somando os escolhidos (os dois = o resumo inteiro)
+        t = p.comissao("2026-09", vendedor=[EDIR, 501])
+        self.assertEqual((t["vendedores"], t["filtros"]["terceirizado"]), ([], True))
+        self.assertEqual(t["terceirizados"]["total"], r["terceirizados"]["total"])
+        # três ou mais: o título diz quantos; os nomes vão em "escolhidos"
+        tres = p.comissao("2026-09", vendedor=[ES, BA, EDIR])
+        self.assertEqual(tres["filtros"]["rotulo"], "3 vendedores")
+        self.assertEqual(tres["filtros"]["escolhidos"]["vendedores"], ["Rubens", "Thais", "Edir"])
+        for errado in (f"{ES},abc", [ES, 99999]):  # um código inválido ou fora do acesso derruba o filtro inteiro
+            with self.subTest(errado=errado), self.assertRaises(ValueError):
+                p.comissao("2026-09", vendedor=errado)
+
+    def test_varias_rotas(self):
+        p = self.montar_rotas(terceirizados=[EDIR, 501], vendas_extras=self.VENDAS_TERC)
+        r = p.comissao("2026-09")
+        uma = {rota: p.comissao("2026-09", rota=rota) for rota in (1, 2, 3, "sem")}
+        # duas rotas = a soma das duas (cada cliente está numa rota só)
+        duas = p.comissao("2026-09", rota="3,1")
+        # no título, uma rota pelo nome; duas ou mais, quantas (os nomes são longos)
+        self.assertEqual((duas["filtros"]["rota"], duas["filtros"]["rotulo"]), ([1, 3], "2 rotas"))
+        self.assertEqual(duas["filtros"]["escolhidos"]["rotas"], ["ROTA 1", "ROTA 3 / ORLA"])
+        es = duas["vendedores"][0]
+        for k in ("vendido", "comissao_vendas", "devolvido", "desc_devolucoes", "brindes", "desc_brindes", "a_pagar"):
+            self.assertAlmostEqual(es[k], uma[1]["vendedores"][0][k] + uma[3]["vendedores"][0][k], msg=k)
+        # todas as rotas = a tabela inteira (a comissão como promotor fica fora; aqui não há)
+        todas = p.comissao("2026-09", rota=["sem", 2, 1, 3])
+        self.assertEqual(todas["filtros"]["rotulo"], "4 rotas")
+        self.assertEqual(todas["filtros"]["escolhidos"]["rotas"], ["ROTA 1", "ROTA 2", "ROTA 3 / ORLA", "Sem rota no cadastro"])
+        self.assertEqual([(v["id"], v["a_pagar"]) for v in todas["vendedores"]],
+                         [(v["id"], v["a_pagar"]) for v in r["vendedores"]])
+        self.assertEqual(todas["terceirizados"]["total"], r["terceirizados"]["total"])
+        self.assertEqual(uma["sem"]["terceirizados"]["total"], r["terceirizados"]["total"])  # os clientes deles: sem rota
+        # vários vendedores e várias rotas juntos
+        junto = p.comissao("2026-09", vendedor=[ES, BA], rota=[2, 3])
+        self.assertEqual([(v["id"], v["a_pagar"]) for v in junto["vendedores"]],
+                         [(ES, uma[3]["vendedores"][0]["a_pagar"]), (BA, uma[2]["vendedores"][0]["a_pagar"])])
+        self.assertEqual(junto["filtros"]["rotulo"], "Rubens e Thais · 2 rotas")
+        for errado in ("1,x", [1, 99]):
+            with self.subTest(errado=errado), self.assertRaises(ValueError):
+                p.comissao("2026-09", rota=errado)
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF and TEM_XLSX, "precisa do fpdf2, do pypdf e do XlsxWriter")
+    def test_pdf_e_excel_com_varios(self):
+        p = self.montar_rotas(terceirizados=[EDIR, 501], vendas_extras=self.VENDAS_TERC)
+        conteudo, nome = p.pdf("comissao", "2026-09", vendedor=[ES, BA, EDIR], rota="1,2,3")
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026 - 3 vendedores - 3 rotas.pdf")
+        texto = texto_pdf(conteudo)
+        for trecho in ("Comissão dos vendedores · Setembro de 2026 · 3 vendedores · 3 rotas",
+                       "Vendedores: Rubens, Thais e Edir.", "Rotas: ROTA 1, ROTA 2 e ROTA 3 / ORLA.",
+                       "Só os clientes das rotas escolhidas"):
+            self.assertIn(trecho, texto)
+        folhas = planilhas_excel(p.excel("comissao", "2026-09", vendedor=[ES, BA], rota=[1, 2])[0])
+        self.assertEqual(folhas["Comissão"][0][0], "Comissão dos vendedores · Setembro de 2026 · Rubens e Thais · 2 rotas")
+        info = [ln[0] for ln in folhas["Comissão"][:8] if ln and ln[0]]
+        self.assertIn("Rotas: ROTA 1 e ROTA 2.", info)
+        self.assertTrue(any(x.startswith("Só os clientes das rotas escolhidas") for x in info))
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF, "precisa do fpdf2 e do pypdf")
+    def test_pdf_com_filtro(self):
+        p = self.montar_rotas()
+        conteudo, nome = p.pdf("comissao", "2026-09", vendedor=ES, rota=3)
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026 - Rubens - Rota ROTA 3 - ORLA.pdf")
+        texto = texto_pdf(conteudo)
+        for trecho in ("Comissão dos vendedores · Setembro de 2026 · Rubens · Rota ROTA 3 / ORLA", "R$ 5,00",
+                       "Só os clientes da rota"):
+            self.assertIn(trecho, texto)
+        self.assertNotIn("Thais", texto)
+        self.assertIn("Nada de comissão com o filtro escolhido (Thais · Rota ROTA 3 / ORLA)",
+                      texto_pdf(p.pdf("comissao", "2026-09", vendedor=BA, rota=3)[0]))
+        # as outras abas não levam o filtro
+        self.assertEqual(premiacoes_pdf.nome_arquivo({"aba": "vendedores", "mes": {"rotulo": "setembro de 2026"},
+                                                      "filtros": {"rotulo": "Rubens"}}),
+                         "Premiação dos vendedores - Setembro de 2026.pdf")
+
+    @unittest.skipUnless(TEM_XLSX, "precisa do XlsxWriter")
+    def test_excel_com_filtro(self):
+        p = self.montar_terc()
+        conteudo, nome = p.excel("comissao", "2026-09", vendedor=BA)
+        self.assertEqual(nome, "Comissão dos vendedores - Setembro de 2026 - Thais.xlsx")
+        folhas = planilhas_excel(conteudo)
+        self.assertEqual(list(folhas), ["Comissão", "Por produto"])  # sem o resumo dos terceirizados
+        self.assertEqual(folhas["Comissão"][0][0], "Comissão dos vendedores · Setembro de 2026 · Thais")
+        self.assertEqual([ln[0] for ln in folhas["Comissão"] if ln and ln[0] in ("Rubens", "Thais")], ["Thais"])
+        # um terceirizado escolhido: só a planilha dos terceirizados
+        folhas = planilhas_excel(p.excel("comissao", "2026-09", vendedor=EDIR)[0])
+        self.assertEqual(list(folhas), ["Terceirizados e PJ"])
+        self.assertEqual(folhas["Terceirizados e PJ"][0][0], "Comissão dos terceirizados e PJ · Setembro de 2026 · Edir")
+
+    # --- quadros da aba Comissão por pessoa (Premiações › Configurar › Acesso por usuário) ----------------------------
+    def test_quadros_do_acesso(self):
+        p = self.montar_terc()
+        self.assertEqual(p.quadros_do_acesso(None, None), ["vendedores", "produtos", "terceirizados"])
+        # o por produto só junto da tabela dos vendedores; os terceirizados, só para quem vê todos os vendedores
+        self.assertEqual(p.quadros_do_acesso(None, None, ["produtos", "terceirizados"]), ["terceirizados"])
+        self.assertEqual(p.quadros_do_acesso(None, {"BA"}, ["vendedores", "terceirizados"]), ["vendedores"])
+        self.assertEqual(p.quadros_do_acesso({BA}, None, ["terceirizados"]), [])
+        # sem nenhum quadro que a pessoa possa ver, a aba Comissão some (as outras ficam)
+        self.assertEqual(p.abas_do_acesso({BA}, None, quadros=["terceirizados"]), ["vendedores"])
+        with self.assertRaises(PermissionError) as e:
+            p.calcular("comissao", "2026-09", {BA}, None, ["vendedores", "comissao"], [], quadros=["terceirizados"])
+        self.assertIn("Terceirizados e PJ", str(e.exception))
+        with self.assertRaises(PermissionError):
+            p.calcular("comissao", "2026-09", None, None, ["comissao"], [], quadros=["produtos"])
+
+    def test_so_a_tabela_dos_vendedores(self):
+        p = self.montar_terc(cfg=self.ligar((89, ES), (70, BA)), promotores=True)
+        todos = p.calcular("comissao", "2026-09")
+        r = p.calcular("comissao", "2026-09", quadros=["vendedores"])
+        self.assertEqual((r["quadros"], r["terceirizados"]), (["vendedores"], None))
+        # as mesmas linhas e totais, sem o detalhe por produto e como promotor
+        self.assertEqual([v["id"] for v in r["vendedores"]], [v["id"] for v in todos["vendedores"]])
+        self.assertEqual(r["total"], todos["total"])
+        self.assertTrue(all(v["produtos"] == [] and v["promotores"] == [] for v in r["vendedores"]))
+        self.assertTrue(any(v["produtos"] for v in todos["vendedores"]))
+        self.assertTrue(any(v["promotores"] for v in todos["vendedores"]))
+        self.assertEqual([v["id"] for v in r["filtros"]["vendedores"]], [ES, BA])  # sem os terceirizados no filtro
+        self.assertFalse(any("Terceirizados e PJ" in a or "Veja em Comissão por produto" in a for a in r["avisos"]))
+        with self.assertRaises(ValueError):  # nem escolhendo um deles no filtro
+            p.comissao("2026-09", vendedor=EDIR, quadros=["vendedores"])
+        # com o detalhe por produto, igual a todos menos os terceirizados
+        r = p.calcular("comissao", "2026-09", quadros=["vendedores", "produtos"])
+        self.assertEqual((r["vendedores"], r["terceirizados"]), (todos["vendedores"], None))
+
+    def test_so_os_terceirizados(self):
+        p = self.montar_terc()
+        todos = p.calcular("comissao", "2026-09")
+        r = p.calcular("comissao", "2026-09", quadros=["terceirizados"])
+        self.assertEqual((r["quadros"], r["vendedores"], r["por_estado"]), (["terceirizados"], [], []))
+        self.assertEqual((r["total"]["a_pagar"], r["total"]["vendedores"]), (0, 0))
+        self.assertEqual(r["terceirizados"], todos["terceirizados"])
+        self.assertEqual([(v["id"], v["terceirizado"]) for v in r["filtros"]["vendedores"]], [(EDIR, True), (501, True)])
+        self.assertEqual([x["id"] for x in r["filtros"]["rotas"]], ["sem"])  # só as rotas com venda deles
+        with self.assertRaises(ValueError):  # um vendedor das equipes não está mais no filtro
+            p.comissao("2026-09", vendedor=ES, quadros=["terceirizados"])
+
+    @unittest.skipUnless(TEM_FPDF and TEM_PYPDF and TEM_XLSX, "precisa do fpdf2, do pypdf e do XlsxWriter")
+    def test_pdf_e_excel_pelos_quadros(self):
+        p = self.montar_terc()
+        conteudo, nome = p.pdf("comissao", "2026-09", quadros=["terceirizados"])
+        self.assertEqual(nome, "Comissão dos terceirizados e PJ - Setembro de 2026.pdf")
+        texto = texto_pdf(conteudo)
+        self.assertIn("Comissão dos terceirizados e PJ · Setembro de 2026", texto)
+        self.assertIn("QUEIJO MUSSARELA 4KG", texto)
+        self.assertNotIn("Rubens", texto)
+        conteudo, nome = p.excel("comissao", "2026-09", quadros=["terceirizados"])
+        self.assertEqual((list(planilhas_excel(conteudo)), nome),
+                         (["Terceirizados e PJ"], "Comissão dos terceirizados e PJ - Setembro de 2026.xlsx"))
+        self.assertEqual(list(planilhas_excel(p.excel("comissao", "2026-09", quadros=["vendedores"])[0])), ["Comissão"])
+        texto = texto_pdf(p.pdf("comissao", "2026-09", quadros=["vendedores"])[0])
+        self.assertIn("Rubens", texto)
+        self.assertNotIn("QUEIJO MUSSARELA 4KG", texto)
+        self.assertEqual(list(planilhas_excel(p.excel("comissao", "2026-09", quadros=["vendedores", "produtos"])[0])),
+                         ["Comissão", "Por produto"])
 
 
 class TestConfigNoBanco(BaseBanco):
@@ -884,7 +1542,8 @@ class TestConfigNoBanco(BaseBanco):
         cfg = ConfigPremiacoes(self.banco)
         atual = cfg.atual()
         self.assertEqual((atual["versao"], atual["comissao"], atual["supervisores"]["lista"][0]["nome"]),
-                         (2, {"motivos_brindes": [10, 11, 12, 16]}, "Marcos Vinicius"))
+                         (2, {"motivos_brindes": [10, 11, 12, 16], "promotores": LIGACAO_PADRAO, "terceirizados": TERC_PADRAO},
+                          "Marcos Vinicius"))
         self.assertEqual(atual["supervisores"]["metas_mes"]["2026-09"]["valdirene"], {"cli": 990})
         cfg.salvar(atual)  # salvar grava no formato novo
         with self.banco.conexao() as con:

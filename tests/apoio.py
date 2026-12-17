@@ -24,9 +24,9 @@ import duckdb
 
 from bi.assistente import Assistente
 from bi.banco import Banco, BancoForaDoAr
-from bi.cache import (TABELAS, TABELAS_BLOQUEIOS, TABELAS_BRINDES, TABELAS_CARTEIRA, TABELAS_COMISSAO, TABELAS_CREDITO,
-                      TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS, TABELAS_PEDIDOS,
-                      TABELAS_PEDIDOS_DETALHE, TABELAS_REDE, Cache)
+from bi.cache import (TABELAS, TABELAS_BLOQUEIOS, TABELAS_BRINDES, TABELAS_CARTEIRA, TABELAS_CNPJ, TABELAS_COMISSAO,
+                      TABELAS_COMISSAO_PROMOTORES, TABELAS_CREDITO, TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS,
+                      TABELAS_PARCELAS_DETALHE, TABELAS_PEDIDOS, TABELAS_PEDIDOS_DETALHE, TABELAS_REDE, Cache)
 from bi.configuracao import _valida, padrao
 from bi.conversas import DETALHES, id_valido, titulo_de
 from bi.metas import Calculadora
@@ -83,19 +83,37 @@ LIMITES = [(1, 5000.0, "28 DIAS"), (2, 2000.0, "A VISTA"), (3, 1000.0, "07 DIAS"
 # não têm nada pago em parte. O 102 foi pago em 2 parcelas; o 103 é um boleto em 2 com a 1ª paga; o 105 recebeu
 # R$ 100 numa parcela paga em parte.
 PARCELAS = [(102, 2, 2, 500.0), (103, 2, 1, 650.0), (105, 1, 0, 100.0)]
+# As mesmas parcelas uma a uma, para a página Inadimplência (id, título, número, vencimento, vencimento anterior, quitação,
+# quitado, paga em parte, valor, recebido, juros, abatimento). O título que não está aqui tem uma parcela só, igual a ele
+# (id = título × 10 + 1). O 102 pagou a 2ª com 8 dias de atraso e juros; o 103 deve a 2ª há 8 dias; o 105 teve o
+# vencimento alterado (era 19/10) e R$ 100 pagos em parte.
+PARCELAS_UMA_A_UMA = [
+    (1021, 102, 1, D(2026, 8, 31), D(2026, 8, 31), D(2026, 9, 1), 1, 0, 250.0, 250.0, 0.0, 0.0),
+    (1022, 102, 2, D(2026, 9, 7), D(2026, 9, 7), D(2026, 9, 15), 1, 0, 250.0, 250.0, 5.0, 0.0),
+    (1031, 103, 1, D(2026, 9, 16), D(2026, 9, 16), D(2026, 9, 16), 1, 0, 650.0, 650.0, 0.0, 0.0),
+    (1032, 103, 2, D(2026, 9, 23), D(2026, 9, 23), None, 0, 0, 650.0, 0.0, 0.0, 0.0),
+    (1051, 105, 1, D(2026, 10, 26), D(2026, 10, 19), None, 0, 1, 400.0, 100.0, 0.0, 0.0),
+]
 # O bloqueio no cadastro do ERP (cliente, bloqueado, data, observação): a padaria (2) está bloqueada; o açougue (3) foi
 # desbloqueado e ficou com a observação do bloqueio antigo. Quem não está aqui não tem bloqueio nem observação.
 BLOQUEIOS = [(2, True, D(2026, 9, 20), "BLOQUEADO POR PERDA DE RECEBIMENTO DA NF 640001."),
              (3, False, D(2024, 4, 19), "VENDA SOMENTE A VISTA.\nAUTORIZADO PELO FINANCEIRO.")]
+
+# O CNPJ (só os dígitos) de cada cliente no ERP: o do mercado (1) é o do Relato de tests/test_serasa.py.
+CNPJS = [(1, "11222333000181"), (2, "22333444000155")]
 
 
 def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pedidos: bool = True,
                redes: dict[int, str] | None = None, rede: bool = True, credito: bool = True,
                parcelas: bool = True, carteira: bool = True, vigencias=(), retratos=(),
                metas_cli: dict | None = None, brindes: bool = True, linhas_brindes=(), comissao: bool = True,
-               linhas_comissao=(), percentuais=(), pedidos_detalhe: bool = True, linhas_pedidos_detalhe=(),
+               linhas_comissao=(), percentuais=(), comissao_promotores: bool = True, linhas_promotores=(),
+               percentuais_promotores=(), promotores=(), pedidos_detalhe: bool = True, linhas_pedidos_detalhe=(),
+               linhas_pedidos_itens=(),
                pedidos_extras=(), devolucoes_notas: bool = True, bloqueios: bool = True,
-               linhas_bloqueios=BLOQUEIOS) -> Calculadora:
+               linhas_bloqueios=BLOQUEIOS, vendas_extras=(), titulos_extras=(), parcelas_extras=(),
+               clientes_extras=(), vendedores_extras=(), cnpj: bool = True, linhas_cnpj=CNPJS,
+               parcelas_detalhe: bool = True, linhas_parcelas=None, prazos_titulos: dict | None = None) -> Calculadora:
     """extras: mais clientes (hotel, padaria, bloqueado, inativo, área sem dia), vendas de julho e pedidos de
     setembro, para os indicadores das campanhas. pedidos: False = cache sem a tabela de pedidos (versão anterior).
     redes: {cliente: nome da rede} (padrão: todos SEMANAL); rede: False = cache sem a tabela das redes.
@@ -105,18 +123,31 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
     cache sem a tabela dos brindes; linhas_brindes: as linhas dela (data, vendedor, cliente, tipo, produto, motivo,
     valor, quantidade). comissao: False = cache sem as tabelas da comissão; linhas_comissao: as vendas com a comissão
     gravada (data, vendedor, tipo, produto, valor, comissão); percentuais: a tabela (vendedor, produto, %).
+    comissao_promotores: False = cache sem as tabelas da comissão de promotor; linhas_promotores: as linhas dela (tipo,
+    data, promotor, vendedor da nota, tipo do cliente, produto, motivo, cancelada, valor, comissão);
+    percentuais_promotores: (promotor, produto, %); promotores: (id, nome, inativo).
     pedidos_detalhe: False = cache sem os pedidos um a um e os itens deles; linhas_pedidos_detalhe: os cabeçalhos
-    (vazias quando não vêm). pedidos_extras: mais linhas do resumo dos pedidos (com extras), no formato de lá.
+    (vazias quando não vêm); linhas_pedidos_itens: os produtos deles (pedido, produto, quantidade, preço, preço de
+    tabela, desconto, total). pedidos_extras: mais linhas do resumo dos pedidos (com extras), no formato de lá.
     devolucoes_notas: False = cache sem as devoluções nota a nota (com ela, cada devolução abaixo é uma nota).
-    bloqueios: False = cache sem o bloqueio dos clientes no ERP; linhas_bloqueios: as linhas dela (ver BLOQUEIOS)."""
+    bloqueios: False = cache sem o bloqueio dos clientes no ERP; linhas_bloqueios: as linhas dela (ver BLOQUEIOS).
+    cnpj: False = cache sem o CNPJ dos clientes; linhas_cnpj: as linhas dele (ver CNPJS).
+    Para o Manejo da Base: vendas_extras (no formato das vendas daqui), titulos_extras e parcelas_extras (como TITULOS
+    e PARCELAS), vendedores_extras (id, nome, id do supervisor, supervisor, inativo) e clientes_extras (id, nome,
+    vendedor, cidade, UF, inativo, data do cadastro).
+    parcelas_detalhe: False = cache sem as parcelas uma a uma (a Inadimplência conta por título); linhas_parcelas: as
+    parcelas dos títulos divididos (padrão: PARCELAS_UMA_A_UMA; os outros títulos ganham uma parcela igual a eles);
+    prazos_titulos: {título: prazo combinado} (padrão: "28 DIAS" em todos)."""
     con = duckdb.connect(str(pasta / "cache.duckdb"))
     for nome, colunas in {**TABELAS, **TABELAS_DETALHE, **(TABELAS_PEDIDOS if pedidos else {}),
                           **(TABELAS_REDE if rede else {}), **(TABELAS_CREDITO if credito else {}),
                           **(TABELAS_PARCELAS if credito and parcelas else {}), **(TABELAS_CARTEIRA if carteira else {}),
                           **(TABELAS_BRINDES if brindes else {}), **(TABELAS_COMISSAO if comissao else {}),
+                          **(TABELAS_COMISSAO_PROMOTORES if comissao_promotores else {}),
                           **(TABELAS_PEDIDOS_DETALHE if pedidos_detalhe else {}),
                           **(TABELAS_DEVOLUCOES_NOTAS if devolucoes_notas else {}),
-                          **(TABELAS_BLOQUEIOS if bloqueios else {})}.items():
+                          **(TABELAS_BLOQUEIOS if bloqueios else {}), **(TABELAS_CNPJ if cnpj else {}),
+                          **(TABELAS_PARCELAS_DETALHE if credito and parcelas_detalhe else {})}.items():
         con.execute(f"CREATE TABLE {nome} ({colunas})")
     # (data, vendedor, cliente, tipo, produto, valor, quantidade)
     vendas = [
@@ -138,6 +169,7 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
             (D(2026, 7, 2), BA, 12, "CLIENTE", 32, 280.0, 10.0),
             (D(2026, 7, 20), BA, 12, "CLIENTE", 27, 90.0, 10.0),
         ]
+    vendas += list(vendas_extras)
     con.executemany("INSERT INTO vendas_clientes_itens VALUES (?, ?, ?, ?, ?, ?, ?)", vendas)
     con.execute("INSERT INTO vendas_itens SELECT data, id_vendedor, id_produto, SUM(valor), SUM(quantidade) "
                 "FROM vendas_clientes_itens GROUP BY ALL")
@@ -164,7 +196,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
         (11469, "BEBIDA LACTEA 500G", 3, "BEBIDAS", "UN", 0), (3643, "BEBIDA LACTEA 540G", 3, "BEBIDAS", "UN", 1),
         (999, "CARROCERIA USADA", 9, "IMOBILIZADO", "UN", 0)])
     con.executemany("INSERT INTO vendedores VALUES (?, ?, ?, ?, ?)", [
-        (ES, "RUBENS - ES", 3, "VALDIRENE", 0), (BA, "THAIS - CENTRAL", 7, "MARCOS", 0), (EDIR, "EDIR - PS", 8, "TERC", 0)])
+        (ES, "RUBENS - ES", 3, "VALDIRENE", 0), (BA, "THAIS - CENTRAL", 7, "MARCOS", 0), (EDIR, "EDIR - PS", 8, "TERC", 0),
+        *vendedores_extras])
     clientes = [(1, "MERCADO DO JOAO", ES), (2, "PADARIA DA MARIA", BA), (3, "ACOUGUE SAO JOSE", ES),
                 (4, "MERCEARIA DO EDIR", EDIR), (7, "CLIENTE SETE", BA)]
     detalhes = [
@@ -193,6 +226,9 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                 (D(2026, 9, 6), ES, 1, "FUNCIONARIO", "PEDIDOVENDA", 0, 1, 10.0),  # código de outro cadastro
                 *pedidos_extras,
             ])
+    clientes += [(c, nome, v) for c, nome, v, *_ in clientes_extras]
+    detalhes += [(c, nome, cidade, uf, 1, "ROTA 1", 1, "MERCADO", inativo, cadastro)
+                 for c, nome, _, cidade, uf, inativo, cadastro in clientes_extras]
     con.executemany("INSERT INTO clientes VALUES (?, ?, ?)", clientes)
     if rede:
         redes = {c: "SEMANAL" for c, _, _ in clientes} if redes is None else redes
@@ -201,10 +237,19 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
     con.executemany("INSERT INTO clientes_detalhes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", detalhes)
     con.executemany("INSERT INTO motivos VALUES (?, ?)", [(1, "ERRO DE LANÇAMENTO"), (2, "RECUSA"), (3, "VENCIDO")])
     if credito:
-        con.executemany("INSERT INTO titulos_receber VALUES (?, ?, ?, ?, ?, ?, ?, ?)", TITULOS)
+        con.executemany("INSERT INTO titulos_receber VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [*TITULOS, *titulos_extras])
         con.executemany("INSERT INTO clientes_credito VALUES (?, ?, ?)", LIMITES)
         if parcelas:
-            con.executemany("INSERT INTO titulos_parcelas VALUES (?, ?, ?, ?)", PARCELAS)
+            con.executemany("INSERT INTO titulos_parcelas VALUES (?, ?, ?, ?)", [*PARCELAS, *parcelas_extras])
+        if parcelas_detalhe:
+            divididas = list(PARCELAS_UMA_A_UMA if linhas_parcelas is None else linhas_parcelas)
+            com_parcelas = {p[1] for p in divididas}
+            unicas = [(t * 10 + 1, t, 1, venc, venc, quit_, quitado, 0, total, total if quitado else 0.0, 0.0, 0.0)
+                      for t, _, _, _, venc, quit_, quitado, total in [*TITULOS, *titulos_extras] if t not in com_parcelas]
+            con.executemany(f"INSERT INTO parcelas_receber VALUES ({', '.join('?' * 12)})", [*divididas, *unicas])
+            con.executemany("INSERT INTO titulos_detalhes VALUES (?, ?, ?, ?)", [
+                (t[0], 9000 + t[0], f"{t[0]:06d}", (prazos_titulos or {}).get(t[0], "28 DIAS"))
+                for t in [*TITULOS, *titulos_extras]])
     if carteira and vigencias:
         con.executemany("INSERT INTO clientes_vigencias VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", list(vigencias))
     if carteira and retratos:
@@ -213,12 +258,22 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
         con.executemany("INSERT INTO brindes_clientes_itens VALUES (?, ?, ?, ?, ?, ?, ?, ?)", list(linhas_brindes))
     if pedidos_detalhe and linhas_pedidos_detalhe:
         con.executemany(f"INSERT INTO pedidos_venda_detalhe VALUES ({', '.join('?' * 18)})", list(linhas_pedidos_detalhe))
+    if pedidos_detalhe and linhas_pedidos_itens:
+        con.executemany("INSERT INTO pedidos_venda_itens VALUES (?, ?, ?, ?, ?, ?, ?)", list(linhas_pedidos_itens))
     if comissao and linhas_comissao:
         con.executemany("INSERT INTO comissoes_vendas VALUES (?, ?, ?, ?, ?, ?)", list(linhas_comissao))
     if comissao and percentuais:
         con.executemany("INSERT INTO comissoes_percentuais VALUES (?, ?, ?)", list(percentuais))
+    if comissao_promotores and linhas_promotores:
+        con.executemany(f"INSERT INTO comissoes_promotores VALUES ({', '.join('?' * 10)})", list(linhas_promotores))
+    if comissao_promotores and percentuais_promotores:
+        con.executemany("INSERT INTO comissoes_percentuais_promotores VALUES (?, ?, ?)", list(percentuais_promotores))
+    if comissao_promotores and promotores:
+        con.executemany("INSERT INTO promotores VALUES (?, ?, ?)", list(promotores))
     if bloqueios and linhas_bloqueios:
         con.executemany("INSERT INTO clientes_bloqueio VALUES (?, ?, ?, ?)", list(linhas_bloqueios))
+    if cnpj and linhas_cnpj:
+        con.executemany("INSERT INTO clientes_cnpj VALUES (?, ?)", list(linhas_cnpj))
     con.executemany("INSERT INTO info VALUES (?, ?)", [
         ("data_ref", "2026-09-30"), ("extraido_em", "2026-10-01T08:00:00"), ("banco_mtime", "0"),
         ("banco_copia", "2026-10-01T07:00"), ("inicio", "2026-01-01")])
@@ -269,13 +324,31 @@ class RegistroFalso:
             raise BancoForaDoAr("banco de teste fora do ar")
         self.registros.append({**r, "quando": dt.datetime.now()})
 
-    def do_dia(self, usuario):
-        hoje = [r for r in self.registros if r["quando"].date() == dt.date.today()]
-        return sum(r["usuario"] == usuario for r in hoje), sum(r["uso"]["custo"] for r in hoje)
+    def contagem(self, usuario):
+        hoje = dt.date.today()
+        mes = [r for r in self.registros if (r["quando"].year, r["quando"].month) == (hoje.year, hoje.month)]
+        dia = [r for r in mes if r["quando"].date() == hoje]
+        custo = lambda rs: sum(r["uso"]["custo"] for r in rs)  # noqa: E731
+        return {"perguntas_dia": sum(r["usuario"] == usuario for r in dia),
+                "custo_dia": custo(r for r in dia if r["usuario"] == usuario),
+                "custo_mes": custo(r for r in mes if r["usuario"] == usuario),
+                "total_dia": custo(dia), "total_mes": custo(mes)}
+
+    def por_pessoa(self):
+        saida = {}
+        for r in self.registros:
+            p = saida.setdefault(r["usuario"], {"perguntas_dia": 0, "custo_dia": 0.0, "perguntas_mes": 0,
+                                                "custo_mes": 0.0})
+            p["perguntas_dia"] += 1
+            p["perguntas_mes"] += 1
+            p["custo_dia"] += r["uso"]["custo"]
+            p["custo_mes"] += r["uso"]["custo"]
+        return saida
 
     def resumo(self, dias):
         por = collections.Counter(r["login"] for r in self.registros)
-        return {"hoje": {"perguntas": len(self.registros), "custo": sum(r["uso"]["custo"] for r in self.registros)},
+        total = {"perguntas": len(self.registros), "custo": sum(r["uso"]["custo"] for r in self.registros)}
+        return {"hoje": total, "mes": dict(total),
                 "por_usuario": [{"login": k, "perguntas": n} for k, n in por.most_common()], "ultimas": []}
 
 

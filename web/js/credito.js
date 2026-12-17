@@ -2,13 +2,17 @@
 // pelos títulos a receber de venda (mês e ano pela emissão, vendedor do título); limite, prazo e restante de um ou
 // mais clientes (os limites somam), com as parcelas já pagas dos boletos divididos. Com um cliente, o parecer de um
 // limite total novo (Indicado, com ressalvas ou Não indicado), o registro da reanálise (o limite e o prazo liberados e
-// a justificativa) e as reanálises anteriores dele, e os dados do Serasa que vieram do PDF. A conta, a regra do parecer,
+// a justificativa) e as reanálises anteriores dele, e os dados do Serasa que vieram do PDF. As capas de análise de crédito
+// (o botão "Capa de análise de crédito", capacredito.js) do cliente aparecem com as reanálises: as de reanálise dele e as de
+// cadastro novo, quando o CNPJ dele chega do ERP. Com um ou mais clientes, a rentabilidade deles (o lucro bruto com as
+// contas da página CRM). A conta, a regra do parecer,
 // o prazo mínimo entre reanálises, a ordem da tabela, a leitura do PDF e o retrato que a reanálise grava ficam no
 // servidor (bi/credito.py, bi/reanalise.py e bi/serasa.py); aqui é a apresentação.
 //
 // Cores: só verde (bom) e vermelho (ruim), num tom cada, pelo que o número é comparado (o que bate exato fica verde);
 // o que não é comparado com nada fica neutro (cinza).
-import { api, esc, fmt, icone, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, MESES } from "./util.js";
+import { api, esc, fmt, icone, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, MESES,
+  clicarOrdem, lerNiveis, mesmosNiveis, marcaOrdem, linhaOrdem } from "./util.js";
 import { anel } from "./graficos.js";
 import { ligarTelaCheia, sairTelaCheia, reajustarTelaCheia } from "./telacheia.js";
 
@@ -22,10 +26,11 @@ const SITUACAO = {
   quitado: { rotulo: "Quitado", classe: "bom", icone: "certo" },
   quitado_atraso: { rotulo: "Quitado com atraso", classe: "ruim", icone: "alerta" },
 };
-// Colunas da tabela (chave = a coluna de ordenar no servidor) e o sentido do primeiro clique.
+// Colunas da tabela (chave = a coluna de ordenar no servidor) e o sentido do primeiro clique. A tabela tem uma linha
+// por parcela, agrupadas por boleto; sem as parcelas uma a uma no cache, uma por título (a coluna Nota vira Título).
 const COLUNAS = [
   { chave: "emissao", rotulo: "Emissão", sentido: "desc" },
-  { chave: "titulo", rotulo: "Título", sentido: "desc" },
+  { chave: "titulo", rotulo: "Nota", sentido: "desc", esq: true },
   { chave: "cliente", rotulo: "Cliente", sentido: "asc", esq: true, soVarios: true },
   { chave: "vendedor", rotulo: "Vendedor", sentido: "asc", esq: true },
   { chave: "vencimento", rotulo: "Vencimento", sentido: "desc" },
@@ -35,7 +40,13 @@ const COLUNAS = [
   { chave: "dias", rotulo: "Atraso", dica: "dias de atraso", sentido: "desc" },
   { chave: "situacao", rotulo: "Situação", sentido: "desc", esq: true },
 ];
-const ORDEM_PADRAO = { coluna: "emissao", sentido: "desc" };
+// A ordem em níveis (util.js): [{ campo, desc }], o primeiro manda e os outros desempatam. Vai ao servidor como
+// ordem=valor,cliente&sentido=desc,asc e fica no link e no navegador como o=valor-desc.cliente-asc.
+const ORDEM_PADRAO = [{ campo: "emissao", desc: true }];
+const colunaDe = (chave) => COLUNAS.find((c) => c.chave === chave);
+// O nome da coluna na tela: sem as parcelas uma a uma (por título), a coluna da nota mostra o código do título.
+const rotuloDe = (c, d) => (c.chave === "titulo" && d?.por_parcela === false ? "Título" : c.rotulo);
+const textoDaOrdem = (niveis) => niveis.map((n) => `${n.campo}-${n.desc ? "desc" : "asc"}`).join(".");
 const maiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 
 let ctx = null;
@@ -43,30 +54,32 @@ let ctx = null;
 // parecer: o último parecer mostrado (o registro grava o pedido dele); reanalises: o que /api/credito/reanalises
 // trouxe do cliente (historico: o pedido em andamento); rascunho: o que foi digitado no registro, que fica quando a
 // página é refeita por um filtro e some ao trocar de cliente ou depois de registrar; serasa: o que /api/credito/serasa
-// trouxe do cliente (lendoSerasa: o pedido em andamento; enviandoSerasa: um PDF subindo).
-const estado = { clientes: [], mes: null, ano: null, vendedor: null, ordem: null, limite: null, dados: null, pedido: 0,
+// trouxe do cliente (lendoSerasa: o pedido em andamento; enviandoSerasa: um PDF subindo); rentab: o que
+// /api/credito/rentabilidade trouxe dos clientes escolhidos (lendoRentab: o pedido em andamento).
+const estado = { clientes: [], mes: null, ano: null, vendedor: null, ordens: ORDEM_PADRAO, limite: null, dados: null, pedido: 0,
   busca: 0, analise: 0, parecer: null, reanalises: null, historico: 0, rascunho: null, serasa: null, lendoSerasa: 0,
-  enviandoSerasa: false };
+  enviandoSerasa: false, rentab: null, lendoRentab: 0 };
 
 export function montarCredito(container, contexto) {
   ctx = contexto;
   const q = new URLSearchParams(location.hash.split("?")[1] || "");
   const num = (t) => (t && Number.isInteger(Number(t)) && Number(t) > 0 ? Number(t) : null);
   const valor = (t) => (t && Number.isFinite(Number(t)) && Number(t) > 0 ? Number(t) : null);
-  const ordem = (t) => {
-    const [coluna, sentido] = String(t || "").split("-");
-    return COLUNAS.some((c) => c.chave === coluna) && ["asc", "desc"].includes(sentido) ? { coluna, sentido } : null;
-  };
+  // "valor-desc.cliente-asc" (o link antigo, "valor-desc", é uma coluna só); o que não vale fica de fora
+  const ordem = (t) => lerNiveis(String(t || "").split(".").map((p) => {
+    const [campo, sentido] = p.split("-");
+    return ["asc", "desc"].includes(sentido) ? { campo, desc: sentido === "desc" } : null;
+  }), colunaDe, ORDEM_PADRAO);
   if (["c", "m", "a", "v", "o", "l"].some((k) => q.has(k))) {
     Object.assign(estado, {
       clientes: (q.get("c") || "").split(",").map(num).filter(Boolean).map((id) => ({ id, nome: "" })),
-      mes: num(q.get("m")), ano: num(q.get("a")), vendedor: num(q.get("v")), ordem: ordem(q.get("o")),
+      mes: num(q.get("m")), ano: num(q.get("a")), vendedor: num(q.get("v")), ordens: ordem(q.get("o")),
       limite: valor(q.get("l")),
     });
   } else if (!estado.dados) {
     const s = ler("mv-credito", {});
     Object.assign(estado, { clientes: Array.isArray(s.c) ? s.c.filter((c) => num(c?.id)) : [], mes: num(s.m),
-      ano: num(s.a), vendedor: num(s.v), ordem: ordem(s.o), limite: valor(s.l) });
+      ano: num(s.a), vendedor: num(s.v), ordens: ordem(s.o), limite: valor(s.l) });
   }
   estado.dados = null;
 
@@ -88,6 +101,8 @@ export function montarCredito(container, contexto) {
         <label class="campo"><span class="ic-campo">${icone("usuario")}</span><select id="cr-vendedor" aria-label="Vendedor do título">
           <option value="">Todos os vendedores</option></select></label>
         <button class="btn btn-limpar" type="button" id="cr-limpar" hidden>${icone("x")}Limpar filtros</button>
+        <a class="btn cr-novo" href="#/credito-capa" title="A capa de análise de crédito de um cadastro novo ou de uma reanálise">${icone("caderneta")}<span>Capa de análise de crédito</span></a>
+        <a class="btn cr-novo" href="#/credito-avalista" title="O contrato de avalista: para quando o cliente compra num CNPJ que não está no nome dele">${icone("escudo")}<span>Avalista</span></a>
         ${ctx.admin ? `<a class="btn btn-config" href="#/config-credito" title="Prazo mínimo entre reanálises e validade dos dados do Serasa">${icone("ajustes")}<span>Configurar</span></a>` : ""}
       </div>
       <div class="cr-escolhidos" id="cr-escolhidos" aria-label="Clientes escolhidos" hidden></div>
@@ -122,32 +137,39 @@ export function montarCredito(container, contexto) {
 }
 
 // Ordenar a tabela: o servidor ordena o filtro inteiro (sem cliente, a tabela mostra só uma parte dos títulos).
-// O clique fica no próprio cartão, que em tela cheia sai de #cr-conteudo.
+// O clique fica no próprio cartão, que em tela cheia sai de #cr-conteudo. A coluna clicada vai para a frente e as
+// clicadas antes continuam desempatando (util.js: clicarOrdem).
 function ligarOrdem(card) {
   card?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-ordem-padrao]")) {
+      estado.ordens = ORDEM_PADRAO;
+      carregar(false, true);
+      return;
+    }
     const b = e.target.closest("[data-ordem]");
     if (!b) return;
-    const atual = estado.ordem || ORDEM_PADRAO, col = COLUNAS.find((c) => c.chave === b.dataset.ordem);
-    estado.ordem = atual.coluna === col.chave
-      ? { coluna: col.chave, sentido: atual.sentido === "asc" ? "desc" : "asc" }
-      : { coluna: col.chave, sentido: col.sentido };
+    const col = colunaDe(b.dataset.ordem);
+    if (!col) return;
+    estado.ordens = clicarOrdem(estado.ordens, col.chave, col.sentido === "desc", (id) => colunaVisivel(id, estado.dados));
     carregar(false, true);
   });
 }
 
+// O Cliente só aparece com nenhum ou vários clientes escolhidos.
+const colunaVisivel = (chave, d) => { const c = colunaDe(chave); return !!c && (!c.soVarios || !d || d.clientes.length !== 1); };
+
 export function recarregarCredito() { if (ctx) carregar(true); }
 
 function atualizarUrl() {
-  const o = estado.ordem;
-  guardar("mv-credito", { c: estado.clientes, m: estado.mes, a: estado.ano, v: estado.vendedor, o: o ? `${o.coluna}-${o.sentido}` : null,
-    l: estado.limite });
+  const o = mesmosNiveis(estado.ordens, ORDEM_PADRAO) ? null : textoDaOrdem(estado.ordens);
+  guardar("mv-credito", { c: estado.clientes, m: estado.mes, a: estado.ano, v: estado.vendedor, o, l: estado.limite });
   if (!location.hash.startsWith("#/credito")) return; // trocou de página enquanto carregava
   const p = new URLSearchParams();
   if (estado.clientes.length) p.set("c", estado.clientes.map((c) => c.id).join(","));
   if (estado.mes) p.set("m", estado.mes);
   if (estado.ano) p.set("a", estado.ano);
   if (estado.vendedor) p.set("v", estado.vendedor);
-  if (o) p.set("o", `${o.coluna}-${o.sentido}`);
+  if (o) p.set("o", o);
   if (estado.limite && estado.clientes.length === 1) p.set("l", estado.limite);
   history.replaceState(null, "", `#/credito${p.toString() ? "?" + p : ""}`);
   const limpar = document.getElementById("cr-limpar");
@@ -169,7 +191,10 @@ async function carregar(silencioso = false, soTabela = false) {
     if (estado.mes) p.set("mes", estado.mes);
     if (estado.ano) p.set("ano", estado.ano);
     if (estado.vendedor) p.set("vendedor", estado.vendedor);
-    if (estado.ordem) { p.set("ordem", estado.ordem.coluna); p.set("sentido", estado.ordem.sentido); }
+    if (!mesmosNiveis(estado.ordens, ORDEM_PADRAO)) {
+      p.set("ordem", estado.ordens.map((n) => n.campo).join(","));
+      p.set("sentido", estado.ordens.map((n) => (n.desc ? "desc" : "asc")).join(","));
+    }
     const d = await api(`/api/credito?${p}`);
     if (pedido !== estado.pedido) return;
     estado.dados = d;
@@ -198,11 +223,12 @@ async function carregar(silencioso = false, soTabela = false) {
     ligarSerasa();
     ligarAnalise();
     ligarReanalises();
+    ligarRentabilidade();
   } catch (e) {
     if (pedido !== estado.pedido) return;
-    if (e.status === 400 && (estado.clientes.length || estado.ano || estado.vendedor || estado.ordem)) {
+    if (e.status === 400 && (estado.clientes.length || estado.ano || estado.vendedor || !mesmosNiveis(estado.ordens, ORDEM_PADRAO))) {
       // filtro guardado neste navegador que não vale mais (cliente apagado, ano fora dos dados): volta a todos
-      Object.assign(estado, { clientes: [], ano: null, vendedor: null, ordem: null, limite: null, rascunho: null });
+      Object.assign(estado, { clientes: [], ano: null, vendedor: null, ordens: ORDEM_PADRAO, limite: null, rascunho: null });
       desenharEscolhidos();
       toast(e.message, "erro");
       return carregar(silencioso);
@@ -403,8 +429,9 @@ function render(d) {
       "Tudo o que o cliente ainda tem em aberto.")}
     ${cr ? kpiRestante(8, cr) : kpiSemCliente(8, COR.neutro, "Limite restante", "escudo")}
   </section>`;
-  h += tabela(d, 9);
-  h += comoCalcula(d, 10);
+  if (n) h += cartaoRentabilidade(9);
+  h += tabela(d, 10);
+  h += comoCalcula(d, 11);
   return h;
 }
 
@@ -489,18 +516,21 @@ function cabecalhoClientes(d) {
 }
 
 // Pontualidade contra o "ok" da regra do parecer (90%): 90% exato é verde.
+// A pontualidade e a inadimplência contam parcela a parcela (k.unidade "parcelas"); sem as parcelas uma a uma no
+// cache, por título.
 function kpiPontualidade(i, k, regra) {
   const ok = regra?.pontual_ok ?? 0.9;
   const cor = k.pontualidade == null ? COR.neutro : k.pontualidade + 1e-9 >= ok ? COR.bom : COR.ruim;
+  const porTitulo = k.unidade === "titulos";
   return `
   <article class="cartao kpi entra" style="--i:${i};--cor:${cor}">
     ${cab("Pontualidade", "certo")}</div>
     <div class="kpi-corpo">
       ${anel({ pct: k.pontualidade ?? 0, cor, rotulo: "pontual", tamanho: 96 })}
       <div>
-        ${k.pontualidade == null ? `<div class="kpi-valor kpi-na">—</div><div class="kpi-meta">nenhum título quitado no filtro</div>`
+        ${k.pontualidade == null ? `<div class="kpi-valor kpi-na">—</div><div class="kpi-meta">${porTitulo ? "nenhum título quitado" : "nenhuma parcela quitada"} no filtro</div>`
           : `<div class="kpi-valor" data-contar="${k.pontualidade}" data-fmt="pct">0%</div>
-             <div class="kpi-meta"><b>${fmt.num(k.quitados - k.quitados_atrasados)}</b> de ${fmt.num(k.quitados)} quitados até 7 dias depois do vencimento</div>`}
+             <div class="kpi-meta"><b>${fmt.num(k.quitados - k.quitados_atrasados)}</b> de ${fmt.num(k.quitados)} ${porTitulo ? "quitados" : `parcela${k.quitados === 1 ? " quitada" : "s quitadas"}`} até 7 dias depois do vencimento</div>`}
       </div>
     </div>
   </article>`;
@@ -508,8 +538,9 @@ function kpiPontualidade(i, k, regra) {
 
 function kpiInadimplencia(i, k, periodo) {
   const cor = k.inadimplencia > 0 ? COR.ruim : COR.bom;
-  return kpiValor(i, cor, "Inadimplência", "alerta", k.inadimplencia, "moeda",
-    `em aberto, vencido há mais de ${TOLERANCIA} dias · ${periodo}`);
+  return kpiValor(i, cor, "Inadimplência", "alerta", k.inadimplencia, "moeda", k.unidade === "titulos"
+    ? `falta pagar dos títulos vencidos há mais de ${TOLERANCIA} dias · ${periodo}`
+    : `falta pagar das parcelas vencidas há mais de ${TOLERANCIA} dias · ${periodo}`);
 }
 
 // Restante contra zero: zero (usou o limite exato) ainda é verde.
@@ -548,8 +579,9 @@ function kpiUtilizado(i, cr) {
     "tendencia", cr.em_aberto, "moeda", meta, rodape);
 }
 
+// O valor já pago de uma linha: do boleto inteiro (com "1 de 3 parcelas") ou de uma parcela (parcelas = 1).
 function celulaPago(l) {
-  const parcelas = l.parcelas > 1 ? `${l.pagas} de ${l.parcelas} parcelas` : "";
+  const parcelas = l.parcelas > 1 ? `${l.pagas} de ${l.parcelas} parcelas pagas` : "";
   if (l.quitado) {
     return `<span class="fraco">${fmt.moeda2(l.pago)}</span>${parcelas ? `<small>${parcelas}</small>` : ""}`;
   }
@@ -558,16 +590,23 @@ function celulaPago(l) {
   return `<span class="cr-pago" data-tt="${esc(tt)}">${fmt.moeda2(l.pago)}</span><small>${parcelas || "pago em parte"}</small>`;
 }
 
+// A tabela vem do servidor com um boleto por item (b) e as parcelas dele em b.itens, na ordem do número. O boleto de uma
+// parcela só é uma linha; o de várias é uma linha do boleto (nota, prazo, valor total e já pago) e uma linha por parcela
+// logo abaixo, ligadas pelo fio à esquerda. Sem as parcelas uma a uma no cache, cada título é uma linha (como antes).
 function tabela(d, i, animar = true) {
   const t = d.titulos, varios = d.clientes.length !== 1;
-  const ordem = d.ordem || ORDEM_PADRAO;
-  const padrao = ordem.coluna === ORDEM_PADRAO.coluna && ordem.sentido === ORDEM_PADRAO.sentido;
+  // a ordem que o servidor usou, só com as colunas que aparecem (o Cliente some com um cliente só)
+  const todas = (d.ordens || (d.ordem ? [d.ordem] : [])).map((o) => ({ campo: o.coluna, desc: o.sentido === "desc" }));
+  const niveis = todas.filter((n) => colunaVisivel(n.campo, d));
+  const padrao = !todas.length || mesmosNiveis(todas, ORDEM_PADRAO);
   const colunas = COLUNAS.filter((c) => varios || !c.soVarios);
-  const col = COLUNAS.find((c) => c.chave === ordem.coluna);
-  const nomeOrdem = col ? col.dica || col.rotulo.toLowerCase() : "";
+  const nomeOrdem = niveis.map((n) => { const c = colunaDe(n.campo); return c.dica || rotuloDe(c, d).toLowerCase(); }).join(", depois ");
+  const porParcela = d.por_parcela !== false;
+  const plural = (n, um, varios_) => `${fmt.num(n)} ${n === 1 ? um : varios_}`;
+  const parcelas = porParcela && t.parcelas != null && t.parcelas !== t.total ? ` · ${plural(t.parcelas, "parcela", "parcelas")}` : "";
   const sub = t.total > t.mostrando
-    ? `${padrao ? `Os ${fmt.num(t.mostrando)} mais recentes` : `Os ${fmt.num(t.mostrando)} primeiros por ${esc(nomeOrdem)}`} de ${fmt.num(t.total)} títulos · ${esc(descricaoFiltro(d))}`
-    : `${fmt.num(t.total)} título${t.total === 1 ? "" : "s"} · ${esc(descricaoFiltro(d))}`;
+    ? `${padrao ? `Os ${fmt.num(t.mostrando)} mais recentes` : `Os ${fmt.num(t.mostrando)} primeiros por ${esc(nomeOrdem)}`} de ${plural(t.total, "título", "títulos")}${parcelas} · ${esc(descricaoFiltro(d))}`
+    : `${plural(t.total, "título", "títulos")}${parcelas} · ${esc(descricaoFiltro(d))}`;
   const dias = (l) => {
     if (l.dias_atraso == null) return "—";
     const tt = l.dias_atraso < 0 ? `${-l.dias_atraso} dia${l.dias_atraso === -1 ? "" : "s"} antes do vencimento`
@@ -579,30 +618,169 @@ function tabela(d, i, animar = true) {
     return `<span class="status ${x.classe}">${icone(x.icone)}${x.rotulo}</span>`;
   };
   const th = (c) => {
-    const ativa = c.chave === ordem.coluna;
-    const aria = ativa ? ` aria-sort="${ordem.sentido === "asc" ? "ascending" : "descending"}"` : "";
-    return `<th class="${c.esq ? "esq" : ""}"${aria}><button type="button" class="cr-ordem${ativa ? " ativa" : ""}" data-ordem="${c.chave}"
-      title="Ordenar por ${esc(c.dica || c.rotulo.toLowerCase())}">${esc(c.rotulo)}<span class="cr-seta" aria-hidden="true">${ativa ? (ordem.sentido === "asc" ? "▲" : "▼") : "↕"}</span></button></th>`;
+    const m = marcaOrdem(niveis, c.chave), rotulo = rotuloDe(c, d);
+    return `<th class="${c.esq ? "esq" : ""}"${m.aria}><button type="button" class="cr-ordem${m.classe}" data-ordem="${c.chave}"
+      title="Ordenar por ${esc(c.dica || rotulo.toLowerCase())}">${esc(rotulo)}<span class="cr-seta" aria-hidden="true">${m.seta}</span></button></th>`;
+  };
+  const TIPO = { emissao: "data", vencimento: "data", quitacao: "data", cliente: "texto", vendedor: "texto" };
+  const linha = t.linhas.length ? linhaOrdem(niveis, ORDEM_PADRAO, (id) => {
+    const c = colunaDe(id);
+    if (!c) return null;
+    if (id === "situacao") return { rotulo: c.rotulo, sentidos: ["da melhor para a pior", "da pior para a melhor"] };
+    return { rotulo: rotuloDe(c, d), tipo: TIPO[id] || "numero" };
+  }) : "";
+  // n: a posição da linha na tabela, para só as 20 primeiras entrarem animadas
+  let n = 0;
+  const estilo = () => ` style="--i:${Math.min(n++, 20)}"`;
+  const nota = (b) => (b.nota ? esc(b.nota) : `<span class="fraco">${b.id}</span>`);
+  const cliente = (b) => (varios ? `<td class="cr-nome cr-quebra">${esc(b.cliente || `Cliente cód. ${b.id_cliente}`)}<small>código ${b.id_cliente}</small></td>` : "");
+  const daParcela = (p, pago) => `
+        <td>${p.vencimento ? fmt.data(p.vencimento) : "—"}</td><td>${p.quitacao ? fmt.data(p.quitacao) : "—"}</td>
+        <td>${fmt.moeda2(p.valor)}</td><td class="cr-pago-cel">${celulaPago(pago)}</td><td>${dias(p)}</td><td>${situacao(p.situacao)}</td>`;
+  const boleto = (b) => {
+    if (b.itens.length === 1) { // uma parcela só (ou um título, no modo por título): uma linha, como antes
+      const p = b.itens[0];
+      return `<tr${estilo()}>
+        <td>${fmt.data(b.emissao)}</td><td class="cr-nota">${nota(b)}</td>${cliente(b)}<td class="cr-nome">${esc(b.vendedor)}</td>
+        ${daParcela(p, { ...p, parcelas: b.parcelas, pagas: b.pagas })}</tr>`;
+    }
+    const k = b.itens.length;
+    const topo = `<tr class="cr-boleto"${estilo()}>
+        <td>${fmt.data(b.emissao)}</td>
+        <td class="cr-nota"><b>${nota(b)}</b><small>boleto em ${k} parcelas${b.prazo ? ` · ${esc(b.prazo.toLowerCase())}` : ""}</small></td>
+        ${cliente(b)}<td class="cr-nome">${esc(b.vendedor)}</td>
+        <td></td><td></td>
+        <td class="cr-total"><b>${fmt.moeda2(b.valor)}</b><small>total do boleto</small></td>
+        <td class="cr-pago-cel">${celulaPago(b)}</td><td></td><td></td></tr>`;
+    return topo + b.itens.map((p, j) => `<tr class="cr-parcela${j === k - 1 ? " fim" : ""}"${estilo()}>
+        <td></td><td class="cr-nota">Parcela ${fmt.num(p.numero ?? j + 1)} de ${k}</td>${varios ? "<td></td>" : ""}<td></td>
+        ${daParcela(p, { ...p, parcelas: 1, pagas: p.quitado ? 1 : 0 })}</tr>`).join("");
   };
   const corpo = t.linhas.length ? `
     <div class="tabela-rolagem"><table class="dados cr-titulos">
       <thead><tr>${colunas.map(th).join("")}</tr></thead>
-      <tbody>${t.linhas.map((l, n) => `<tr style="--i:${Math.min(n, 20)}">
-        <td>${fmt.data(l.emissao)}</td><td class="fraco">${l.id}</td>
-        ${varios ? `<td class="cr-nome cr-quebra">${esc(l.cliente || `Cliente cód. ${l.id_cliente}`)}<small>código ${l.id_cliente}</small></td>` : ""}
-        <td class="cr-nome">${esc(l.vendedor)}</td>
-        <td>${l.vencimento ? fmt.data(l.vencimento) : "—"}</td><td>${l.quitacao ? fmt.data(l.quitacao) : "—"}</td>
-        <td>${fmt.moeda2(l.valor)}</td><td class="cr-pago-cel">${celulaPago(l)}</td><td>${dias(l)}</td><td>${situacao(l.situacao)}</td>
-      </tr>`).join("")}</tbody>
+      <tbody>${t.linhas.map(boleto).join("")}</tbody>
     </table></div>`
     : `<div class="vazio">${icone("recibo")}<p>Nenhum título neste filtro.</p></div>`;
   return `
   <section class="cartao secao${animar ? " entra" : ""}" id="cr-tabela" style="--i:${i}">
     <div class="cartao-cab">
-      <div><h3>${icone("recibo")}Títulos</h3><p class="sub">${sub}</p></div>
+      <div><h3>${icone("recibo")}Títulos${porParcela ? " e parcelas" : ""}</h3><p class="sub">${sub}</p></div>
     </div>
+    ${linha}
     ${corpo}
   </section>`;
+}
+
+// ---------- rentabilidade: o lucro bruto com as contas da página CRM (bi/crm.py, Crm.rentabilidade) ----------
+// Só dos clientes escolhidos: não muda com os filtros de mês, ano e vendedor. Não entra no parecer do limite novo.
+const SUB_RENTAB = "o lucro bruto das vendas faturadas, com as mesmas contas da página CRM";
+const mesCurto = (m) => `${MESES[Number(m.slice(5)) - 1].slice(0, 3)}/${m.slice(2, 4)}`;
+const chaveClientes = () => estado.clientes.map((c) => c.id).join(",");
+const cabRentab = (sub) => `<div class="cartao-cab"><div><h3>${icone("grafico")}Rentabilidade</h3><p class="sub">${sub}</p></div></div>`;
+// O lucro e a margem contra zero: negativo (vendeu abaixo do custo) fica vermelho; o resto não é comparado com nada.
+const corLucro = (v) => (v != null && v < -0.005 ? ' class="cr-v-ruim"' : "");
+const textoMargem = (v) => (v == null ? "—" : `${fmt.num(v, 1)}%`);
+
+function cartaoRentabilidade(i) {
+  return `
+  <section class="cartao secao entra cr-rentab" id="cr-rentab" style="--i:${i}">
+    ${cabRentab(SUB_RENTAB)}
+    <div class="esqueleto" style="height:110px"></div>
+  </section>`;
+}
+
+function ligarRentabilidade() {
+  desenharRentabilidade(); // a página refeita por um filtro já mostra a dos mesmos clientes enquanto lê de novo
+  carregarRentabilidade();
+}
+
+async function carregarRentabilidade() {
+  if (!document.getElementById("cr-rentab") || !estado.clientes.length) return;
+  const chave = chaveClientes(), pedido = ++estado.lendoRentab;
+  try {
+    const r = await api(`/api/credito/rentabilidade?clientes=${chave}`);
+    if (pedido !== estado.lendoRentab) return;
+    estado.rentab = { ...r, chave };
+  } catch (e) {
+    if (pedido !== estado.lendoRentab) return;
+    estado.rentab = { erro: e.message, chave };
+  }
+  desenharRentabilidade();
+}
+
+// A faixa no CRM: os clientes do CRM em 5 faixas iguais pelo lucro bruto; a 1ª é a dos 20% de maior lucro.
+function faixaCrm(x, max) {
+  const q = x.crm.quintil;
+  const quem = q === 1 ? "os 20% de maior lucro do CRM" : q === 5 ? "os 20% de menor lucro do CRM (ou sem lucro)"
+    : "faixas de 20% dos clientes do CRM, da 1ª (maior lucro) à 5ª";
+  return numero("Faixa no CRM", `${q}ª de 5`, `${quem} · ${fmt.num(x.crm.pontos)} de ${fmt.num(max)} pontos na nota`);
+}
+
+function desenharRentabilidade() {
+  const card = document.getElementById("cr-rentab"), r = estado.rentab;
+  if (!card || !r || r.chave !== chaveClientes()) return;
+  if (r.erro || r.indisponivel) {
+    card.innerHTML = cabRentab(SUB_RENTAB) + `<div class="aviso">${icone(r.erro ? "alerta" : "info")}<span>${r.erro
+      ? `Não foi possível calcular a rentabilidade: ${esc(r.erro)}` : esc(r.indisponivel)}</span></div>`;
+    return;
+  }
+  const t = r.total, varios = r.clientes.length > 1, max = r.pontos[0], periodo = `${mesCurto(r.desde)} a ${mesCurto(r.ate)}`;
+  const nomes = new Map((estado.dados?.clientes || []).map((c) => [c.id, c.nome]));
+  const sub = `${SUB_RENTAB}, de ${periodo} (os meses com custo industrial), de qualquer vendedor · não muda com os
+    filtros de mês, ano e vendedor`;
+  const avisos = (r.avisos || []).map((a) => `<div class="aviso">${icone("alerta")}<span>${esc(a)}</span></div>`).join("");
+  if (!t.faturamento) {
+    card.innerHTML = cabRentab(sub) + avisos + `<p class="cr-hist-vazio">${varios ? "Nenhum dos clientes escolhidos teve"
+      : "O cliente não teve"} venda faturada de ${periodo}.</p>`;
+    return;
+  }
+  const um = r.clientes[0], comCrm = r.clientes.some((x) => x.crm || x.fora); // sem os dois: o CRM não fechou (aviso)
+  const posicao = varios
+    ? numero("No CRM", comCrm ? `${fmt.num(r.clientes.filter((x) => x.crm).length)} de ${fmt.num(r.clientes.length)} clientes` : "—",
+      comCrm ? "a faixa de cada um está na tabela" : "")
+    : um.crm ? faixaCrm(um, max) : numero("Faixa no CRM", "—", um.fora ? `fora do CRM: ${esc(um.fora)}` : "");
+  const numeros = `
+    <div class="cr-parecer-numeros cr-rentab-numeros">
+      <div><span>Lucro bruto</span><b${corLucro(t.lucro)}>${fmt.moeda(t.lucro)}</b>${t.margem == null ? ""
+        : `<small>margem bruta de ${textoMargem(t.margem)}</small>`}</div>
+      ${numero("Faturamento", fmt.moeda(t.faturamento), t.sem_custo > 0
+        ? `${fmt.moeda(t.sem_custo)} em produtos sem custo industrial ficaram fora do lucro e da margem`
+        : "todos os produtos com custo industrial")}
+      ${posicao}
+    </div>`;
+  const faixa = (x) => (x.crm ? `${x.crm.quintil}ª de 5<small>${fmt.num(x.crm.pontos)} de ${fmt.num(max)} pontos</small>`
+    : x.fora ? `<span class="fraco" data-tt="${esc(`<div class='tt-t'>Fora do CRM</div>${esc(x.fora)}`)}">fora do CRM</span>` : "—");
+  const porCliente = varios ? `
+    <div class="tabela-rolagem cr-rentab-clientes"><table class="dados cr-serasa-tab">
+      <thead><tr><th class="esq">Cliente</th><th>Faturamento</th><th>Lucro bruto</th><th>Margem</th><th class="esq">Faixa no CRM</th></tr></thead>
+      <tbody>${r.clientes.map((x) => `<tr><td class="esq cr-quebra">${esc(nomes.get(x.id) || `Cliente ${x.id}`)}</td>
+        <td>${fmt.moeda(x.faturamento)}</td><td${corLucro(x.lucro)}>${fmt.moeda(x.lucro)}</td>
+        <td${corLucro(x.margem)}>${textoMargem(x.margem)}</td><td class="esq">${faixa(x)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td class="esq">Total</td><td>${fmt.moeda(t.faturamento)}</td><td${corLucro(t.lucro)}>${fmt.moeda(t.lucro)}</td>
+        <td${corLucro(t.margem)}>${textoMargem(t.margem)}</td><td></td></tr></tfoot>
+    </table></div>` : "";
+  const meses = `
+    <div><h4>Mês a mês${varios ? " (a soma)" : ""}</h4>
+      <div class="tabela-rolagem"><table class="dados cr-serasa-tab">
+        <thead><tr><th class="esq">Mês</th><th>Faturamento</th><th>Lucro bruto</th><th>Margem</th></tr></thead>
+        <tbody>${r.meses.map((m) => (m.faturamento
+          ? `<tr><td class="esq">${mesCurto(m.mes)}</td><td>${fmt.moeda(m.faturamento)}</td>
+              <td${corLucro(m.lucro)}>${fmt.moeda(m.lucro)}</td><td${corLucro(m.margem)}>${textoMargem(m.margem)}</td></tr>`
+          : `<tr><td class="esq fraco">${mesCurto(m.mes)}</td><td class="fraco" colspan="3">sem venda faturada</td></tr>`)).join("")}</tbody>
+      </table></div></div>`;
+  const top = r.produtos.slice(0, 10);
+  const produtos = `
+    <div><h4>Produtos de maior lucro${varios ? " (a soma)" : ""}</h4>
+      <div class="tabela-rolagem"><table class="dados cr-serasa-tab">
+        <thead><tr><th class="esq">Produto</th><th>Volume</th><th>Faturamento</th><th>Lucro bruto</th></tr></thead>
+        <tbody>${top.map((p) => `<tr><td class="esq cr-quebra">${esc(p.nome)}${p.sem_custo ? ' <small class="fraco">sem custo</small>' : ""}</td>
+          <td>${fmt.num(p.volume, 1)}</td><td>${fmt.moeda(p.faturamento)}</td>
+          <td${corLucro(p.lucro)}>${p.sem_custo && !p.lucro ? "—" : fmt.moeda(p.lucro)}</td></tr>`).join("")}</tbody>
+      </table></div>
+      ${r.produtos.length > top.length ? `<p class="cr-parecer-nota">Os ${top.length} de maior lucro, de ${fmt.num(r.produtos.length)} produtos.</p>` : ""}</div>`;
+  card.innerHTML = cabRentab(sub) + avisos + numeros + porCliente + `<div class="cr-serasa-blocos cr-rentab-blocos">${meses}${produtos}</div>`;
+  ligarTooltips(card);
 }
 
 // ---------- dados do Serasa (o PDF do Relato PJ, lido no servidor: bi/serasa.py) ----------
@@ -664,7 +842,35 @@ function haQuanto(iso) {
   return `há ${plural(anos, "ano", "anos")}${resto ? ` e ${plural(resto, "mês", "meses")}` : ""}`;
 }
 
-const idadeConsulta = (dias) => (dias <= 0 ? "de hoje" : dias === 1 ? "de ontem" : `de ${fmt.num(dias)} dias atrás`);
+const idadeConsulta = (dias) => (dias <= 0 ? "hoje" : dias === 1 ? "ontem" : `há ${fmt.num(dias)} dias`);
+
+// AAAA-MM-DD mais n dias, em AAAA-MM-DD.
+function somarDias(iso, n) {
+  const [a, m, d] = iso.split("-").map(Number), x = new Date(a, m - 1, d + n);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+}
+
+// Quando a consulta ao Serasa foi feita (o "Emitido em" do Relato), em destaque: a data, há quanto tempo e se os dados
+// ainda valem. validade: os dias que eles valem (Configurar do crédito); naCapa: uma capa registrada, em que vale a idade
+// da consulta no dia em que a capa foi registrada; dica: uma frase a mais quando passou da validade.
+export function consultaSerasa(x, { validade = null, naCapa = false, dica = "" } = {}) {
+  const [dia, horario] = x.emitido_em.split("T");
+  const velho = naCapa ? x.desatualizado_na_capa : x.desatualizado;
+  const idade = !naCapa ? idadeConsulta(x.idade_dias)
+    : x.idade_na_capa <= 0 ? "no mesmo dia da capa" : `${fmt.num(x.idade_na_capa)} dia${x.idade_na_capa === 1 ? "" : "s"} antes da capa`;
+  const ate = validade == null ? "" : naCapa ? `validade de ${fmt.num(validade)} dias`
+    : `${velho ? "valia até" : "vale até"} ${fmt.data(somarDias(dia, validade))} (${fmt.num(validade)} dias)`;
+  return `
+    <div class="cr-consulta ${velho ? "ruim" : "bom"}">
+      <span class="cr-consulta-ic">${icone("relogio")}</span>
+      <div class="cr-consulta-data"><span>Consulta ao Serasa feita em</span><b>${fmt.data(dia)}</b><small>às ${horario.slice(0, 5)}</small></div>
+      <div class="cr-consulta-idade"><b>${idade}</b>
+        <span class="status ${velho ? "ruim" : "bom"}">${icone(velho ? "alerta" : "certo")}${velho ? "Passou da validade" : "Dentro da validade"}</span>
+        ${ate ? `<small>${ate}</small>` : ""}</div>
+      ${dica && velho ? `<p class="cr-consulta-dica">${dica}</p>` : ""}
+    </div>`;
+}
+
 const pctCurto = (v) => fmt.pct(v, Math.abs(v * 100 - Math.round(v * 100)) < 1e-9 ? 0 : 1);
 const valorCurto = (v) => (v >= 1e6 ? `${fmt.num(v / 1e6, 1)} mi` : v >= 1e3 ? `${fmt.num(v / 1e3, 1)} mil` : fmt.num(v, 2));
 
@@ -682,9 +888,11 @@ function corFaixa(chave, x) {
   return FAIXAS_ATRASO.includes(chave) && (x?.ate || 0) > 0 ? "ruim" : "";
 }
 
-function corpoSerasa(x) {
+// Os dados de um envio do Serasa. topo: a empresa, a fundação, o score e a recomendação (na capa registrada eles já são
+// itens da capa e ficam de fora; o aviso do Serasa fica).
+export function corpoSerasa(x, { topo = true } = {}) {
   const sc = x.score;
-  const numeros = `
+  const numeros = `${topo ? `
     <div class="cr-parecer-numeros cr-serasa-topo">
       ${numero("Empresa no relatório", esc(x.razao_social || x.nome_fantasia || "—"),
         `CNPJ ${esc(x.cnpj)}${x.nome_fantasia && x.razao_social ? ` · ${esc(x.nome_fantasia)}` : ""}`)}
@@ -692,7 +900,8 @@ function corpoSerasa(x) {
       ${numero("Score", sc ? `${fmt.num(sc.valor)} <small class="cr-de">de 1000</small>` : "—",
         sc ? [sc.probabilidade != null ? `probabilidade de inadimplência ${fmt.pct(sc.probabilidade, 2)}` : "",
           sc.risco ? `risco ${esc(sc.risco.toLowerCase())}` : ""].filter(Boolean).join(" · ") : "não veio no relatório")}
-    </div>
+      ${sc?.recomendacao ? numero("Recomendação do Serasa", esc(sc.recomendacao.texto), "nas práticas de mercado") : ""}
+    </div>` : ""}
     ${sc?.alerta ? `<p class="cr-bloqueio cr-serasa-alerta">${icone("alerta")}<span><b>Aviso do Serasa:</b> ${esc(sc.alerta)}</span></p>` : ""}`;
   // O histórico de pagamento numa tabela só: os títulos por faixa e a pontualidade em R$ têm as mesmas faixas (a
   // pontualidade traz também o total do mês).
@@ -778,12 +987,12 @@ function desenharSerasa() {
         guarda só a fundação, o score, o histórico de pagamento e as anotações negativas; o PDF não fica guardado.</p>${arquivo}`;
     return;
   }
-  const dica = `Os dados do Serasa valem por ${s.validade_dias} dias, contados da emissão do relatório`;
-  const selo = `<span class="status ${x.desatualizado ? "ruim" : "bom"}" title="${esc(dica)}">${icone("relogio")}${x.desatualizado ? "Desatualizado" : "Atualizado"}: consulta ${idadeConsulta(x.idade_dias)}</span>`;
-  const acoes = `<div class="cr-serasa-acoes">${selo}${botao("Enviar PDF novo")}
+  const acoes = `<div class="cr-serasa-acoes">${botao("Enviar PDF novo")}
     ${x.pode_excluir ? `<button type="button" class="btn perigo" data-excluir-serasa="${x.id}">${icone("lixeira")}Excluir</button>` : ""}</div>`;
-  const sub = `Consulta emitida pelo Serasa em <b>${fmt.dataHora(x.emitido_em)}</b> · enviada ao painel em ${fmt.dataHora(x.enviado_em)} por ${esc(x.enviado_por)}`;
-  card.innerHTML = cabSerasa(sub, acoes) + corpoSerasa(x) + anterioresSerasa(s.anteriores) + arquivo;
+  const sub = `PDF enviado ao painel em ${fmt.dataHora(x.enviado_em)} por ${esc(x.enviado_por)}${x.do_cadastro ? " na capa de um cadastro novo" : ""}`;
+  card.innerHTML = cabSerasa(sub, acoes)
+    + consultaSerasa(x, { validade: s.validade_dias, dica: "Se puder, envie um PDF novo do Serasa." })
+    + corpoSerasa(x) + anterioresSerasa(s.anteriores) + arquivo;
 }
 
 async function enviarSerasa(arquivo, confirmar = false) {
@@ -814,7 +1023,7 @@ async function excluirSerasa(id, botao) {
   const cliente = estado.serasa?.cliente;
   botao.disabled = true;
   try {
-    const r = await api("/api/credito/serasa/excluir", { json: { id } });
+    const r = await api("/api/credito/serasa/excluir", { json: { id, cliente: estado.serasa?.cliente } });
     estado.serasa = { ...r, cliente };
     desenharSerasa();
     toast("Dados do Serasa excluídos.");
@@ -1070,19 +1279,98 @@ function itemReanalise(x) {
   </li>`;
 }
 
+// ---------- a capa de análise de crédito (bi/capa_credito.py; o formulário fica em capacredito.js) ----------
+// A situação no ERP: na página do cliente, contra o cadastro dele; na lista das capas, a reanálise pelo cliente dela e o
+// cadastro novo pelo CNPJ (também quando o cliente ainda não entrou no ERP, ou o ERP ainda não manda o CNPJ).
+function situacaoCapa(x) {
+  const e = x.erp;
+  if (!e) return "";
+  const cliente = () => `<a href="#/credito?c=${e.id}">${esc(e.nome)}</a> (código ${e.id})`;
+  let classe = "", ic = "info", texto;
+  if (e.situacao === "aplicado") {
+    [classe, ic] = ["bom", "certo"];
+    texto = `No ERP: ${cliente()}, já com o limite e o prazo concedidos.`;
+  } else if (e.situacao === "diferente") {
+    [classe, ic] = ["ruim", "alerta"];
+    texto = `No ERP: ${cliente()}, com <b>${fmt.moeda2(e.limite)} · ${esc(e.prazo || "sem prazo")}</b>, diferente do concedido.`;
+  } else if (e.situacao === "fora_do_erp") {
+    ic = "relogio";
+    texto = "Ainda não está no ERP. Quando o cliente for cadastrado lá, a capa e o Serasa aparecem na página de Crédito dele.";
+  } else {
+    texto = "O ERP ainda não manda o CNPJ dos clientes: a ligação com o cadastro aparece depois da próxima atualização do computador da empresa.";
+  }
+  if (e.outros?.length) texto += ` Há mais ${e.outros.length === 1 ? "um código" : `${e.outros.length} códigos`} com este CNPJ (${e.outros.join(", ")}).`;
+  return `<p class="cr-erp ${classe}">${icone(ic)}<span>${texto}</span></p>`;
+}
+
+// Na página da capa, Editar e Excluir são botões dela; na página do cliente (excluir: false), Editar leva à página da
+// capa (#/credito-capa?e=…).
+export function itemCapa(x, { excluir = true } = {}) {
+  const i = x.indicacao;
+  const indicado = i.sem_prazo ? "sem prazo (venda à vista)"
+    : `de ${fmt.moeda(i.limite_sugerido)} em ${esc(i.prazo_sugerido)} até ${fmt.moeda(i.limite_maximo)} em ${esc(i.prazo_maximo)}${i.diretoria ? " (acima disso, negociação com a diretoria)" : ""}`;
+  const avisos = [x.acima_do_maximo && "limite acima do máximo indicado", !x.prazo_dentro && "prazo além do indicado"].filter(Boolean);
+  // à vista ou 01 dia, acima do máximo: o servidor não avisa (venda antecipada, qualquer limite vale); a capa diz o porquê
+  const livre = x.antecipada && !i.diretoria && x.limite_concedido > i.limite_maximo + 0.005;
+  const capa = x.respostas.map((r) => `<li><span>${esc(r.eixo)}</span><b>${esc(r.rotulo || "—")}</b><em>${r.pontos ?? "—"} de ${r.peso}</em>${r.fonte ? `<small>${esc(r.fonte)}</small>` : ""}</li>`).join("");
+  return `
+  <li class="cr-hist-item">
+    <div class="cr-hist-cab">
+      <span class="cr-hist-quando"><b>${fmt.dataHora(x.feita_em)}</b> · ${esc(x.feita_por)}${x.editada_em
+        ? ` <small class="cc-editada">· editada em ${fmt.dataHora(x.editada_em)} por ${esc(x.editada_por)}</small>` : ""}</span>
+      <span class="cr-hist-tipo">Capa de análise · ${x.tipo === "reanalise" ? "reanálise" : "cadastro novo"}</span>
+      <span class="status neutro">${icone("caderneta")}${x.pontos} pontos · ${esc(x.faixa_rotulo)}</span>
+      ${x.bloqueio ? `<span class="status ruim" title="Registrada pelo administrador dentro do prazo mínimo: ${esc(x.bloqueio)}">${icone("cadeado")}passou do bloqueio</span>` : ""}
+      ${x.pode_editar ? (excluir ? `<button type="button" class="btn cr-hist-excluir" data-editar="${x.id}"
+        aria-label="Editar a capa de ${esc(x.cliente)}">${icone("lapis")}Editar</button>`
+        : `<a class="btn cr-hist-excluir" href="#/credito-capa?e=${x.id}" aria-label="Editar a capa de ${esc(x.cliente)}">${icone("lapis")}Editar</a>`) : ""}
+      ${excluir && x.pode_excluir ? `<button type="button" class="btn perigo cr-hist-excluir" data-excluir="${x.id}"
+        aria-label="Excluir a capa de ${esc(x.cliente)}">${icone("lixeira")}Excluir</button>` : ""}
+    </div>
+    <p class="cr-hist-valores"><span><b>${esc(x.cliente)}</b>${x.id_cliente ? ` · código ${x.id_cliente}` : ""} · CNPJ ${esc(x.cnpj)}</span>
+      <span>${x.limite_antes != null ? `Limite ${fmt.moeda2(x.limite_antes)} → ` : "Concedido "}<b>${fmt.moeda2(x.limite_concedido)}</b> · ${x.prazo_antes && x.prazo_antes !== x.prazo_concedido ? `${esc(x.prazo_antes)} → ` : ""}<b>${esc(x.prazo_concedido)}</b>${avisos.length ? ` <span class="cr-v-ruim">(${avisos.join("; ")})</span>` : ""}${livre ? ` <span class="cr-v-bom">(venda antecipada: qualquer limite vale)</span>` : ""}</span>
+      <small>porte ${esc(x.porte_nome)} · vendedor ${esc(x.vendedor)} · indicado ${indicado}</small></p>
+    ${situacaoCapa(x)}
+    <p class="cr-hist-just">${esc(x.justificativa)}</p>
+    ${x.observacoes ? `<p class="cr-hist-just cc-obs"><b>Observações:</b> ${esc(x.observacoes)}</p>` : ""}
+    <details class="cr-hist-numeros"><summary>Ver a capa</summary><ul class="cc-capa-lista">${capa}</ul>
+      ${serasaDaCapa(x.serasa)}</details>
+  </li>`;
+}
+
+// O Serasa da capa registrada: a consulta em destaque, o histórico de pagamento e as anotações negativas, como na
+// página do cliente. Só para ver: os pontos da capa são os dos itens acima.
+function serasaDaCapa(s) {
+  if (!s?.faixas) return "";
+  return `
+    <div class="cc-capa-serasa">
+      <h4>${icone("arquivo")}Dados do Serasa desta capa <small>só para consulta: não mudam os pontos</small></h4>
+      ${consultaSerasa(s, { naCapa: true })}
+      ${corpoSerasa(s, { topo: false })}
+    </div>`;
+}
+
 function desenharHistorico() {
   const card = document.getElementById("cr-reanalises"), r = estado.reanalises;
   if (!card || !r || estado.clientes.length !== 1 || r.cliente !== estado.clientes[0].id) return;
-  const lista = r.reanalises || [];
+  const lista = r.reanalises || [], capas = r.capas || [];
   let corpo;
   if (r.erro) corpo = `<div class="aviso">${icone("alerta")}<span>Não foi possível ler as reanálises: ${esc(r.erro)}</span></div>`;
   else if (!r.ativo) corpo = `<div class="aviso">${icone("info")}<span>${esc(r.aviso)}</span></div>`;
-  else if (!lista.length) corpo = `<p class="cr-hist-vazio">Nenhuma reanálise registrada para este cliente. Analise um limite e registre a decisão logo abaixo do parecer.</p>`;
-  else corpo = avisoBloqueio(r.bloqueio) + situacaoErp(lista[0]) + `<ol class="cr-hist">${lista.map(itemReanalise).join("")}</ol>`;
-  const sub = lista.length ? `${lista.length} registrada${lista.length === 1 ? "" : "s"}, da mais nova para a mais antiga`
+  else if (!lista.length && !capas.length) corpo = `<p class="cr-hist-vazio">Nenhuma reanálise registrada para este cliente. Analise um limite e registre a decisão logo abaixo do parecer, ou faça a capa de análise de crédito.</p>`;
+  else {
+    // as reanálises pelo parecer e as capas juntas, da mais nova para a mais antiga (excluir uma capa é na página dela)
+    const todas = [...lista.map((x) => [x.feita_em, itemReanalise(x)]), ...capas.map((x) => [x.feita_em, itemCapa(x, { excluir: false })])]
+      .sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+    corpo = avisoBloqueio(r.bloqueio) + (lista.length ? situacaoErp(lista[0]) : "") + `<ol class="cr-hist">${todas.map((x) => x[1]).join("")}</ol>`;
+  }
+  const partes = [lista.length && `${lista.length} reanálise${lista.length === 1 ? "" : "s"} pelo parecer`,
+    capas.length && `${capas.length === 1 ? "uma capa" : `${capas.length} capas`} de análise de crédito`].filter(Boolean);
+  const sub = partes.length ? `${partes.join(" e ")}, da mais nova para a mais antiga`
     : "o limite e o prazo liberados em cada reanálise, com a justificativa";
   card.innerHTML = `
-    <div class="cartao-cab"><div><h3>${icone("caderneta")}Reanálises deste cliente</h3><p class="sub">${sub}</p></div></div>
+    <div class="cartao-cab"><div><h3>${icone("caderneta")}Reanálises deste cliente</h3><p class="sub">${sub}</p></div>
+      ${r.ativo ? `<a class="btn cr-novo" href="#/credito-capa?c=${r.cliente}" title="A capa de análise de crédito deste cliente, como reanálise">${icone("caderneta")}<span>Fazer a capa de análise</span></a>` : ""}</div>
     ${corpo}`;
 }
 
@@ -1116,12 +1404,13 @@ function desenharRegistro() {
 }
 
 // ---------- prazo mínimo entre reanálises (a regra é do servidor: Reanalises._bloqueio) ----------
-const textoBloqueio = (b) => `aumento só a partir de ${fmt.data(b.aumento_a_partir_de)} (prazo mínimo de ${b.dias} dias desde a reanálise de ${fmt.data(b.ultima_em)})`;
+const desdeBloqueio = (b) => (b.origem === "capa" ? "a capa de análise de crédito" : "a reanálise");
+const textoBloqueio = (b) => `aumento só a partir de ${fmt.data(b.aumento_a_partir_de)} (prazo mínimo de ${b.dias} dias desde ${desdeBloqueio(b)} de ${fmt.data(b.ultima_em)})`;
 
 function avisoBloqueio(b) {
   if (!b) return "";
   return `<p class="cr-bloqueio">${icone("cadeado")}<span><b>Próximo aumento de limite a partir de ${fmt.data(b.aumento_a_partir_de)}</b>:
-    prazo mínimo de ${b.dias} dias desde a reanálise de ${fmt.data(b.ultima_em)}. Redução, corte e manter o limite podem ser registrados.</span></p>`;
+    prazo mínimo de ${b.dias} dias desde ${desdeBloqueio(b)} de ${fmt.data(b.ultima_em)}. Redução, corte e manter o limite podem ser registrados.</span></p>`;
 }
 
 // Só aumento esbarra no prazo: quem não é administrador não registra; o administrador marca "Registrar mesmo assim".
@@ -1214,7 +1503,8 @@ function comoParecer(r) {
   return `
           <li><b>Parecer de um limite novo</b> (com um cliente escolhido): o limite total que o cliente vai ter, contra
             o histórico inteiro dele (qualquer vendedor, sem os filtros de mês, ano e vendedor) nos últimos 12 meses até o
-            dia da extração. É uma regra fixa, sem IA. <b>Não indicado</b>: título em aberto vencido há mais de
+            dia da extração. É uma regra fixa, sem IA, que conta por título, pelo vencimento da última parcela (a tabela
+            e os cartões contam por parcela). <b>Não indicado</b>: título em aberto vencido há mais de
             ${r.tolerancia} dias, pontualidade abaixo de ${pct(r.pontual_min)} ou limite pedido acima de ${r.folga_max}× o
             maior saldo em aberto. <b>Indicado com ressalvas</b>: vencido há até ${r.tolerancia} dias; pontualidade abaixo
             de ${pct(r.pontual_ok)} ou menos de ${r.min_quitados} títulos quitados; cliente há menos de ${r.meses_cliente}
@@ -1222,7 +1512,7 @@ function comoParecer(r) {
             para cima em ${fmt.moeda(r.arredondar)}); já deve mais que o limite pedido; ou
             nenhuma compra há mais de ${r.dias_sem_compra} dias. Senão, <b>Indicado</b>. Um limite igual ou menor que o de
             hoje não conta como aumento. <b>Maior saldo em aberto</b>: o máximo que o cliente deveu ao mesmo tempo nos 12
-            meses, pelo valor dos títulos (sem descontar as parcelas: não temos a data de cada uma). <b>Limite
+            meses, pelo valor dos títulos (sem descontar as parcelas já pagas). <b>Limite
             sugerido</b>: o que o histórico sustenta (${r.folga_ok}× esse saldo, arredondado); não aparece
             com inadimplência nem com pontualidade abaixo de ${pct(r.pontual_min)}.</li>`;
 }
@@ -1241,11 +1531,20 @@ function comoCalcula(d, i) {
             cancelados, desde o primeiro. Mês e ano filtram pela <b>data de emissão</b>; mês sem ano vale para aquele mês em
             todos os anos. O vendedor é o <b>vendedor do título</b>, não o da carteira do cliente.</li>
           <li><b>Compras:</b> valor total e quantidade de títulos; ticket médio = valor ÷ quantidade.</li>
-          <li><b>Pontualidade:</b> títulos quitados até 7 dias depois do vencimento ÷ títulos quitados. No Power BI o
-            cartão mostrava só 0 ou 1; aqui sai em %.</li>
-          <li><b>Inadimplência:</b> soma dos títulos em aberto vencidos há mais de 7 dias, pelo valor do título.</li>
-          <li><b>Valor já pago:</b> nos boletos divididos (7, 14, 21 dias…), o valor das parcelas já quitadas mais o que
-            entrou numa parcela paga em parte. Juros e abatimento não contam. O vencimento do título é o da última parcela.</li>
+          ${d.por_parcela === false
+            ? `<li><b>Por título, por enquanto:</b> as parcelas uma a uma ainda não chegaram do computador da empresa. Até
+              lá, o atraso, a pontualidade e a inadimplência contam por título, pelo vencimento da última parcela.</li>`
+            : `<li><b>Parcela a parcela:</b> nos boletos divididos (7, 14, 21 dias…), cada parcela conta pelo próprio
+              vencimento, como na página Inadimplência. Num boleto de 3 parcelas com a 1ª vencida há 8 dias e a última
+              ainda a vencer, a 1ª já é inadimplente: não espera a última vencer.</li>`}
+          <li><b>Pontualidade:</b> ${d.por_parcela === false ? "títulos quitados" : "parcelas quitadas"} até 7 dias depois do
+            vencimento ÷ ${d.por_parcela === false ? "títulos quitados" : "parcelas quitadas"}. No Power BI o cartão mostrava
+            só 0 ou 1 (e contava o título inteiro); aqui sai em %.</li>
+          <li><b>Inadimplência:</b> o que falta pagar ${d.por_parcela === false ? "dos títulos em aberto vencidos" : "das parcelas em aberto vencidas"}
+            há mais de 7 dias (a mesma conta da página Inadimplência). O parecer de um limite novo continua por título:
+            lá, o boleto só conta quando a última parcela passa dos 7 dias, e pelo valor cheio.</li>
+          <li><b>Valor já pago:</b> na parcela quitada, o valor dela; na parcela paga em parte, o que entrou nela. O do
+            boleto é a soma das parcelas. Juros e abatimento não contam.</li>
           <li><b>Limite já utilizado:</b> tudo o que o cliente ainda tem em aberto: <b>todos</b> os títulos em aberto dele,
             de qualquer emissão e vendedor, menos as parcelas já pagas. Não depende do mês, do ano nem do vendedor.</li>
           <li><b>Limite restante:</b> limite do cadastro − limite já utilizado (no Power BI, com mês e ano escolhidos, só os
@@ -1273,14 +1572,30 @@ function comoCalcula(d, i) {
             valor). O PDF não fica guardado. A idade conta da data em que o Serasa emitiu o relatório: passando de
             ${d.regras ? `${d.regras.serasa_validade_dias} dias` : "a validade definida em Configurar"}, aparece como
             desatualizado. Os dados ficam só no site e entram no retrato das próximas reanálises do cliente.</li>
+          <li><b>Rentabilidade</b> (com cliente escolhido): as mesmas contas do indicador da página CRM. Lucro bruto =
+            faturamento − custo industrial × volume, por produto e mês, das vendas faturadas ao cliente, de qualquer
+            vendedor, do primeiro mês da rentabilidade do CRM até o último mês com custo (os custos ficam em CRM ›
+            Configurar). Não muda com os filtros de mês, ano e vendedor. Margem bruta = lucro bruto ÷ faturamento dos
+            produtos com custo; o produto sem custo aparece no faturamento, mas fica fora do lucro e da margem.
+            <b>Faixa no CRM:</b> os clientes do CRM (os ativos da carteira das equipes do CRM, com a primeira compra há
+            mais de um mês) divididos em 5 faixas iguais pelo lucro bruto; a 1ª é a dos 20% de maior lucro, e cada faixa
+            dá os pontos da rentabilidade na nota do CRM. Quem está fora do CRM tem o lucro, mas não tem faixa. Com
+            vários clientes, os valores somam. A rentabilidade não muda o parecer do limite novo.</li>
           <li><b>Cores:</b> verde é o que está bom e vermelho o que está ruim, pelo que cada número é comparado:
             pontualidade com ${fmt.pct(d.regra_parecer?.pontual_ok ?? 0.9, 0)}, inadimplência com zero, o que está em
-            aberto com o limite, o atraso com ${TOLERANCIA} dias, a idade do Serasa com a validade. O que bate exato
-            fica verde; o que não tem com o que comparar (compras, ticket, limite, score) fica cinza.</li>
-          <li><b>Dias de atraso:</b> quitado = quitação − vencimento; em aberto = ${fmt.data(d.hoje)} (o dia da extração dos
-            dados) − vencimento. Negativo = antes do vencimento.</li>
-          <li><b>Tabela:</b> clique no nome de uma coluna para ordenar; de novo, para inverter. A ordem vale para todos os
-            títulos do filtro, não só para os que aparecem.</li>
+            aberto com o limite, o atraso com ${TOLERANCIA} dias, a idade do Serasa com a validade, o lucro bruto e a
+            margem com zero (negativo: vendeu abaixo do custo). O que bate exato fica verde; o que não tem com o que
+            comparar (compras, ticket, limite, score, o lucro positivo) fica cinza.</li>
+          <li><b>Dias de atraso${d.por_parcela === false ? "" : " (de cada parcela)"}:</b> quitado = quitação − vencimento;
+            em aberto = ${fmt.data(d.hoje)} (o dia da extração dos dados) − vencimento. Negativo = antes do vencimento.</li>
+          <li><b>Tabela:</b> ${d.por_parcela === false ? "um título por linha." : `uma linha por parcela. O boleto de várias
+            parcelas aparece agrupado: a linha do boleto, com a nota, o prazo, o valor total e o já pago, e as parcelas logo
+            abaixo, ligadas pelo fio laranja.`} Clique no nome de uma coluna para ordenar; de novo, para inverter. As
+            colunas clicadas antes continuam valendo para desempatar (até 3: o número ao lado da seta diz a vez de cada
+            uma). A ordem vale para todos os títulos do filtro, não só para os que aparecem.${d.por_parcela === false ? "" : `
+            Valor e valor já pago ordenam pelo boleto inteiro; vencimento, quitação, atraso e situação ordenam pelas
+            parcelas, e o boleto vem inteiro onde cai a primeira parcela dele (pelo atraso, do maior para o menor, primeiro
+            o boleto da parcela mais atrasada). Aparecem até 500 boletos.`}</li>
         </ol>
       </div>
     </details>

@@ -1,6 +1,39 @@
 """Regras de negócio editáveis na página Metas › Configurar (gravadas na tabela regras do banco).
 
-Os valores padrão reproduzem as fórmulas DAX do Power BI, para os números baterem com ele até alguém mudar.
+O que se edita:
+- produtos: o grupo de cada um (mussarela, outras linhas ou "não conta", que no código é o grupo "fora") e, só para
+  os de outras linhas, a categoria;
+- categorias: a lista das categorias das outras linhas;
+- vendedores: a equipe de cada um (ES, BA, Edir ou oculto);
+- devoluções: os motivos que descontam do faturamento e se a devolução cancelada é ignorada (não desconta);
+- produtos equivalentes: o produto que conta como outro;
+- calendário: o peso do sábado no ES e na BA e os feriados extras (data, região, peso e descrição);
+- cada gravação é uma versão nova, com quem salvou, e vale a mais recente. Sem nenhuma gravação, valem os padrões
+  abaixo.
+
+Padrões:
+- os valores padrão reproduzem as fórmulas DAX do Power BI, para os números baterem com ele até alguém mudar;
+- mussarela: 8 produtos (a lista _MUSSARELA_PBI);
+- outras linhas com categoria: Bebida Láctea (12 produtos), Manteiga (4), Queijo Coalho (2), Queijo Parmesão (2),
+  Queijo Prato (1), Requeijão Cremoso (2) e Requeijão Bisnaga (1), nas listas de _CATEGORIAS_PBI. Nenhum produto vem
+  como "não conta";
+- vendedores: 11 na equipe BA, 15 na ES, 1 na Edir e 1 oculto (a lista _VENDEDORES_PBI);
+- devoluções: descontam 7 motivos (os de código 1, 2, 5, 6, 7, 8 e 9 no cadastro do ERP; o nome de cada um aparece
+  na página), e a devolução cancelada é ignorada: não desconta, mesmo com motivo marcado;
+- produto equivalente: um só. O produto de código 3643 conta como o de código 11469, que está na categoria Bebida
+  Láctea;
+- calendário: sábado com peso 0 no ES e na BA (não conta como dia útil) e nenhum feriado extra.
+
+Regras fixas:
+- produto que ninguém configurou: outras linhas, sem categoria. A categoria só vale para produto de outras linhas;
+- vendedor que ninguém configurou: a equipe sai do supervisor dele no ERP (supervisor de código 7 = BA; de código 3 =
+  ES). Com outro supervisor, ou sem supervisor, cai na ES;
+- a equivalência anda um passo só: se A conta como B e B conta como C, a venda de A fica em B;
+- abas da página Metas, com a equipe e o calendário de cada uma: Metas ES (equipe ES, calendário do ES), Metas BA
+  (BA, da BA), Metas Edir (Edir, da BA), Outras Linhas ES (ES, do ES), Produtos BA (BA e Edir, da BA) e Produtos ES
+  (ES, do ES). Quem está como oculto não aparece em aba nenhuma;
+- limites aceitos ao salvar: peso do sábado e dos extras de 0 a 1 (0 e 1 valem); região do extra ES, BA ou as duas;
+  categoria não pode repetir, e a categoria de um produto tem de estar na lista.
 """
 from __future__ import annotations
 

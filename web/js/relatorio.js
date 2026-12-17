@@ -76,7 +76,7 @@ function linhasDoRelatorio(d) {
 }
 
 export function relatorioVendedores(d, i) {
-  const colunas = [...d.linhas].sort((a, b) => a.nome_planilha.localeCompare(b.nome_planilha, "pt-BR"));
+  const colunas = [...d.linhas].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const total = {
     faturamento: d.indicadores.faturamento, mussarela: d.indicadores.mussarela, outras: d.indicadores.outras,
     clientes: d.indicadores.clientes, venda_media: d.indicadores.venda_media, categorias: d.categorias.total,
@@ -91,7 +91,7 @@ export function relatorioVendedores(d, i) {
   const linhas = linhasDoRelatorio(d);
   const tabela = `
     <table class="relatorio-tabela">
-      <thead><tr><th></th>${colunas.map((c) => `<th data-vendedor="${c.id}" title="Filtrar por ${esc(c.nome)}">${esc(c.nome_planilha)}</th>`).join("")}<th class="total">Total</th></tr></thead>
+      <thead><tr><th></th>${colunas.map((c) => `<th data-vendedor="${c.id}" title="Filtrar por ${esc(c.nome)}">${esc(c.nome)}</th>`).join("")}<th class="total">Total</th></tr></thead>
       <tbody>${linhas.map((r) => `<tr class="${r.estilo}">
         <td class="rotulo">${esc(r.rotulo)}</td>${colunas.map((c) => `<td>${celula(r, c)}</td>`).join("")}<td class="total">${celula(r, total)}</td>
       </tr>`).join("")}</tbody>
@@ -113,7 +113,7 @@ function tabelaDentroDaMeta(colunas) {
       <tbody>${colunas.map((c) => {
         const falta = c.outras.meta - c.outras.realizado;
         const dentro = ["batida", "no_ritmo"].includes(c.outras.status);
-        return `<tr><td class="rotulo">${esc(c.nome_planilha)}</td><td>${FORMATOS.moeda(falta)}</td>
+        return `<tr><td class="rotulo">${esc(c.nome)}</td><td>${FORMATOS.moeda(falta)}</td>
           <td class="msg">${dentro ? `<span class="parabens">${icone("estrela")}Parabéns, dentro da meta!</span>` : ""}</td></tr>`;
       }).join("")}</tbody>
     </table>`;
@@ -121,7 +121,7 @@ function tabelaDentroDaMeta(colunas) {
 
 // ---------- Produtos BA e Produtos ES (Meta e Realizado por vendedor) ----------
 export function relatorioProdutos(d, i) {
-  const cols = d.colunas.map((c) => ({ ...c, rotulo: c.nome_erp || c.nome }));
+  const cols = d.colunas.map((c) => ({ ...c, rotulo: c.nome }));
   const comTotal = cols.length > 1;
   const produtos = [...d.produtos].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
   const par = (c, cls = "") => {

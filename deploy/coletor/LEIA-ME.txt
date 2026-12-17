@@ -1,0 +1,43 @@
+COLETOR DO BI MAIS VIDA
+=======================
+
+O que é
+  Um contêiner (bi_coletor) que, nos horários marcados, conecta no Firebird do ERP, faz os SELECT que o BI usa e manda o
+  resultado para https://bi.maisvida.cloud. É o mesmo esquema de um .bat que lê o banco e joga para outro sistema.
+  A cada 20 segundos ele também manda ao site um sinal pequeno (se está ligado, a que horas lê de novo, como foram as
+  últimas leituras). O site mostra isso na página Sincronização.
+
+Leitura a pedido
+  Na página Sincronização do site, um administrador do BI pode pedir uma leitura fora do horário ("Sincronizar agora").
+  O coletor fica sabendo pela resposta do sinal e faz a mesma leitura de sempre (os mesmos SELECT). Ele só atende se a
+  última leitura terminou há pelo menos 15 minutos (intervalo_pedido_min em [coletor] no config.ini; 0 tira a regra).
+  É a única coisa que o site consegue pedir: ele não manda comando nem consulta.
+
+O que ele NÃO faz
+  - Não grava nada no banco: a conexão é aberta em modo somente leitura (o próprio Firebird recusa gravar nela, mesmo
+    com o SYSDBA) e o programa só manda SELECT; qualquer outro comando ele recusa antes de chegar ao banco.
+  - Não abre o arquivo do banco pela pasta compartilhada: conecta no Firebird do servidor, pela porta 3050.
+  - Não abre porta nenhuma: só faz conexões de saída (o Firebird, na rede, e o site, por HTTPS).
+  - Não fica conectado ao banco: conecta, lê (uns 6 minutos) e desconecta, nos horários marcados e quando pedem pelo
+    site.
+  - Não mexe nos outros contêineres da máquina: rede, pasta e nome próprios.
+
+Para atualizar o ERP (parar as conexões com o banco)
+  docker stop bi_coletor       encerra na hora, mesmo no meio de uma leitura (o Firebird desfaz a transação)
+  docker start bi_coletor      religa
+  Se esquecer de parar, não tem problema: com o banco fora ele só anota no log e tenta de novo mais tarde, sozinho.
+  Se esquecer de religar, o site fica com os números da última leitura até alguém rodar o docker start.
+
+Dia a dia
+  docker ps --filter name=bi_coletor                              está no ar?
+  docker logs --tail 50 bi_coletor                                o que fez por último
+  docker compose run --rm coletor python coletor.py --testar      confere banco, permissões e site (não envia nada)
+  docker exec bi_coletor python coletor.py --agora                lê o ERP e envia agora, fora do horário
+  Os horários ficam em [coletor] no config.ini. Mudou, vale na leitura seguinte, sem reiniciar.
+
+Arquivos desta pasta
+  config.ini        endereço do banco, usuário de leitura, chave de envio e horários. TEM SENHAS: só o coletor lê.
+  dados/            o resumo que vai para o site (cache.duckdb) e o estado do coletor. Não apagar.
+  logs/coletor.log  o registro de cada leitura e de cada envio (5 arquivos de 5 MB).
+
+Instalar e atualizar: docs/publicacao_vps.md do projeto, seção "Coletor".

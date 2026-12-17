@@ -1,51 +1,193 @@
-"""Sugestão de Metas (página Sugestão de Metas): a meta do mês seguinte de cada vendedor, por produto, como nas páginas
-"Sugestão de Meta BA", "Sugestão de Meta ES" e "Duplicata de Sugestão de Meta BA" do Power BI.
+"""Sugestão de Metas (página Sugestão de Metas): a meta do mês seguinte de cada vendedor, por produto.
 
-A conta, por linha (BA: vendedor × área × produto; ES: vendedor × produto, como no Power BI):
-- volume do mês base = vendas válidas − devoluções que descontam (regras de Metas: motivos, canceladas e equivalências),
-  dos clientes que estão HOJE na carteira do vendedor: o cliente repassado leva o histórico para o vendedor novo, como
-  nas Projeções; a área é a área atual do cliente. Venda a funcionário, fornecedor ou produtor fica fora (não tem
-  carteira), e os produtos marcados como "não conta" também;
-- por faturamento = volume do mês base ÷ faturamentos do mês base (BA: os da área; ES: os dias úteis do ES);
-- sazonalidade = (volume do mês da meta no ano passado ÷ faturamentos dele) ÷ (volume do mês base no ano passado ÷
-  faturamentos dele). Sem venda (ou ≤ 0) = 1; teto de +20%; abaixo de 1 fica (reduz a meta);
-- crescimento proposto = 1 + 12% − (acumulado do ano até o mês base ÷ mesmo período do ano passado − 1), entre 0% e
-  +20%. Sem venda no acumulado do ano passado = 0%;
-- meta (volume) = por faturamento × sazonalidade × faturamentos do mês da meta × crescimento proposto;
-- faixa (decisão de 03/11/2026, pelo teste contra o realizado de ago–out/26: erro por item de 32% para 26%): a meta de
-  volume da conta fica entre um piso e um teto. Referências, as duas × os faturamentos do mês da meta: a média do ritmo
-  (volume ÷ faturamentos) dos 3 meses até o mês base (recente) e a dos 3 meses em volta do mês da meta no ano passado
-  (o mês base, o da meta e o seguinte; sem venda neles, não conta). Piso = menor referência × (1 − folga, 0%); teto =
-  maior × (1 + 20%). Abaixo do piso sobe até ele, acima do teto desce até ele, dentro a conta fica. Os números e o
-  liga/desliga ficam em Configurar;
-- preço médio = faturamento bruto do mês base ÷ volume vendido nele, sem descontar devoluções (decisão de 27/10/2026;
-  o Power BI usava o líquido de todas as devoluções e dos brindes);
-- meta (R$) = meta (volume) × preço médio. O total de um vendedor é a soma das linhas, e "todos" é a soma dos vendedores.
+Meses da conta: o mês da meta é o escolhido na página e o mês base é o anterior a ele. Sem escolher, o mês da meta é o
+mês dos dados (o do último dia com venda) e o mês base é o anterior, já fechado. Dá para escolher do 14º mês do
+histórico (o mês base precisa do mesmo mês do ano anterior nos dados) até o mês seguinte ao dos dados.
 
-Faturamentos do BA: cada dia de atendimento da área (Gestão › Configurar) é faturado no dia útil seguinte do calendário do
-BA (sexta e sábado → segunda; feriado empurra para o próximo; atendimento em feriado conta, como nas vendas de set/26),
-e conta quantos caem no mês. Algumas áreas faturam mais tarde (Eunápolis: atendida na segunda, faturada na quarta): o
-prazo, em dias úteis, é por área. Bate com a planilha "Quantidades Faturamentos.xlsx" do Power BI em 120 de 140
-células; o resto eram ajustes à mão dela, que as vendas mostraram errados em parte. As áreas quinzenais têm número
-fixo e qualquer área pode ser ajustada num mês (regras da página, tabela regras com nome "sugestao"). Área sem dia (e
-sem número fixo) fica fora, como no Power BI (que deixava fora as áreas ausentes da planilha), e a página avisa quanto
-ficou fora.
+Linha da conta: a conta é feita linha a linha e depois somada. No BA (equipes BA e Edir), a linha é vendedor × área ×
+produto; no ES, vendedor × produto, com as áreas juntas.
 
-Vendedores: os do estado (grupos das Configurações das metas; o BA inclui o Edir) que têm meta (na METAS.xlsx ou
-aprovada no painel) no mês da meta ou nos dois anteriores e clientes na carteira, como as listas fixas de nomes das
-páginas do Power BI (sem isso, as contas internas ainda não configuradas, que caem no ES, entravam).
+Quem entra (carteira de hoje): as vendas e devoluções dos clientes que estão hoje no cadastro com o vendedor (também
+os inativos e os de pedido bloqueado), com o histórico inteiro deles: o cliente repassado leva o histórico para o
+vendedor novo e deixa de contar para o antigo. A área é a área atual do cliente. Ficam fora: cliente sem vendedor no
+cadastro; venda a funcionário, fornecedor ou produtor (não tem carteira); produtos marcados como "não conta" nas
+Configurações das metas. Os produtos equivalentes de lá contam como um só.
 
-Aprovação de metas (Configurar, só administrador; bi/aprovacao.py): a meta de cada vendedor como a sugestão gerou,
-para aprovar com o total, a mussarela (ES) e os clientes editáveis. Os clientes vêm preenchidos com os ativos da carteira
-no dia 1º do mês da meta, o número que a META CLIENTE da planilha acompanha.
+Vendedores da página: os do estado (grupos das Configurações das metas; o BA inclui o Edir) que têm meta lançada (na
+METAS.xlsx ou aprovada no painel) no mês da meta ou nos dois anteriores e pelo menos um cliente na carteira, dentro do
+acesso de quem vê. "Todos" é a soma desses vendedores, não a do estado inteiro. A meta lançada é exigida porque as
+contas internas ainda não configuradas caem no grupo ES e entrariam.
 
-Ajustes de volume (na própria página, só administrador; bi/ajustes.py): a meta de volume de uma linha da conta (BA:
-vendedor × área × produto; ES: vendedor × produto) trocada pelo número do administrador; a meta em R$ dela é o volume ×
-o preço médio. Tudo que soma as linhas (produtos, áreas, vendedores, resumo, aprovação, Assistente) usa o ajuste. No ES
-com filtro de área, a parte da área acompanha a faixa e o ajuste do vendedor × produto no mesmo %.
+Volume do mês base: é a coluna Volume base. Quantidade das vendas válidas da linha no mês base (nota não cancelada,
+pela data da nota) menos a quantidade das devoluções que descontam. Desconta a devolução de motivo marcado nas
+Configurações das metas; a devolução cancelada não desconta enquanto a opção de ignorar as canceladas estiver ligada
+lá (o padrão). A devolução conta no mês da data de entrada dela, não no mês da venda.
 
-O acumulado do ano vai até o mês base (no Power BI ia até o último mês fechado pela data de hoje, o mesmo resultado no
-uso normal; em janeiro o Power BI dava +20% para todos, porque o ano atual vinha vazio).
+Por faturamento: volume do mês base ÷ faturamentos do mês base. No BA são os faturamentos da área da linha (bloco
+"Faturamentos do BA"); no ES, os dias úteis do ES no mês (bloco "Dias úteis do ES").
+
+Sazonalidade: (volume do mês da meta no ano passado ÷ faturamentos dele) ÷ (volume do mês base no ano passado ÷
+faturamentos dele), com os volumes da mesma linha. Acima do teto (padrão +20%) fica no teto; abaixo de 1 fica como
+está e reduz a meta, sem piso. Vale 1 (não mexe na meta) quando a linha não vendeu, ou ficou zerada ou negativa, no
+mês base do ano passado; quando isso aconteceu no mês da meta do ano passado; ou quando falta a contagem de
+faturamentos de um dos dois meses. Na tela aparece como variação (+5% é o fator 1,05), e "calculada" é o valor antes
+do teto.
+
+Crescimento proposto: 1 + crescimento desejado no ano (padrão 12%, um por estado) − (acumulado do ano ÷ mesmo período
+do ano passado − 1). O acumulado (coluna Acumulado) é o volume líquido da linha de janeiro até o mês base sobre os
+mesmos meses do ano anterior. O resultado fica entre 0% (piso fixo no código) e o teto (padrão +20%). Com os padrões,
+quem cresceu 12% ou mais no acumulado fica com 0% e quem caiu 8% ou mais fica com +20%. Sem venda no acumulado do ano
+passado (ou zerado ou negativo): 0%. Exemplo: acumulado de +5% com 12% desejados dá +7%.
+
+Meta em volume: a conta é por faturamento × sazonalidade × faturamentos do mês da meta × crescimento proposto. Depois
+ela passa pela faixa (bloco "Faixa (piso e teto)") e, se o administrador ajustou a linha, vale o número dele (bloco
+"Ajustes de volume"). A coluna Variação é a meta em volume sobre o volume base.
+
+Efeito dos faturamentos: explica a meta alta sem crescimento. A conta multiplica o ritmo por faturamento pelos
+faturamentos do mês da meta. Quando o mês da meta tem mais faturamentos que o mês base, a meta sobe na mesma proporção
+antes de qualquer crescimento; quando tem menos, cai. Exemplo: 4 faturamentos no mês base e 5 no mês da meta dão +25%
+só por isso. É o cartão Faturamentos (BA) ou o "Efeito na meta" do cartão Dias úteis (ES); nas linhas somadas, é a
+média do efeito de cada linha (bloco "Linhas somadas (produto, vendedor, total)").
+
+Faixa (piso e teto): a meta em volume da conta fica entre um piso e um teto (decisão de 03/11/2026). São duas
+referências, as duas × os faturamentos do mês da meta: "recente" é a média do ritmo (volume ÷ faturamentos) dos 3
+meses até o mês base; "ano passado" é a média do ritmo dos 3 meses em volta do mês da meta no ano passado (o mês
+base, o da meta e o seguinte). Piso = a menor referência × (1 − folga do piso; padrão 0%). Teto = a maior referência ×
+(1 + teto da faixa; padrão 20%). Abaixo do piso a meta sobe até ele (↑ piso), acima do teto desce até ele (↓ teto),
+dentro a conta fica (—). Se os 3 meses do ano passado somam zero, essa referência não conta e piso e teto saem só da
+recente. Com a faixa desligada em Configurar, ou sem faturamento no mês da meta, vale a conta.
+
+Médias da faixa: em cada média, o mês sem venda entra como zero (não é pulado), o mês com volume negativo conta como
+zero e só o mês sem contagem de faturamentos fica fora da média.
+
+Casos em que a linha fica sem meta ou com meta baixa: são quatro.
+- sem volume positivo no mês base (não vendeu, ou as devoluções que descontam igualaram ou passaram as vendas): a
+  linha não entra na sugestão e fica sem meta, mesmo tendo vendido no ano passado ou nos meses anteriores; a faixa não
+  cria piso para ela. No BA isso vale por área: o produto sem venda numa área no mês base fica sem meta nela;
+- produto que começou a vender no mês base: os dois meses anteriores entram como zero na média recente e, sem venda no
+  ano passado, só ela conta. A referência fica em 1/3 do ritmo do mês base e o teto, com os 20% do padrão, em cerca de
+  40% dele. Exemplo: 300 no mês base com 4 faturamentos e 5 no mês da meta: a conta dá 375 (300 ÷ 4 × 5), a referência
+  recente 125 (300 ÷ 4 ÷ 3 × 5) e o teto 150; a meta desce para 150 (↓ teto);
+- área do BA sem faturamento no mês base: a linha fica fora (bloco "Faturamentos do BA, áreas fora e ano passado").
+  Com faturamento no mês base e nenhum no mês da meta, a linha entra com meta zero;
+- queda na sazonalidade: reduz a meta sem piso próprio; só o piso da faixa segura.
+
+Preço médio e meta em R$: preço médio = faturamento bruto das vendas da linha no mês base ÷ quantidade vendida nele,
+sem descontar devoluções (decisão de 27/10/2026). Meta em R$ da linha = meta em volume × esse preço. O total de um
+vendedor é a soma das linhas dele, e "todos" é a soma dos vendedores.
+
+Base em R$: é a "Base de <mês> (mesma conta)" do cartão Meta sugerida, a "base" do rodapé da tabela e a coluna Base do
+Resumo. É o volume do mês base × o mesmo preço médio bruto, só das linhas que entraram na sugestão. Não é o
+faturamento do mês: as devoluções saem pelo preço médio das vendas, e ficam fora as linhas sem meta e as áreas sem
+faturamento. O crescimento do cartão Meta sugerida e do Resumo é a meta em R$ ÷ essa base − 1.
+
+Linhas somadas (produto, vendedor, total): valem para o produto de vários vendedores ou áreas, a área, o vendedor e o
+total.
+- volume base, meta em volume, base em R$ e meta em R$ são somas das linhas. Por isso a meta em R$ de uma linha somada
+  não é a meta em volume × o preço mostrado: o preço mostrado é o faturamento bruto somado ÷ a quantidade vendida
+  somada;
+- sazonalidade, crescimento proposto e efeito dos faturamentos são médias ponderadas das linhas: pelo volume base
+  quando é o mesmo produto, pela base em R$ quando junta produtos diferentes (área, vendedor, total);
+- o acumulado é a soma dos volumes do ano ÷ a soma dos do ano passado, só das linhas que entraram; na área, no
+  vendedor e no total, soma produtos de unidades diferentes;
+- a coluna Faixa mostra "faixa" quando alguma linha da soma subiu ao piso ou desceu ao teto, e a marca de ajuste diz
+  quantas linhas o administrador trocou;
+- nas linhas de área e no total a tela não mostra volume, variação nem preço.
+
+Faturamentos do BA: a contagem de uma área num mês vem, nesta ordem: do número ajustado à mão para aquele mês; senão,
+do número fixo da área (no padrão, as quinzenais Itamaraju, Teixeira, Itabatã e Posto da Mata, com 2 em todo mês);
+senão, da conta automática pelos dias de atendimento da área (Gestão › Configurar). Na conta automática, cada dia de
+atendimento é faturado depois do prazo da área, contado em dias úteis do calendário do BA (padrão 1 = o dia útil
+seguinte: sexta e sábado → segunda; feriado empurra para o próximo), e contam os faturamentos que caem no mês. O
+atendimento em feriado conta. No padrão, as duas áreas de Eunápolis têm prazo de 2 dias úteis. Dia útil aqui é o dia
+com expediente no calendário do BA das Configurações das metas: se o sábado valer algum expediente lá, sexta fatura
+no sábado, e o dia de meio expediente conta como um dia.
+
+Faturamentos do BA, áreas fora e ano passado: os meses do ano passado são contados com os dias de atendimento, os
+prazos e os números fixos de hoje (não com os da época), salvo ajuste à mão daquele mês. Fica fora da sugestão a área
+sem dia de atendimento, sem número fixo e sem ajuste no mês base; também o cliente do BA sem área no cadastro ("Sem
+área") e a área com ajuste zero no mês base. A página avisa quantas áreas, quantos clientes da carteira e quanto do
+mês base (em R$, na conta da base) ficaram fora. Na tabela Por área, a etiqueta ao lado do nome diz quando a contagem
+do mês base ou do mês da meta é "ajustado à mão" ou "número fixo".
+
+Dias úteis do ES: no ES os "faturamentos" são os dias úteis do ES no mês inteiro. Saem os domingos e os feriados do ES
+que o painel já conhece; os feriados locais e as exceções vêm das Configurações das metas, e o sábado e o dia de meio
+expediente contam pela fração configurada lá (sábado: padrão zero). O cartão Dias úteis mostra os do mês base e os do
+mês da meta.
+
+Mês base ainda aberto: pode acontecer quando se escolhe o mês seguinte ao dos dados, porque aí o mês base é o mês em
+andamento. O volume vai só até a data dos dados, mas é dividido pelos faturamentos do mês inteiro, e o acumulado do
+ano compara o mês parcial com o mês cheio do ano passado. Em geral a sugestão fica abaixo do que seria com o mês
+fechado, e a página avisa. Aprovar nessa hora guarda o número parcial.
+
+Ajustes de volume: na própria página, só o administrador (bi/ajustes.py). É a meta em volume de uma linha da conta
+(BA: vendedor × área × produto, na tabela Por área; ES: vendedor × produto, sem filtro de área) trocada pelo número do
+administrador, sem passar pela faixa. A meta em R$ dela é o volume ajustado × o preço médio da linha. Tudo que soma
+as linhas (produtos, áreas, vendedores, resumo, aprovação, Assistente) usa o ajuste. A "sugerida" que a tela mostra
+ao lado é a conta já dentro da faixa, e é para ela que a linha volta quando o ajuste é apagado. O ajuste só vale
+enquanto a linha existe: se ela sai da conta (cliente repassado, área sem faturamento, sem venda no mês base), o
+ajuste deixa de entrar e só o administrador vê o aviso.
+
+Filtro de área no ES: a conta do ES é do vendedor × produto inteiro. Com o filtro, a parte da área acompanha a faixa
+e o ajuste dele no mesmo %: parte = conta da área ÷ conta do vendedor × produto. Como cada área tem a sua
+sazonalidade e o seu crescimento, a soma das áreas pode não fechar com o número sem o filtro.
+
+Aprovação de metas: em Configurar › Aprovação de metas, só o administrador (bi/aprovacao.py). É a meta de cada
+vendedor como a sugestão gerou (com a faixa e os ajustes), por produto e com as áreas somadas, para aprovar com o
+total, a mussarela (ES) e os clientes editáveis. A aba mostra os vendedores do estado com meta recente; recolhidos, os
+do grupo sem meta recente que têm sugestão acima de zero; e os já aprovados que saíram da lista. Os clientes vêm
+preenchidos com os clientes ativos da carteira do vendedor no dia 1º do mês da meta, sem os de pedido bloqueado, pelo
+histórico da carteira (bi/carteira.py). Se o dia 1º ainda não chegou, vale a carteira da data dos dados. Se o
+histórico da carteira não cobre esse dia, vem a META CLIENTE da planilha do mês (e o campo fica vazio para quem não
+está nela).
+
+Resumo dos vendedores: todos os vendedores da página, sem os filtros de vendedor e área. Meta lançada é a soma das
+linhas de META FATURAMENTO do vendedor no mês da meta: a aprovada no painel, quando há, no lugar da planilha.
+"Lançada − sugerida" é ela menos a meta sugerida em R$.
+
+Gráfico Evolução: o volume (ou o faturamento) de cada mês do ano do mês base e do ano anterior, da carteira inteira
+dos vendedores escolhidos (e da área do filtro). Entram também as áreas sem faturamento e os produtos que ficaram sem
+meta, então o mês base do gráfico pode ser maior que o Volume base da tabela. Em Faturamento, é vendas − devoluções
+que descontam, em R$. A linha de sazonalidade do gráfico é de cada mês para o seguinte no ano anterior, por dia útil
+do estado e sem teto: não é a mesma conta da coluna Sazonalidade, que é por linha, por faturamento e com teto.
+
+O que é configurável: em Sugestão de Metas › Configurar (tabela regras com nome "sugestao"; padrões em padrao()), o
+crescimento desejado no ano, um para o ES e um para o BA (padrão 12%); o teto da sazonalidade (padrão +20%); o teto
+do crescimento proposto (padrão +20%); o teto da faixa (padrão 20%) e a folga do piso (padrão 0%), cada um de 0% a
+100%; a faixa ligada ou desligada (padrão ligada); as áreas com número fixo de faturamentos (de 1 a 31; padrão: as
+quinzenais, com 2); o prazo de faturamento de cada área (de 1 a 5 dias úteis; padrão 1, e 2 nas duas de Eunápolis); e
+o ajuste à mão dos faturamentos de uma área num mês (de 0 a 31). Valem assim que são salvos, só para a conta da
+sugestão.
+
+O que é fixo no código: o piso de 0% do crescimento proposto; a sazonalidade sem piso; as janelas de 3 meses da
+faixa; a regra dos vendedores (meta lançada no mês da meta ou nos dois anteriores); os 40 produtos de maior meta na
+resposta ao Assistente.
+
+O que vem de outras telas: de Metas › Configurar (Configurações das metas), os motivos de devolução que descontam, a
+opção de ignorar as devoluções canceladas, os produtos equivalentes, os produtos "não conta", o grupo de cada
+vendedor e, no calendário, os feriados locais, as exceções e o expediente do sábado (os feriados nacionais e
+estaduais já estão no painel); de Gestão › Configurar, os dias de atendimento das áreas.
+
+O que o Assistente recebe: a ferramenta sugestao_metas (para_ia) devolve os mesmos números da página. Sem vendedor,
+uma linha por vendedor do acesso (base_rs, meta_sugerida_rs, crescimento, meta_lancada, aprovada_no_painel) e a soma
+das metas sugeridas. Com vendedor, os números dele e os produtos (no BA, com as áreas somadas), só os 40 de maior
+meta em R$. Os campos crescimento, crescimento_total, sazonalidade, crescimento_proposto e efeito_dos_faturamentos
+vêm como variação em fração (0,07 = +7%; 0 = não mexe na meta) e, quando a linha soma várias, como média ponderada.
+O campo base_rs é a base em R$ do bloco "Base em R$", não o faturamento do mês. A meta_rs de um produto é a soma das
+linhas dele, não meta_volume × preco_medio. O campo faixa diz quantas linhas subiram ao piso ou desceram ao teto;
+ajustada diz que o administrador trocou alguma linha, e meta_volume_formula é a conta dentro da faixa, sem o ajuste.
+
+Diferenças em relação ao Power BI (nota histórica): o código não permite conferir estas afirmações. A página nasceu
+das páginas "Sugestão de Meta BA", "Sugestão de Meta ES" e "Duplicata de Sugestão de Meta BA" do Power BI; a conta do
+ES por produto e a lista de vendedores com meta seguem o que elas faziam (listas fixas de nomes). O preço médio do
+Power BI era o líquido de todas as devoluções e dos brindes; aqui é o bruto (decisão de 27/10/2026). O Power BI lia
+os faturamentos da planilha "Quantidades Faturamentos.xlsx" e deixava fora as áreas ausentes dela; a conta automática
+bate com a planilha em 120 de 140 células, e o resto eram ajustes à mão dela, que as vendas mostraram errados em
+parte. O atendimento em feriado conta porque foi o que as vendas de set/26 mostraram, e os 2 dias úteis de Eunápolis
+saíram das vendas de abr–out/2026 (atendida na segunda, faturada na quarta em 93% dos clientes). O acumulado do ano
+do Power BI ia até o último mês fechado pela data de hoje (o mesmo resultado no uso normal; em janeiro dava +20% para
+todos, porque o ano atual vinha vazio); aqui vai até o mês base. A faixa não existia no Power BI: decisão de
+03/11/2026, pelo teste contra o realizado de ago–out/26, em que o erro por item caiu de 32% para 26%.
 """
 from __future__ import annotations
 
@@ -106,6 +248,24 @@ def curto_mes(i: int) -> str:
 def _fim(i: int) -> dt.date:
     a, m = i // 12, i % 12 + 1
     return dt.date(a, m, calendar.monthrange(a, m)[1])
+
+
+def _vendedores_do_filtro(valor) -> list[int]:
+    """Os vendedores do filtro da página, em ordem e sem repetir ([] = todos): um código, "98,113" ou uma lista."""
+    if valor is None or valor == "":
+        return []
+    partes = valor if isinstance(valor, (list, tuple, set)) else str(valor).split(",")
+    ids: list[int] = []
+    for x in partes:
+        if str(x).strip() == "":
+            continue
+        try:
+            v = int(x)
+        except (TypeError, ValueError):
+            raise ValueError(f"vendedor inválido: {x!r}") from None
+        if v not in ids:
+            ids.append(v)
+    return sorted(ids)
 
 
 # --- regras da página -----------------------------------------------------------------------
@@ -335,8 +495,8 @@ class _Soma:
 class Sugestao:
     def __init__(self, calc: Calculadora, config, areas, nomes, aprovadas=None, ajustes=None):
         """config: ConfigSugestao (ou algo com atual()). areas: função que devolve os dias de atendimento das áreas
-        ({id_area: [dias ISO]}, bi/gestao.py). nomes: função com {id_vendedor: nome} (o da planilha de metas mais
-        recente, senão o do ERP). aprovadas: MetasAprovadas (bi/aprovacao.py), para a aba de aprovação. ajustes:
+        ({id_area: [dias ISO]}, bi/gestao.py). nomes: função com {id_vendedor: nome} (o do cadastro do ERP,
+        Calculadora.nomes_vendedores). aprovadas: MetasAprovadas (bi/aprovacao.py), para a aba de aprovação. ajustes:
         AjustesVolume (bi/ajustes.py), os ajustes de volume da página (None = só a fórmula)."""
         self.calc = calc
         self.config = config
@@ -358,7 +518,8 @@ class Sugestao:
 
     def _dados(self, regras) -> dict:
         """O movimento do cache inteiro ({vendedor do cliente: {(área, produto): {mês: [volume líquido, faturamento
-        bruto, volume vendido]}}}), as carteiras e os nomes; guardado até o cache ou as regras mudarem."""
+        bruto, volume vendido, faturamento líquido]}}}), as carteiras e os nomes; guardado até o cache ou as regras
+        mudarem. Os líquidos descontam as mesmas devoluções (motivos que descontam; canceladas conforme as regras)."""
         cache = self.calc.cache
         chave = (cache.info.get("extraido_em"), cache.info.get("data_ref"), json.dumps(regras.cfg, sort_keys=True))
         with self._trava:
@@ -368,24 +529,25 @@ class Sugestao:
         canceladas = " AND NOT cancelada" if regras.ignorar_canceladas else ""
         linhas = cache.consulta(f"""
             SELECT c.id_vendedor, COALESCE(d.id_area, 0), m.id_produto, year(m.data) * 12 + month(m.data) - 1,
-                   SUM(m.q), SUM(m.bruto), SUM(m.qv)
-            FROM (SELECT data, id_cliente, id_produto, quantidade AS q, valor AS bruto, quantidade AS qv
+                   SUM(m.q), SUM(m.bruto), SUM(m.qv), SUM(m.fat)
+            FROM (SELECT data, id_cliente, id_produto, quantidade AS q, valor AS bruto, quantidade AS qv, valor AS fat
                   FROM vendas_clientes_itens WHERE tipocliente = 'CLIENTE'
                   UNION ALL
-                  SELECT data, id_cliente, id_produto, -quantidade, 0, 0 FROM devolucoes_clientes_itens
+                  SELECT data, id_cliente, id_produto, -quantidade, 0, 0, -valor FROM devolucoes_clientes_itens
                   WHERE tipocliente = 'CLIENTE' AND id_motivo IN ({",".join("?" * len(motivos))}){canceladas}) m
             JOIN clientes c ON c.id = m.id_cliente AND c.id_vendedor > 0
             LEFT JOIN clientes_detalhes d ON d.id = c.id
             GROUP BY ALL""", motivos)
         mov: dict = {}
-        for v, a, p, i, q, b, qv in linhas:
+        for v, a, p, i, q, b, qv, fat in linhas:
             p = regras.produto(p)
             if regras.grupo_produto(p) == "fora":
                 continue
-            x = mov.setdefault(v, {}).setdefault((a, p), {}).setdefault(i, [0.0, 0.0, 0.0])
+            x = mov.setdefault(v, {}).setdefault((a, p), {}).setdefault(i, [0.0, 0.0, 0.0, 0.0])
             x[0] += q
             x[1] += b
             x[2] += qv
+            x[3] += fat or 0.0
         dados = {
             "mov": mov,
             "carteira": dict(cache.consulta("SELECT id_vendedor, COUNT(*) FROM clientes WHERE id_vendedor > 0 GROUP BY 1")),
@@ -473,10 +635,9 @@ class Sugestao:
                         continue
                     alvo = juntos.setdefault((None, p), {})
                     for i, x in meses.items():
-                        y = alvo.setdefault(i, [0.0, 0.0, 0.0])
-                        y[0] += x[0]
-                        y[1] += x[1]
-                        y[2] += x[2]
+                        y = alvo.setdefault(i, [0.0] * len(x))
+                        for j, valor in enumerate(x):
+                            y[j] += valor
                 itens = juntos.items()
             else:
                 itens = [(ap, m) for ap, m in grupos.items() if area is None or ap[0] == area]
@@ -484,7 +645,7 @@ class Sugestao:
                 base = meses.get(ib)
                 if not base or base[0] <= 0:
                     continue
-                vb, bruto, qv = base
+                vb, bruto, qv = base[:3]
                 preco = bruto / qv if qv > 0 else 0.0
                 fb, ft, fbl, ftl = (self._faturamentos(k, a, i)[0] for i in (ib, i_meta, ibl, iml))
                 if not fb:  # área sem dia de atendimento (ou sem faturamento no mês base): fica fora
@@ -531,8 +692,9 @@ class Sugestao:
     def calcular(self, estado: str | None = None, mes: str | None = None, vendedor=None, area=None,
                  permitidos: set[int] | None = None, equipes: set[str] | None = None, admin: bool | None = None) -> dict:
         """estado: ES ou BA (vazio = o primeiro do acesso); mes: o mês da meta, AAAA-MM (vazio = o mês dos dados);
-        vendedor/area: filtros (vazio = todos). permitidos/equipes: o que o usuário vê (None = sem limite). admin: quem
-        vê os avisos do administrador (None = quem não tem limite; um visualizador com todos os vendedores não vê)."""
+        vendedor/area: filtros (vazio = todos; vendedor pode ser um código, "98,113" ou uma lista, e a página soma os
+        escolhidos). permitidos/equipes: o que o usuário vê (None = sem limite). admin: quem vê os avisos do
+        administrador (None = quem não tem limite; um visualizador com todos os vendedores não vê)."""
         self._conferir()
         regras = self.calc.regras()
         d = self._dados(regras)
@@ -555,11 +717,12 @@ class Sugestao:
         todos = self._vendedores(d, regras, estado, permitidos, equipes, i_meta)
         nomes = self.nomes()
         nome = lambda v: nomes.get(v) or f"Vendedor {v}"  # noqa: E731
-        vendedor = int(vendedor) if vendedor not in (None, "") else None
-        if vendedor is not None and vendedor not in todos:
-            raise ValueError(f"o vendedor {vendedor} não está entre os vendedores do {estado} do seu acesso")
+        filtro = _vendedores_do_filtro(vendedor)
+        for v in filtro:
+            if v not in todos:
+                raise ValueError(f"o vendedor {v} não está entre os vendedores do {estado} do seu acesso")
         area = int(area) if area not in (None, "") else None
-        escolhidos = [vendedor] if vendedor is not None else todos
+        escolhidos = filtro or todos
         k = self._contexto(regras, estado)
         linhas, fora = self._linhas(d, k, escolhidos, area, i_meta)
 
@@ -588,7 +751,7 @@ class Sugestao:
 
         # Resumo: todos os vendedores do estado do acesso, sem os filtros de vendedor e área, com a meta lançada (a da
         # METAS.xlsx ou a aprovada no painel, que a substitui).
-        linhas_resumo = linhas if (vendedor is None and area is None) else self._linhas(d, k, todos, None, i_meta)[0]
+        linhas_resumo = linhas if (not filtro and area is None) else self._linhas(d, k, todos, None, i_meta)[0]
         por_vendedor: dict[int, _Soma] = defaultdict(lambda: _Soma("base_rs"))
         for ln in linhas_resumo:
             por_vendedor[ln["v"]].somar(ln)
@@ -649,7 +812,8 @@ class Sugestao:
             "mes": {"meta": texto_mes(i_meta), "base": texto_mes(ib), "rotulo_meta": rotulo_mes(i_meta),
                     "rotulo_base": rotulo_mes(ib), "curto_meta": curto_mes(i_meta), "curto_base": curto_mes(ib),
                     "base_fechado": data_ref >= _fim(ib)},
-            "filtros": {"vendedor": vendedor, "area": area},
+            # vendedores: os escolhidos ([] = todos); vendedor: o escolhido quando é um só (senão None)
+            "filtros": {"vendedor": filtro[0] if len(filtro) == 1 else None, "vendedores": filtro, "area": area},
             "opcoes": {
                 "vendedores": [{"id": v, "nome": nome(v), "equipe": regras.grupo_vendedor(v)} for v in todos],
                 "areas": [{"id": a, "nome": nome_area(a)} for a in areas_opcao],
@@ -671,10 +835,12 @@ class Sugestao:
 
     def _grafico(self, d: dict, k: dict, vendedores: list[int], area, ib: int, produtos: set[int]) -> dict:
         """Volume de cada mês do ano do mês base e do ano anterior (total e por produto da tabela) e a sazonalidade de
-        cada mês para o seguinte, no ano anterior, por dia útil do estado (sem o teto)."""
+        cada mês para o seguinte, no ano anterior, por dia útil do estado (sem o teto). Em "faturamento", o mesmo com o
+        faturamento líquido (vendas − as devoluções que descontam do volume), e a sazonalidade dele."""
         jan = ib - ib % 12
         inicio, ultimo = jan - 12, indice(self.calc.cache.data_ref())
         series: dict = defaultdict(lambda: [0.0] * 25)  # jan do ano anterior até jan do ano seguinte
+        reais: dict = defaultdict(lambda: [0.0] * 25)
         for v in vendedores:
             for (a, p), meses in d["mov"].get(v, {}).items():
                 if area is not None and a != area:
@@ -682,8 +848,10 @@ class Sugestao:
                 for i, x in meses.items():
                     if inicio <= i <= inicio + 24:
                         series["total"][i - inicio] += x[0]
+                        reais["total"][i - inicio] += x[3]
                         if p in produtos:
                             series[p][i - inicio] += x[0]
+                            reais[p][i - inicio] += x[3]
         regiao = k["estado"]
         dias = [sum(x["peso"] for x in k["cal"].dias_do_mes(i // 12, i % 12 + 1, regiao)) for i in range(inicio, inicio + 13)]
 
@@ -697,7 +865,9 @@ class Sugestao:
 
         return {"ano": jan // 12, "base": ib % 12, "meta": (ib + 1) % 12 if (ib + 1) // 12 == jan // 12 else None,
                 "total": serie(series["total"]),
-                "produtos": {str(p): serie(series[p]) for p in produtos if p in series}}
+                "produtos": {str(p): serie(series[p]) for p in produtos if p in series},
+                "faturamento": {"total": serie(reais["total"]),
+                                "produtos": {str(p): serie(reais[p]) for p in produtos if p in reais}}}
 
     def _parametros(self, k: dict, i_meta: int) -> dict:
         ib = i_meta - 1
@@ -1027,9 +1197,9 @@ class Sugestao:
     # --- ajustes de volume ------------------------------------------------------------------------
     def ajustar(self, estado: str | None, mes: str | None, itens: list, autor: dict | None) -> dict:
         """Grava os ajustes de volume da página (só administrador): itens = [{id_vendedor, id_area (BA; no ES, 0 ou
-        vazio), id_produto, meta_volume (vazio = volta à fórmula)}], cada um uma linha da sugestão de hoje. Quem tem a
-        meta aprovada no mês ganha a diferença na aprovada (bi/ajustes.py). Devolve os vendedores com a aprovada
-        alterada."""
+        vazio), id_produto, meta_volume (vazio = volta à sugerida pela conta, já dentro da faixa)}], cada um uma linha
+        da sugestão de hoje. Quem tem a meta aprovada no mês ganha a diferença na aprovada (bi/ajustes.py). Devolve os
+        vendedores com a aprovada alterada."""
         if self.ajustes is None:
             raise RuntimeError("os ajustes de volume precisam do banco de dados")
         if not isinstance(itens, list) or not itens:
@@ -1087,7 +1257,7 @@ class Sugestao:
                                  f"{curto_mes(i_meta)} (sem venda no mês base ou área sem faturamento)")
             # "formula" para bi/ajustes.py é o que vale sem o ajuste: a conta dentro da faixa
             mudancas.append({"v": v, "a": a, "p": p, "volume": volume, "formula": ln["proposta"], "preco": ln["preco"],
-                             "produto": nome_p[0], "unidade": nome_p[1] or "",
+                             "produto": nome_p[0], "unidade": nome_p[1] or "", "nome": nomes.get(v),
                              "grupo": "mussarela" if regras.grupo_produto(p) == "mussarela" else "outras"})
         alteradas = self.ajustes.gravar(dt.date(i_meta // 12, i_meta % 12 + 1, 1), mudancas, autor, self.aprovadas)
         return {"estado": estado, "mes": texto_mes(i_meta), "gravados": len(mudancas), "aprovadas": alteradas}
