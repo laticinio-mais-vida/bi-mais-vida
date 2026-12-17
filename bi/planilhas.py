@@ -7,11 +7,14 @@ bloqueada, a última leitura boa (guardada em memória) continua valendo.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import threading
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 NS_M = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 NS_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -163,13 +166,18 @@ def ler_metas_produtos(arquivo: str | Path) -> list[dict]:
 
 
 class PlanilhaMonitorada:
-    """Relê a planilha quando o arquivo muda; se a leitura falhar, mantém a última leitura boa."""
+    """Relê a planilha quando o arquivo muda; se a leitura falhar, mantém a última leitura boa.
+
+    A planilha é opcional: as metas vêm das aprovadas no painel (bi/aprovacao.py), que valem por cima dela. Sem o
+    arquivo desde o começo, é uma planilha vazia, sem aviso. Se o arquivo existia e sumiu, a última leitura continua
+    valendo, com aviso. Se ele aparece depois, passa a ser lido."""
 
     def __init__(self, arquivo: str | Path, leitor):
         self.arquivo = Path(arquivo)
         self.leitor = leitor
         self._assinatura = None
         self._dados: list[dict] | None = None
+        self._ausente = False  # sem o arquivo desde o começo: os dados são a planilha vazia, não uma leitura
         self.aviso: str | None = None
         self.versao = 0  # sobe a cada leitura nova (o Assistente refaz os dados dele quando muda)
         self._trava = threading.Lock()
@@ -179,15 +187,20 @@ class PlanilhaMonitorada:
             try:
                 st = self.arquivo.stat()
                 assinatura = (st.st_mtime_ns, st.st_size)
-            except OSError as e:
-                if self._dados is None:
-                    raise RuntimeError(f"planilha não encontrada: {self.arquivo}") from e
+            except OSError:
+                if self._dados is None or self._ausente:
+                    if not self._ausente:
+                        log.info("%s não existe: sem metas da planilha (valem as aprovadas no painel)", self.arquivo)
+                        self._dados, self._ausente = [], True
+                        self.versao += 1
+                    return self._dados
                 self.aviso = f"{self.arquivo.name} não foi encontrada; usando a última leitura."
                 return self._dados
-            if assinatura != self._assinatura or self._dados is None:
+            if assinatura != self._assinatura or self._dados is None or self._ausente:
                 try:
                     self._dados = self.leitor(self.arquivo)
                     self._assinatura = assinatura
+                    self._ausente = False
                     self.versao += 1
                     self.aviso = None
                 except (PermissionError, zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as e:

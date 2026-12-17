@@ -863,7 +863,7 @@ class Premiacoes:
                       quais: str = "com meta de clientes") -> tuple[int, list[int]]:
         meses = self.meses() if meses is None else meses
         if not meses:
-            raise ValueError("não há meses com meta de clientes na planilha de metas")
+            raise ValueError("não há meses com meta de clientes (aprovada no painel ou da planilha de metas)")
         if not mes:
             atual = indice(self.calc.cache.data_ref())
             return (atual if atual in meses else meses[0]), meses

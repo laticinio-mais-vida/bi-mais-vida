@@ -707,8 +707,8 @@ class Sugestao:
         ib = i_meta - 1
         estados = [e for e in ESTADOS if self._vendedores(d, regras, e, permitidos, equipes, i_meta)]
         if not estados:
-            raise PermissionError("seu acesso não inclui vendedores do ES nem do BA com meta na planilha; fale com o "
-                                  "administrador")
+            raise PermissionError("seu acesso não inclui vendedores do ES nem do BA com meta (aprovada no painel ou da "
+                                  "planilha) neste mês ou nos dois anteriores; fale com o administrador")
         estado = (estado or estados[0]).upper()
         if estado not in ESTADOS:
             raise ValueError(f"estado inválido: {estado}")
