@@ -8,7 +8,7 @@ dia. A primeira parte é para quem cuida dos dados no dia a dia e não exige sab
 
 - O site **não lê o banco do ERP sozinho**. Ele mostra os números que recebe.
 - **Desde 15/12/2026 quem manda os números é o coletor:** um programa na rede do servidor do ERP que lê o banco direto
-  (só leitura) e manda ao site às 06:30, 12:30 e 19:00, de segunda a sábado. Ninguém precisa copiar o banco nem deixar
+  (só leitura) e manda ao site às 07:00, 12:00 e 15:00, de segunda a sábado. Ninguém precisa copiar o banco nem deixar
   o painel aberto. Veja [O coletor](#o-coletor-ler-o-erp-sem-a-cópia).
 - O jeito de antes ficou de **reserva**: o computador da empresa manda números novos quando **chega uma cópia nova do
   banco** e **o painel está aberto nele**. Esse envio está desligado (`enviar_para =` vazio no `config.ini` desse
@@ -144,7 +144,7 @@ Da próxima vez que o Windows ligar, o painel abre sozinho.
 ## O coletor: ler o ERP sem a cópia
 
 > **Situação: ligado desde 15/12/2026, às 17h45.** O coletor está no servidor Linux, em `/opt/bi-coletor`, e lê o ERP
-> às 06:30, 12:30 e 19:00, de segunda a sábado. A primeira leitura com envio foi às 17h46 do mesmo dia (5 min 29 s de
+> às 07:00, 12:00 e 15:00, de segunda a sábado (até 17/12/2026, às 06:30, 12:30 e 19:00). A primeira leitura com envio foi às 17h46 do mesmo dia (5 min 29 s de
 > leitura, 37,5 MB enviados, aceitos pelo site às 17h51). O envio do computador da empresa foi desligado em seguida.
 
 O coletor é um programa pequeno que fica numa máquina da rede do servidor do ERP (o servidor Linux, em Docker, ao lado
@@ -188,7 +188,7 @@ No site, na página **Sincronização** (quem a tem marcada em Usuários): ela d
 foi lido, quando os dados chegaram, se o coletor está ligado (ele dá um sinal ao site a cada 20 segundos) e qual é a
 próxima leitura, e lista as últimas sincronizações. O rodapé de todas as páginas também mostra `Fonte: ERP lido em ...`,
 com a **hora da leitura** do coletor, que deve ser a do último horário marcado. Os horários ficam no `config.ini` do
-coletor (`horarios = 06:30, 12:30, 19:00`, por exemplo).
+coletor (`horarios = 07:00, 12:00, 15:00`, por exemplo).
 
 Para não esperar o próximo horário, o administrador clica em **Sincronizar agora** nessa página: o coletor pega o
 pedido em até 20 segundos, lê o ERP e manda os dados (6 a 8 minutos no total, com uma barra de andamento). O botão fica
@@ -1090,8 +1090,8 @@ todas as páginas passa a dizer `Fonte: ERP lido em ...` quando os dados vêm do
 - **O número de minutos entre pedidos** é `intervalo_pedido_min` em `[coletor]` do `config.ini` do coletor (15; 0
   desliga a regra). Não é preciso pôr a linha: sem ela vale 15.
 - **A agenda respeita o mesmo intervalo:** o horário marcado que chega menos de 15 minutos depois do fim de uma
-  leitura (ou no meio dela) é dado como atendido por ela. Um pedido às 12:20 vale pelo horário das 12:30; o log do
-  coletor diz `horário das 12:30 atendido pela leitura que terminou às 12:26`, e a página não mostra atraso.
+  leitura (ou no meio dela) é dado como atendido por ela. Um pedido às 11:50 vale pelo horário das 12:00; o log do
+  coletor diz `horário das 12:00 atendido pela leitura que terminou às 11:56`, e a página não mostra atraso.
 - **O coletor passa a conferir a agenda a cada 20 segundos** (era a cada minuto), e a leitura encerrada por passar do
   tempo máximo agora espera 10 minutos antes de tentar de novo (antes tentava na volta seguinte).
 
@@ -1366,7 +1366,8 @@ sobre o histórico trazido do PC e mandou 37,5 MB ao site em 12 segundos.
 A leitura levou 2,3 vezes o tempo do ensaio: o servidor é outro, os dados vêm pela rede e havia gente usando o ERP.
 O uso do processador e do disco do servidor do ERP não aparece para o coletor: quem vê é o TI, no próprio servidor.
 
-- **Horários.** Ficam `06:30, 12:30, 19:00`, de segunda a sábado: fora dos picos, e cada leitura ocupa o servidor do
+- **Horários.** Na virada ficaram `06:30, 12:30, 19:00`; desde 17/12/2026 são `07:00, 12:00, 15:00`, de segunda a
+  sábado. Cada leitura ocupa o servidor do
   ERP por 6 a 7 minutos. O Firebird de lá é Classic (um processo por conexão): a leitura usa um processador do
   servidor, e não trava quem está gravando.
 - **`isolamento`: fica `snapshot`.** O coletor vê o banco como estava no começo da leitura: as tabelas batem entre si

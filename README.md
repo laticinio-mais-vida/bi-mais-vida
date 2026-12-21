@@ -2345,7 +2345,7 @@ mesma rota). O site não muda e não sabe de onde veio o pacote.
   [Sincronização](#página-sincronização) mostra. A resposta pode trazer o pedido de "Sincronizar agora" de um
   administrador: o coletor faz então a leitura de sempre, se a última terminou há mais de `intervalo_pedido_min`
   minutos (15). Pela mesma regra, o horário da agenda que chega menos de 15 minutos depois do fim de uma leitura (um
-  pedido às 12:20, o horário das 12:30) é dado como atendido por ela, sem ler o ERP de novo. Se o site não responde,
+  pedido às 11:50, o horário das 12:00) é dado como atendido por ela, sem ler o ERP de novo. Se o site não responde,
   a leitura do ERP segue igual.
 
 ```bash
@@ -2358,7 +2358,7 @@ python coletor.py               # fica no ar e lê nos horários marcados (é o 
 
 A instalação, a medição no banco de produção e o que fazer quando ele para estão em
 [docs/publicacao_vps.md](docs/publicacao_vps.md#o-coletor-ler-o-erp-sem-a-cópia). O coletor está ligado desde
-15/12/2026 no servidor Linux da rede do ERP (leituras às 06:30, 12:30 e 19:00, de segunda a sábado; cada uma leva uns 6
+15/12/2026 no servidor Linux da rede do ERP (leituras às 07:00, 12:00 e 15:00, de segunda a sábado; cada uma leva uns 6
 minutos), e o `enviar_para` do `config.ini` deste computador ficou vazio: a cópia do banco e o painel daqui são a
 reserva.
 
