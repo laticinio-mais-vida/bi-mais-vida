@@ -662,18 +662,24 @@ class TestRotas(Base):
         self.addCleanup(self.servidor.shutdown)
 
     def http(self, caminho: str, quem: str, corpo: dict | None = None):
-        con = http.client.HTTPConnection("127.0.0.1", self.servidor.server_address[1], timeout=30)
-        try:
-            cabecalhos = {"Cookie": f"{app.COOKIE}={quem}"}
-            if corpo is None:
-                con.request("GET", caminho, headers=cabecalhos)
-            else:
-                con.request("POST", caminho, body=json.dumps(corpo), headers={**cabecalhos,
-                                                                              "Content-Type": "application/json"})
-            r = con.getresponse()
-            return r.status, json.loads(r.read() or b"null")
-        finally:
-            con.close()
+        for tentativa in range(3):
+            con = http.client.HTTPConnection("127.0.0.1", self.servidor.server_address[1], timeout=30)
+            try:
+                cabecalhos = {"Cookie": f"{app.COOKIE}={quem}"}
+                if corpo is None:
+                    con.request("GET", caminho, headers=cabecalhos)
+                else:
+                    con.request("POST", caminho, body=json.dumps(corpo), headers={**cabecalhos,
+                                                                                  "Content-Type": "application/json"})
+                r = con.getresponse()
+                return r.status, json.loads(r.read() or b"null")
+            except ConnectionResetError:
+                # O servidor recusa o POST de quem não pode (401, 403) sem ler o corpo, e no Windows a conexão às vezes
+                # cai antes de a resposta chegar. Esse pedido não fez nada: vale repetir.
+                if tentativa == 2:
+                    raise
+            finally:
+                con.close()
 
     def test_pedir_a_gravacao(self):
         id_ = self.registrar()
