@@ -9,7 +9,7 @@
 // Uma capa registrada pode ser editada (quem registrou ou um administrador): o formulário abre com ela, e os itens
 // automáticos (Serasa e histórico Mais Vida) ficam como foram registrados; #/credito-capa?e=7 abre a edição da capa 7.
 // A lista das capas busca pelo cliente, pelo CNPJ ou pelo código (no servidor).
-import { api, esc, fmt, icone, toast } from "./util.js";
+import { api, esc, fmt, icone, identidadeCliente, toast } from "./util.js";
 import { consultaSerasa, corpoSerasa, itemCapa } from "./credito.js";
 
 const MAX_PDF = 10 * 1024 * 1024;
@@ -179,7 +179,7 @@ function desenharTipo() {
       : `
       <div class="cc-busca">
         <label class="campo sem-seta"><span class="ic-campo">${icone("busca")}</span>
-          <input type="search" id="cc-busca" placeholder="Cliente: nome ou código" autocomplete="off" spellcheck="false" aria-label="Cliente da reanálise"></label>
+          <input type="search" id="cc-busca" placeholder="Cliente: nome, razão social ou CNPJ" autocomplete="off" spellcheck="false" aria-label="Cliente da reanálise"></label>
         <div class="cc-resultados" id="cc-resultados" aria-live="polite"></div>
       </div>`;
   }
@@ -210,7 +210,7 @@ function buscar(texto) {
       if (pedido !== estado.busca || !raiz.querySelector("#cc-resultados")) return;
       alvo.innerHTML = r.clientes.length ? r.clientes.slice(0, 12).map((c) => `
         <button type="button" class="cc-resultado" data-escolher="${c.id}" data-nome="${esc(c.nome)}" data-carteira="${esc(c.carteira || "")}">
-          <b>${esc(c.nome)}</b><small>código ${c.id}${c.carteira ? ` · carteira de ${esc(c.carteira)}` : ""}${c.bloqueado ? " · bloqueado no ERP" : ""}</small></button>`).join("")
+          <b>${esc(c.nome)}</b><small>${[...identidadeCliente(c), ...(c.carteira ? [`carteira de ${esc(c.carteira)}`] : []), ...(c.bloqueado ? ["bloqueado no ERP"] : [])].join(" · ")}</small></button>`).join("")
         : `<p class="cr-hist-vazio">Nenhum cliente encontrado.</p>`;
     } catch (e) {
       if (pedido === estado.busca) alvo.innerHTML = `<p class="cr-hist-vazio">${esc(e.message)}</p>`;
@@ -222,7 +222,7 @@ function buscar(texto) {
 async function completarCliente() {
   const id = estado.cliente.id;
   try {
-    const r = await api(`/api/credito/busca?texto=${id}`);
+    const r = await api(`/api/credito/busca?cliente=${id}`);
     const c = r.clientes.find((x) => x.id === id);
     if (c && estado.cliente?.id === id) {
       Object.assign(estado.cliente, { nome: c.nome, carteira: c.carteira });

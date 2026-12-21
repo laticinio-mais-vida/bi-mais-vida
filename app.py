@@ -1467,7 +1467,9 @@ class Manipulador(BaseHTTPRequestHandler):
                 # Os vendedores do acesso: a busca só acha os clientes deles, os títulos são só deles, e cliente de
                 # fora dá 403 (o limite, o em aberto e o parecer continuam do cliente inteiro).
                 ids = self._ids(usuario)
-                if url.path == "/api/credito/busca":
+                if url.path == "/api/credito/busca":  # texto=: nome, razão social ou CNPJ; cliente=12: o desse código
+                    if q.get("cliente"):
+                        return self._json({"clientes": self.app.credito.cliente_da_busca(q.get("cliente"), permitidos=ids)})
                     return self._json({"clientes": self.app.credito.buscar(q.get("texto", ""), permitidos=ids)})
                 if url.path == "/api/credito/analise":  # cliente=12&limite=80000: o parecer de um limite total novo
                     return self._json(self.app.credito.analisar(q.get("cliente"), q.get("limite"), permitidos=ids))

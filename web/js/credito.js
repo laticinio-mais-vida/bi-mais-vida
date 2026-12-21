@@ -11,7 +11,7 @@
 //
 // Cores: só verde (bom) e vermelho (ruim), num tom cada, pelo que o número é comparado (o que bate exato fica verde);
 // o que não é comparado com nada fica neutro (cinza).
-import { api, esc, fmt, icone, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, MESES,
+import { api, esc, fmt, icone, identidadeCliente, animarContadores, animarEntradas, ligarTooltips, guardar, ler, toast, MESES,
   clicarOrdem, lerNiveis, mesmosNiveis, marcaOrdem, linhaOrdem } from "./util.js";
 import { anel } from "./graficos.js";
 import { ligarTelaCheia, sairTelaCheia, reajustarTelaCheia } from "./telacheia.js";
@@ -90,7 +90,7 @@ export function montarCredito(container, contexto) {
       <div class="filtros">
         <div class="cr-busca" id="cr-busca">
           <label class="campo sem-seta"><span class="ic-campo">${icone("busca")}</span>
-            <input type="search" id="cr-cliente" placeholder="Cliente: nome ou código" autocomplete="off" spellcheck="false"
+            <input type="search" id="cr-cliente" placeholder="Cliente: nome, razão social ou CNPJ" autocomplete="off" spellcheck="false"
               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cr-sugestoes" aria-label="Adicionar cliente"></label>
           <div class="multi-painel cr-sugestoes" id="cr-sugestoes" role="listbox" aria-multiselectable="true" aria-label="Clientes encontrados" hidden></div>
         </div>
@@ -263,7 +263,7 @@ function desenharEscolhidos() {
       <button type="button" data-tirar="${c.id}" aria-label="Tirar ${esc(c.nome || `o cliente ${c.id}`)}" title="Tirar da seleção">${icone("x")}</button></span>`).join("")
     + (estado.clientes.length > 1 ? `<span class="cr-chip-soma">${estado.clientes.length} clientes · os limites somam</span>` : "");
   const campo = document.getElementById("cr-cliente");
-  campo.placeholder = estado.clientes.length ? "Adicionar outro cliente" : "Cliente: nome ou código";
+  campo.placeholder = estado.clientes.length ? "Adicionar outro cliente" : "Cliente: nome, razão social ou CNPJ";
 }
 
 let esperaCarregar = null;
@@ -290,12 +290,12 @@ function ligarBusca(container) {
   const fechar = () => { lista.hidden = true; campo.setAttribute("aria-expanded", "false"); ativo = -1; };
   const desenhar = (texto) => {
     if (!achados.length) {
-      lista.innerHTML = `<p class="multi-vazio">${texto ? "Nenhum cliente com esse nome ou código." : "Digite o nome ou o código do cliente."}</p>`;
+      lista.innerHTML = `<p class="multi-vazio">${texto ? "Nenhum cliente com esse nome, razão social ou CNPJ." : "Digite o nome, a razão social ou o CNPJ do cliente."}</p>`;
     } else {
       lista.innerHTML = achados.map((c, i) => `
         <button type="button" class="multi-op cr-op${i === ativo ? " ativo" : ""}" role="option" aria-selected="${escolhido(c.id)}" data-i="${i}">
           <span class="cr-marca${escolhido(c.id) ? " sim" : ""}">${icone("visto")}</span>
-          <span class="n">${esc(c.nome)}${c.bloqueado ? ` <span class="cr-tag-bloqueio">${icone("cadeado")}bloqueado no ERP</span>` : ""}<small>código ${c.id}${c.carteira ? ` · carteira ${esc(c.carteira)}` : ""} · ${c.titulos ? `${fmt.num(c.titulos)} títulos` : "sem títulos"}</small></span>
+          <span class="n">${esc(c.nome)}${c.bloqueado ? ` <span class="cr-tag-bloqueio">${icone("cadeado")}bloqueado no ERP</span>` : ""}<small>${[...identidadeCliente(c), ...(c.carteira ? [`carteira ${esc(c.carteira)}`] : []), c.titulos ? `${fmt.num(c.titulos)} títulos` : "sem títulos"].join(" · ")}</small></span>
         </button>`).join("");
     }
     lista.hidden = false;

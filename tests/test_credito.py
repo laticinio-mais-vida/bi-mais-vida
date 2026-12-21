@@ -29,6 +29,7 @@ class Base(unittest.TestCase):
     parcelas_no_cache = True
     parcelas_uma_a_uma_no_cache = True
     bloqueios_no_cache = True
+    cnpj_no_cache = True
     titulos_extras = ()
     parcelas_extras = ()
     linhas_parcelas = None
@@ -38,6 +39,7 @@ class Base(unittest.TestCase):
         self.pasta = Path(self._tmp.name)
         self.calc = criar_calc(self.pasta, credito=self.credito_no_cache, parcelas=self.parcelas_no_cache,
                                bloqueios=self.bloqueios_no_cache, parcelas_detalhe=self.parcelas_uma_a_uma_no_cache,
+                               cnpj=self.cnpj_no_cache,
                                titulos_extras=self.titulos_extras, parcelas_extras=self.parcelas_extras,
                                linhas_parcelas=self.linhas_parcelas)
         self.credito = Credito(self.calc.cache, lambda: dict(NOMES))
@@ -491,22 +493,65 @@ class TestRetrato(Base):
 
 
 class TestBusca(Base):
-    def test_busca_por_nome_e_codigo(self):
+    def test_busca_por_nome(self):
         self.assertEqual([c["id"] for c in self.credito.buscar("merc")], [1, 4])
         self.assertEqual([c["id"] for c in self.credito.buscar("Açougue")], [3])  # sem acento nem caixa
-        self.assertEqual(self.credito.buscar("4")[0]["id"], 4)
         self.assertEqual([c["id"] for c in self.credito.buscar("o")], [1, 4, 3])  # quem tem títulos antes
         self.assertEqual(self.credito.buscar("  "), [])
         c = self.credito.buscar("joao")[0]
         self.assertEqual((c["nome"], c["carteira"], c["titulos"]), ("MERCADO DO JOAO", "Rubens", 6))
 
+    def test_busca_pela_razao_social(self):
+        self.assertEqual([c["id"] for c in self.credito.buscar("paes")], [2])  # o nome é PADARIA DA MARIA
+        self.assertEqual([c["id"] for c in self.credito.buscar("Carnes")], [3])
+        c = self.credito.buscar("paes")[0]
+        self.assertEqual((c["nome"], c["razao_social"], c["cnpj"]), ("PADARIA DA MARIA", "MARIA PAES LTDA",
+                                                                     "22.333.444/0001-55"))
+        self.assertEqual(self.credito.buscar("merceari")[0]["razao_social"], None)  # o 4 não tem detalhe
+
+    def test_busca_pelo_cnpj(self):
+        self.assertEqual([c["id"] for c in self.credito.buscar("11.222.333/0001-81")], [1])
+        self.assertEqual([c["id"] for c in self.credito.buscar("11222333")], [1])  # a raiz acha as filiais
+        self.assertEqual([c["id"] for c in self.credito.buscar(" 22.333 ")], [2])
+        self.assertEqual(self.credito.buscar("22"), [])  # menos de MIN_CNPJ dígitos: não procura no CNPJ
+        self.assertEqual(self.credito.buscar("333444"), [])  # só o começo do CNPJ
+
+    def test_codigo_nao_busca(self):
+        self.assertEqual(self.credito.buscar("4"), [])
+        self.assertEqual(self.credito.buscar("2"), [])
+
+    def test_cliente_da_busca_pelo_codigo(self):
+        c, = self.credito.cliente_da_busca(2)
+        self.assertEqual((c["id"], c["nome"], c["cnpj"], c["carteira"]), (2, "PADARIA DA MARIA", "22.333.444/0001-55",
+                                                                         "Thais"))
+        self.assertEqual([c["id"] for c in self.credito.cliente_da_busca("4")], [4])
+        self.assertEqual(self.credito.cliente_da_busca(99), [])
+        self.assertEqual(self.credito.cliente_da_busca(2, permitidos={ES}), [])  # fora do acesso
+        with self.assertRaises(ValueError):
+            self.credito.cliente_da_busca("x")
+
+    def test_sem_o_detalhe_no_cache(self):
+        self.calc.cache.sem_detalhe = True
+        self.assertEqual(self.credito.buscar("paes"), [])
+        self.assertEqual([(c["id"], c["razao_social"]) for c in self.credito.buscar("maria")], [(2, None)])
+
     def test_busca_so_os_clientes_do_acesso(self):
         self.assertEqual([c["id"] for c in self.credito.buscar("merc", permitidos={BA})], [1])  # o título 104
         self.assertEqual([c["id"] for c in self.credito.buscar("merc", permitidos={EDIR})], [4])
         self.assertEqual([c["id"] for c in self.credito.buscar("o", permitidos={ES})], [1, 3])
-        self.assertEqual(self.credito.buscar("3", permitidos={BA}), [])  # o código exato também precisa ser do acesso
+        self.assertEqual(self.credito.buscar("sao jose carnes", permitidos={BA}), [])  # a razão social também
+        self.assertEqual(self.credito.buscar("22333", permitidos={ES}), [])  # e o CNPJ
         self.assertEqual(self.credito.buscar("merc", permitidos=set()), [])
         self.assertEqual([c["id"] for c in self.credito.buscar("merc", permitidos=None)], [1, 4])
+
+
+class TestBuscaSemCnpj(Base):
+    cnpj_no_cache = False
+
+    def test_busca_pelo_nome_e_pela_razao_social(self):
+        self.assertTrue(self.calc.cache.sem_cnpj)
+        self.assertEqual(self.credito.buscar("11222333"), [])
+        self.assertEqual([(c["id"], c["cnpj"]) for c in self.credito.buscar("paes")], [(2, None)])
 
 
 class TestBloqueio(Base):

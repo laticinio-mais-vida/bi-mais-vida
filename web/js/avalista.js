@@ -10,7 +10,7 @@
 //   (/api/credito/avalista/conferir), que também devolve o CNPJ, o CPF e o CEP com a pontuação.
 // - Os dados da Mais Vida são uma configuração só, que o administrador altera aqui mesmo.
 // - Todos que têm a página de crédito veem os contratos e baixam o PDF; só quem fez ou um administrador edita ou exclui.
-import { api, esc, fmt, icone, irParaLogin, toast } from "./util.js";
+import { api, esc, fmt, icone, identidadeCliente, irParaLogin, toast } from "./util.js";
 
 const TIPOS = [
   { chave: "pj", nome: "Pessoa jurídica", dica: "uma empresa garante o pagamento", icone: "loja" },
@@ -240,7 +240,7 @@ function clienteDoErp() {
   }
   return `<div class="cc-busca av-erp">
     <label class="campo sem-seta"><span class="ic-campo">${icone("busca")}</span>
-      <input type="search" id="av-busca-cliente" placeholder="Já é cliente? Busque pelo nome ou código para puxar do ERP" autocomplete="off" spellcheck="false" aria-label="Cliente do ERP"></label>
+      <input type="search" id="av-busca-cliente" placeholder="Já é cliente? Busque pelo nome, razão social ou CNPJ para puxar do ERP" autocomplete="off" spellcheck="false" aria-label="Cliente do ERP"></label>
     <div class="cc-resultados" id="av-resultados" aria-live="polite"></div></div>`;
 }
 
@@ -305,7 +305,7 @@ function buscarCliente(texto) {
       if (pedido !== estado.pedidoBusca || !raiz.querySelector("#av-resultados")) return;
       alvo.innerHTML = r.clientes.length ? r.clientes.slice(0, 8).map((c) => `
         <button type="button" class="cc-resultado" data-escolher="${c.id}"><b>${esc(c.nome)}</b>
-          <small>código ${c.id}${c.carteira ? ` · carteira de ${esc(c.carteira)}` : ""}</small></button>`).join("")
+          <small>${[...identidadeCliente(c), ...(c.carteira ? [`carteira de ${esc(c.carteira)}`] : [])].join(" · ")}</small></button>`).join("")
         : `<p class="cr-hist-vazio">Nenhum cliente encontrado. Preencha a compradora à mão.</p>`;
     } catch (e) {
       if (pedido === estado.pedidoBusca) alvo.innerHTML = `<p class="cr-hist-vazio">${esc(e.message)}</p>`;

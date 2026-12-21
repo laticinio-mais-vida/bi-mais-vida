@@ -196,6 +196,7 @@ ATRASO_GRAVE = 30  # dias depois do vencimento: o retrato conta os títulos pago
 MAX_TITULOS = 500  # boletos na tabela (com todas as parcelas de cada um)
 PARCELAS_POR_TITULO = 12  # para achar os boletos da tabela: lê de início até 500 × 12 parcelas (no ERP, no máximo 9)
 MAX_BUSCA = 30
+MIN_CNPJ = 3  # dígitos para a busca procurar pelo CNPJ (menos que isso acharia CNPJs ao acaso)
 MAX_CLIENTES = 100
 # A situação ordenada da melhor para a pior (a mesma conta de situacao() abaixo, em SQL), sobre a parcela x.
 GRAVIDADE = (f"CASE WHEN x.quitado = 1 THEN CASE WHEN x.dias > {TOLERANCIA} THEN 2 ELSE 0 END "
@@ -219,6 +220,12 @@ MAX_NIVEIS = 3  # colunas da ordem da tabela: a primeira manda e as outras desem
 
 def _marcas(ids) -> str:
     return ",".join("?" * len(ids))
+
+
+def _cnpj_formatado(digitos: str | None) -> str | None:
+    """"11222333000181" -> "11.222.333/0001-81" (o mesmo de bi/capa_credito.py, que importa este módulo)."""
+    d = digitos or ""
+    return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}" if len(d) == 14 else (d or None)
 
 
 def niveis_da_ordem(ordem: str | None, sentido: str | None) -> list[tuple[str, str]]:
@@ -447,28 +454,68 @@ class Credito:
     # --- busca de cliente ---------------------------------------------------------------
     def buscar(self, texto: str, limite: int = MAX_BUSCA, permitidos: set[int] | frozenset[int] | None = None
                ) -> list[dict]:
-        """Clientes pelo nome (sem acento nem caixa) ou pelo código: o código exato primeiro, depois quem começa com o
-        texto e, entre esses, quem tem títulos. permitidos: os vendedores do acesso (só os clientes deles; None =
-        todos)."""
+        """Clientes pelo nome ou pela razão social (sem acento nem caixa, em qualquer parte) ou pelo CNPJ (o começo
+        dele, com ou sem os pontos, a partir de MIN_CNPJ dígitos: a raiz de 8 acha as filiais). O código do cliente não
+        busca (só cliente_da_busca, para quem já tem o código). Primeiro quem bate pelo CNPJ, depois quem começa com o
+        texto e, entre esses, quem tem títulos. Sem o detalhe ou o CNPJ no cache, busca sem eles. permitidos: os
+        vendedores do acesso (só os clientes deles; None = todos)."""
         self._conferir()
         texto = (texto or "").strip()
         if not texto:
             return []
-        codigo = int(texto) if texto.isdigit() else -1
+        digitos = re.sub(r"\D", "", texto) if re.fullmatch(r"[\d.\-/\s]+", texto) else ""
+        if len(digitos) < MIN_CNPJ:
+            digitos = ""
+        razao, _ = self._colunas_busca()
+        condicao = ("(strip_accents(lower(c.nome)) LIKE '%' || b.q || '%' "
+                    f"OR strip_accents(lower({razao})) LIKE '%' || b.q || '%' "
+                    "OR (b.d <> '' AND starts_with(COALESCE(k.cnpj, ''), b.d)))")
+        ordem = ("NOT (b.d <> '' AND starts_with(COALESCE(k.cnpj, ''), b.d)), "
+                 f"NOT (starts_with(strip_accents(lower(c.nome)), b.q) "
+                 f"OR starts_with(strip_accents(lower(COALESCE({razao}, ''))), b.q))")
+        return self._achar(condicao, [texto, digitos], ordem, limite, permitidos)
+
+    def cliente_da_busca(self, cliente, permitidos: set[int] | frozenset[int] | None = None) -> list[dict]:
+        """O cliente desse código como a busca o mostra (nome, razão social, CNPJ, carteira), para a página que já tem o
+        código (o link da capa de análise); [] se não existe ou não é do acesso. Código que não é número -> ValueError."""
+        self._conferir()
+        try:
+            cliente = int(cliente)
+        except (TypeError, ValueError):
+            raise ValueError(f"código de cliente inválido: {cliente!r}") from None
+        return self._achar("c.id = b.id", [cliente], "TRUE", 1, permitidos, por_codigo=True)
+
+    def _colunas_busca(self) -> tuple[str, str]:
+        """(a razão social, as junções) da busca: o detalhe e o CNPJ podem faltar num cache de versão anterior."""
+        razao = "CAST(NULL AS VARCHAR)" if self.cache.sem_detalhe else "x.razao_social"
+        junta = ("" if self.cache.sem_detalhe else " LEFT JOIN clientes_detalhes x ON x.id = c.id") + (
+            " LEFT JOIN (SELECT CAST(NULL AS INTEGER) AS id, CAST(NULL AS VARCHAR) AS cnpj WHERE FALSE) k ON k.id = c.id"
+            if self.cache.sem_cnpj else
+            " LEFT JOIN (SELECT id, MIN(cnpj) AS cnpj FROM clientes_cnpj GROUP BY id) k ON k.id = c.id")
+        return razao, junta
+
+    def _achar(self, condicao: str, params: list, ordem: str, limite: int,
+               permitidos: set[int] | frozenset[int] | None, por_codigo: bool = False) -> list[dict]:
+        """Os clientes da condição (sobre c, x, k e b: o texto em b.q e os dígitos em b.d, ou o código em b.id), na ordem
+        dada e, depois dela, quem tem títulos primeiro e pelo nome."""
+        razao, junta = self._colunas_busca()
         nomes = self.nomes_vendedores()
         acesso, params_acesso = ("TRUE", []) if permitidos is None else self._do_acesso(permitidos)
+        base = "SELECT CAST(? AS INTEGER) AS id" if por_codigo else "SELECT strip_accents(lower(?)) AS q, ? AS d"
         linhas = self.cache.consulta(
-            "WITH b AS (SELECT strip_accents(lower(?)) AS q), "
-            "achados AS (SELECT c.id, c.nome, c.id_vendedor, starts_with(strip_accents(lower(c.nome)), b.q) AS comeca "
-            "  FROM clientes c, b WHERE (c.id = ? OR strip_accents(lower(c.nome)) LIKE '%' || b.q || '%') "
-            f"  AND {acesso}) "
-            "SELECT a.id, a.nome, a.id_vendedor, COUNT(t.id) AS n FROM achados a "
-            "LEFT JOIN titulos_receber t ON t.id_cliente = a.id GROUP BY a.id, a.nome, a.id_vendedor, a.comeca "
-            "ORDER BY a.id <> ?, NOT a.comeca, n = 0, a.nome LIMIT ?",
-            [texto, codigo, *params_acesso, codigo, max(1, min(limite, MAX_BUSCA))])
+            f"WITH b AS ({base}), "
+            f"achados AS (SELECT c.id, c.nome, c.id_vendedor, {razao} AS razao_social, k.cnpj, "
+            f"  dense_rank() OVER (ORDER BY {ordem}) AS o "
+            f"  FROM clientes c CROSS JOIN b{junta} WHERE {condicao} AND {acesso}) "
+            "SELECT a.id, a.nome, a.id_vendedor, a.razao_social, a.cnpj, COUNT(t.id) AS n FROM achados a "
+            "LEFT JOIN titulos_receber t ON t.id_cliente = a.id "
+            "GROUP BY a.id, a.nome, a.id_vendedor, a.razao_social, a.cnpj, a.o "
+            "ORDER BY a.o, n = 0, a.nome LIMIT ?",
+            [*params, *params_acesso, max(1, min(limite, MAX_BUSCA))])
         bloqueios = self._bloqueios([i for i, *_ in linhas]) or {}
-        return [{"id": i, "nome": n, "carteira": nomes.get(v) if v else None, "titulos": t,
-                 "bloqueado": bool(bloqueios.get(i, {}).get("bloqueado"))} for i, n, v, t in linhas]
+        return [{"id": i, "nome": n, "razao_social": (r or "").strip() or None, "cnpj": _cnpj_formatado(k),
+                 "carteira": nomes.get(v) if v else None, "titulos": t,
+                 "bloqueado": bool(bloqueios.get(i, {}).get("bloqueado"))} for i, n, v, r, k, t in linhas]
 
     def _bloqueios(self, clientes: list[int]) -> dict[int, dict] | None:
         """O bloqueio de hoje no cadastro do ERP de cada cliente: {cliente: {bloqueado, data, observacao}}; quem não está

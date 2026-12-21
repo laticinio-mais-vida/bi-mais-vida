@@ -143,6 +143,16 @@ export function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// A razão social (quando não é o próprio nome) e o CNPJ de um cliente da busca de crédito (/api/credito/busca), já
+// escapados, para a linha de baixo do resultado: a busca acha por eles.
+export function identidadeCliente(c) {
+  const partes = [];
+  const razao = (c.razao_social || "").trim();
+  if (razao && razao.toLowerCase() !== String(c.nome || "").trim().toLowerCase()) partes.push(esc(razao));
+  if (c.cnpj) partes.push(`CNPJ ${esc(c.cnpj)}`);
+  return partes;
+}
+
 // ---------- status ----------
 export const STATUS = {
   batida: { rotulo: "Meta batida", icone: "estrela" },

@@ -1639,8 +1639,9 @@ A página **Reavaliação Credito** do Power BI, para avaliar o crédito de um c
 dia, quanto deve e quanto ainda cabe no limite.
 
 - **Filtros:** um ou mais clientes, mês, ano e vendedor.
-  - **Clientes:** a busca acha por nome ou código, sem acento nem caixa. Cada cliente marcado vira uma etiqueta, e a
-    lista fica aberta para marcar outros da mesma busca (ex.: as lojas de uma rede). Com vários clientes, os limites e
+  - **Clientes:** a busca acha pelo nome ou pela razão social (sem acento nem caixa, em qualquer parte) ou pelo CNPJ
+    (o começo dele, com ou sem pontos, a partir de 3 dígitos: a raiz de 8 acha as filiais); o código do cliente não
+    busca. Cada resultado mostra a razão social e o CNPJ. Cada cliente marcado vira uma etiqueta, e a lista fica aberta para marcar outros da mesma busca (ex.: as lojas de uma rede). Com vários clientes, os limites e
     o que está em aberto **somam**, e o topo mostra cada cliente com o limite e o restante dele.
   - **Mês e ano** valem pela **data de emissão** do título; mês sem ano vale para aquele mês em todos os anos.
   - **Vendedor:** o **do título**, não o da carteira do cliente (como no Power BI).
@@ -1856,7 +1857,8 @@ como era: são as duas opções. O cartão "Reanálises deste cliente" tem o ata
 como reanálise do cliente (`#/credito-capa?c=12`). As contas ficam em `bi/capa_credito.py`; a tela, em
 `web/js/capacredito.js`.
 
-1. **Cadastro novo ou reanálise.** Na reanálise, o analista busca o cliente (nome ou código, os do acesso).
+1. **Cadastro novo ou reanálise.** Na reanálise, o analista busca o cliente (nome, razão social ou CNPJ, os do acesso; a mesma busca
+   da página).
 2. **PDF do Serasa:** o mesmo Relato PJ.
    - Cadastro novo: o painel grava os dados sem código do cliente. Se o CNPJ já é cliente no ERP, a página avisa e
      oferece fazer a capa como reanálise dele.
