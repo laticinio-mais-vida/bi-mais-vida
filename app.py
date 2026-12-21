@@ -76,6 +76,7 @@ from bi.premiacoes_pdf import TIPO as TIPO_PDF  # noqa: E402
 from bi.projecoes import NOME_EQUIPE, ConfigProjecoes, Projetor, SemVendedores  # noqa: E402
 from bi.publicacao import (ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, conferir_assinatura,  # noqa: E402
                            gerar_chave)
+from bi.gravacao import GravacoesNoERP  # noqa: E402
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
 from bi.sincronizacao import MAX_SINAL, ROTA_SINAL, Sincronizacao  # noqa: E402
@@ -190,6 +191,12 @@ class Aplicacao:
         self.reanalises = Reanalises(self.banco, self.credito, self.vps, config=self.config_credito, serasa=self.serasa,
                                      capas=self.capas)
         self.capas.reanalises = self.reanalises
+        # A gravação do limite e do prazo no ERP, pedida na página do cliente por quem o administrador marcar (só no
+        # site): o pedido vai ao coletor na resposta do sinal dele, assinado com a chave do envio dos dados.
+        self.gravacoes = GravacoesNoERP(self.banco, self.credito, self.config_credito,
+                                        ini.get("publicacao", "chave", fallback="").strip(), self.vps)
+        self.gravacoes.reanalises = self.reanalises
+        self.reanalises.gravacoes = self.gravacoes
         # Os contratos de avalista (botão "Avalista" da página de crédito), também só no site; os dados da Mais Vida
         # que saem neles são do administrador (tabela regras).
         self.avalistas = Avalistas(self.banco, self.credito, ConfigAvalista(self.banco), self.vps)
@@ -251,6 +258,7 @@ class Aplicacao:
                             if self.vps else None)
         # Página Sincronização: o sinal do coletor, o pedido de uma leitura na hora e o histórico (só no site).
         self.sincronizacao = Sincronizacao(self.banco, self.cache, self.vps)
+        self.sincronizacao.gravacoes = self.gravacoes  # as ordens de gravação vão na resposta do sinal
         self._ultima_verificacao = 0.0
 
     def vigiar_em_segundo_plano(self) -> None:
@@ -670,6 +678,22 @@ class Manipulador(BaseHTTPRequestHandler):
         if not r["ja_existia"]:
             log.info("%s registrou a reanálise de crédito %s (cliente %s)", usuario["login"], r["id"], corpo.get("cliente"))
         return self._json({"ok": True, **r})
+
+    def _gravar_no_erp(self, usuario: dict, corpo: dict):
+        """Pedir a gravação do limite e do prazo da decisão mais recente do cliente no ERP (quem tem a página e foi
+        marcado pelo administrador em Configurar: bi/gravacao.py confere); a resposta traz a lista nova do cliente."""
+        if not self._pode_credito(usuario):
+            return
+        self.app.credito.conferir_cliente(corpo.get("cliente"), self._ids(usuario))
+        return self._json({"ok": True, **self.app.gravacoes.pedir(usuario, corpo)})
+
+    def _config_credito(self, cfg: dict | None = None) -> dict:
+        """As regras do crédito para a tela de configuração (só o administrador), com as pessoas que têm a página de
+        crédito: é entre elas que ele marca quem pode gravar o limite e o prazo no ERP."""
+        pessoas = [{"id": u["id"], "nome": u["nome"], "login": u["login"], "admin": u["papel"] == "admin"}
+                   for u in self.app.usuarios.listar()
+                   if u["ativo"] and (u["papel"] == "admin" or "credito" in (u["paginas"] or []))]
+        return {"config": cfg or self.app.config_credito.atual(), "ativo": self.app.vps, "pessoas": pessoas}
 
     def _mudar_serasa(self, usuario: dict, caminho: str, q: dict):
         """Enviar o PDF do Serasa de um cliente (o corpo é o PDF; cliente e confirmar no endereço) ou excluir um envio
@@ -1465,7 +1489,7 @@ class Manipulador(BaseHTTPRequestHandler):
                     d["regras"] = None
                 return self._json(d)
             if url.path == "/api/credito/config":  # as regras do crédito (só o administrador)
-                return self._json({"config": self.app.config_credito.atual(), "ativo": self.app.vps})
+                return self._json(self._config_credito())
             if url.path == "/api/credito/capas":  # as capas de análise de crédito e o que o formulário usa
                 if not self._pode_credito(usuario):
                     return
@@ -1622,10 +1646,12 @@ class Manipulador(BaseHTTPRequestHandler):
             if url.path in ("/api/credito/avalista", "/api/credito/avalista/conferir", "/api/credito/avalista/excluir",
                             "/api/credito/avalista/fornecedor"):
                 return self._mudar_avalista(usuario, url.path, self._corpo_json())
+            if url.path == "/api/credito/gravar":  # o limite e o prazo da decisão mais recente, no ERP
+                return self._gravar_no_erp(usuario, self._corpo_json())
             if url.path == "/api/credito/config":
                 cfg = self.app.config_credito.salvar(self._corpo_json().get("config") or {}, usuario)
                 log.info("%s salvou as regras do crédito: %s", usuario["login"], cfg)
-                return self._json({"ok": True, "config": cfg, "ativo": self.app.vps})
+                return self._json({"ok": True, **self._config_credito(cfg)})
             if url.path in ("/api/manejo/justificar", "/api/manejo/veredito"):
                 return self._mudar_manejo(usuario, url.path, self._corpo_json())
             if url.path == "/api/metas/clientes/exportar":  # a lista da janela da página Metas, em Excel ou PDF (só lê)

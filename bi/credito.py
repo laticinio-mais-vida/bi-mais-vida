@@ -708,6 +708,33 @@ class Credito:
             "SELECT DISTINCT prazo FROM clientes_credito WHERE prazo IS NOT NULL AND trim(prazo) <> ''")]
         return sorted(nomes, key=lambda n: (dias_prazo(n) or [math.inf], n))
 
+    def numero_do_prazo(self, cliente: int) -> int | None:
+        """O número do prazo (a opção de pagamento do ERP) que está no cadastro do cliente; 0 = sem prazo. None: o
+        cache ainda não traz os números dos prazos (o coletor com o código anterior)."""
+        if not self.cache.pronto() or self.cache.sem_prazos:
+            return None
+        linhas = self.cache.consulta("SELECT id_prazo FROM clientes_prazo WHERE id = ? LIMIT 1", [int(cliente)])
+        return int(linhas[0][0]) if linhas else 0
+
+    def prazo_pelo_nome(self, nome: str | None) -> tuple[int | None, str | None]:
+        """(número, None) do prazo ativo do ERP com esse nome, ou (None, por que não dá). O cadastro do ERP guarda o
+        número do prazo, e o painel mostra o nome; quando há mais de um prazo ativo com o mesmo nome, vale o que mais
+        clientes têm no cadastro, e empate não é resolvido aqui."""
+        if not self.cache.pronto() or self.cache.sem_prazos:
+            return None, "os dados do ERP ainda não trazem o número dos prazos (chegam com a próxima leitura do coletor atualizado)"
+        nome = " ".join(str(nome or "").split())
+        if not nome:
+            return None, "a decisão está sem prazo"
+        linhas = self.cache.consulta(
+            "SELECT p.id, (SELECT COUNT(*) FROM clientes_prazo k WHERE k.id_prazo = p.id) AS n FROM prazos_erp p "
+            "WHERE p.nome = ? AND COALESCE(p.inativo, 0) = 0 ORDER BY n DESC, p.id", [nome])
+        if not linhas:
+            return None, f"o prazo {nome} não está entre os prazos ativos do ERP"
+        if len(linhas) > 1 and linhas[0][1] == linhas[1][1]:
+            return None, (f"há {len(linhas)} prazos ativos com o nome {nome} no ERP, e não dá para saber qual é: mude este "
+                          "cliente pelo ERP")
+        return int(linhas[0][0]), None
+
     def cadastro(self, cliente: int) -> dict:
         """O nome e o limite e o prazo de hoje no cadastro do cliente (o ERP). Cliente que não existe -> ValueError."""
         self._conferir()

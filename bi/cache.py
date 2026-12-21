@@ -194,11 +194,20 @@ TABELAS_PARCELAS_DETALHE = {
     "titulos_detalhes": "id INTEGER, id_venda INTEGER, nota VARCHAR, prazo VARCHAR",
 }
 ORDEM.update({"parcelas_receber": "vencimento, id", "titulos_detalhes": "id"})
+# O número do prazo de cada cliente (CLIENTES.ID_OPCAOPAGAMENTO; quem não tem prazo fica de fora) e todos os prazos do ERP
+# (OPCAOPAGAMENTO: número, nome e se está inativo), para a gravação do limite e do prazo no ERP (bi/gravacao.py): o
+# cadastro guarda o número, e clientes_credito só traz o nome (há nomes repetidos). Grupo à parte do crédito, para o site
+# com o código anterior aceitar o pacote. Opcional como os pedidos: sem ele, a página de crédito não oferece a gravação.
+TABELAS_PRAZOS = {
+    "clientes_prazo": "id INTEGER, id_prazo INTEGER",
+    "prazos_erp": "id INTEGER, nome VARCHAR, inativo INTEGER",
+}
 MAX_OBSERVACAO = 2000  # caracteres da observação do bloqueio (no ERP, a maior tem menos de 300)
 # Todas as tabelas do cache, com as colunas.
 TODAS = {**TABELAS, **TABELAS_DETALHE, **TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE, **TABELAS_CREDITO,
          **TABELAS_PARCELAS, **TABELAS_CARTEIRA, **TABELAS_BRINDES, **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_COMISSAO,
-         **TABELAS_COMISSAO_PROMOTORES, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ, **TABELAS_PARCELAS_DETALHE}
+         **TABELAS_COMISSAO_PROMOTORES, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ, **TABELAS_PARCELAS_DETALHE,
+         **TABELAS_PRAZOS}
 # As que ficam na memória até o fim da extração, porque o resto dela usa: o último dia com venda sai de vendas_itens, a
 # carteira sai do cadastro, e info só fica pronta no fim. As outras vão para o cache novo assim que são lidas: as
 # ~5 milhões de linhas da extração inteira, juntas na memória, passavam de 1,8 GB.
@@ -319,6 +328,7 @@ class Cache:
         self.sem_bloqueio = False  # falta o bloqueio dos clientes no ERP (só a Reavaliação de Crédito mostra)
         self.sem_cnpj = False  # falta o CNPJ dos clientes: a análise de um cadastro novo não liga ao cliente
         self.sem_parcelas_detalhe = False  # faltam as parcelas uma a uma: a página Inadimplência conta por título
+        self.sem_prazos = False  # faltam os números dos prazos: a página de crédito não oferece a gravação no ERP
         # O registro da carteira na extração (bi/carteira.py Carteira, que o painel do PC entrega depois de criar o
         # banco): (ativos, cadastro, data, tabelas do cache anterior) -> as tabelas para o cache novo. None: leva as do
         # cache anterior.
@@ -382,6 +392,7 @@ class Cache:
         sem_bloqueio = _tabela_diferente(con, TABELAS_BLOQUEIOS) is not None
         sem_cnpj = _tabela_diferente(con, TABELAS_CNPJ) is not None
         sem_parcelas_detalhe = _tabela_diferente(con, TABELAS_PARCELAS_DETALHE) is not None
+        sem_prazos = _tabela_diferente(con, TABELAS_PRAZOS) is not None
         with self._trava:
             if self._con is not None:
                 self._con.close()
@@ -402,6 +413,7 @@ class Cache:
             self.sem_bloqueio = sem_bloqueio
             self.sem_cnpj = sem_cnpj
             self.sem_parcelas_detalhe = sem_parcelas_detalhe
+            self.sem_prazos = sem_prazos
 
     def data_ref(self) -> dt.date | None:
         v = self.info.get("data_ref")
@@ -421,8 +433,9 @@ class Cache:
     def conferir(arquivo: Path) -> dict[str, str]:
         """Abre um cache vindo de fora e confere se tem todas as tabelas; devolve a tabela info. O detalhe por
         cliente, os pedidos (resumo e um a um), a rede, o crédito, a carteira, os brindes, a comissão (das vendas e de
-        promotor), as devoluções nota a nota, o bloqueio, o CNPJ dos clientes e as parcelas uma a uma podem faltar (pacote
-        do PC com o código anterior), mas, se vierem, têm de estar no formato atual."""
+        promotor), as devoluções nota a nota, o bloqueio, o CNPJ dos clientes, as parcelas uma a uma e os números dos
+        prazos podem faltar (pacote do PC ou do coletor com o código anterior), mas, se vierem, têm de estar no formato
+        atual."""
         con = duckdb.connect(str(arquivo), read_only=True)
         try:
             nome = (_tabela_diferente(con) or _tabela_diferente(con, TABELAS_DETALHE, faltar_pode=True)
@@ -438,7 +451,8 @@ class Cache:
                     or _tabela_diferente(con, TABELAS_DEVOLUCOES_NOTAS, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_BLOQUEIOS, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_CNPJ, faltar_pode=True)
-                    or _tabela_diferente(con, TABELAS_PARCELAS_DETALHE, faltar_pode=True))
+                    or _tabela_diferente(con, TABELAS_PARCELAS_DETALHE, faltar_pode=True)
+                    or _tabela_diferente(con, TABELAS_PRAZOS, faltar_pode=True))
             if nome:
                 raise ValueError(f"a tabela {nome} do cache recebido não tem as colunas esperadas")
             info = dict(con.execute("SELECT chave, valor FROM info").fetchall())
@@ -460,10 +474,10 @@ class Cache:
     def desatualizado(self) -> bool:
         """True se a cópia do banco é mais nova que a usada no cache, ou se o cache é de uma versão anterior. Pedidos,
         redes, crédito, parcelas, a carteira, os brindes, a comissão (das vendas e de promotor), as notas de devolução, o
-        bloqueio, o CNPJ ou as parcelas uma a uma que não deu para ler ou registrar (pedidos_erro, pedidos_detalhe_erro,
-        rede_erro, credito_erro, parcelas_erro, carteira_erro, brindes_erro, comissao_erro, comissao_promotores_erro,
-        devolucoes_notas_erro, bloqueio_erro, cnpj_erro, parcelas_detalhe_erro) esperam a próxima cópia, em vez de extrair
-        tudo de novo a cada minuto."""
+        bloqueio, o CNPJ, as parcelas uma a uma ou os números dos prazos que não deu para ler ou registrar (pedidos_erro,
+        pedidos_detalhe_erro, rede_erro, credito_erro, parcelas_erro, carteira_erro, brindes_erro, comissao_erro,
+        comissao_promotores_erro, devolucoes_notas_erro, bloqueio_erro, cnpj_erro, parcelas_detalhe_erro, prazos_erro)
+        esperam a próxima cópia, em vez de extrair tudo de novo a cada minuto."""
         try:
             mtime = self.banco.stat().st_mtime
         except OSError:
@@ -482,6 +496,7 @@ class Cache:
                 or (self.sem_bloqueio and not self.info.get("bloqueio_erro"))
                 or (self.sem_cnpj and not self.info.get("cnpj_erro"))
                 or (self.sem_parcelas_detalhe and not self.info.get("parcelas_detalhe_erro"))
+                or (self.sem_prazos and not self.info.get("prazos_erro"))
                 or float(self.info.get("banco_mtime", 0)) < mtime - 1)
 
     # --- extração ------------------------------------------------------------------------
@@ -509,12 +524,13 @@ class Cache:
             self._carteira(dados)
             self.estado["etapa"] = "Gravando cache local"
             # pedidos, rede, crédito, parcelas, carteira, brindes, comissão (das vendas e de promotor), notas de
-            # devolução, bloqueio, CNPJ e parcelas uma a uma: a leitura (ou o registro) pode ter falhado
+            # devolução, bloqueio, CNPJ, parcelas uma a uma e números dos prazos: a leitura (ou o registro) pode ter
+            # falhado
             opcionais = {k: v for k, v in {**TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE,
                                            **TABELAS_CREDITO, **TABELAS_PARCELAS, **TABELAS_CARTEIRA,
                                            **TABELAS_BRINDES, **TABELAS_COMISSAO, **TABELAS_COMISSAO_PROMOTORES,
                                            **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ,
-                                           **TABELAS_PARCELAS_DETALHE}.items()
+                                           **TABELAS_PARCELAS_DETALHE, **TABELAS_PRAZOS}.items()
                          if k in dados}
             pedidos = "pedidos_venda" in opcionais
             for nome in {**TABELAS, **TABELAS_DETALHE, **opcionais}:
@@ -954,6 +970,20 @@ class Cache:
             except Exception as e:
                 log.warning("não deu para ler o CNPJ dos clientes (a capa de um cadastro novo não liga ao cliente): %s", e)
                 cnpj_erro = str(e)[:300]
+            # O número do prazo de cada cliente e os prazos do ERP (a gravação do limite e do prazo), também à parte: os
+            # dois vêm juntos ou nenhum.
+            self.estado["etapa"] = "Lendo os prazos do ERP"
+            prazos_erro = None
+            try:
+                do_cliente = [(i, int(p)) for i, p in bd.consulta(
+                    "SELECT ID_CLIENTE, ID_OPCAOPAGAMENTO FROM CLIENTES WHERE ID_OPCAOPAGAMENTO > 0")]
+                prazos = [(i, " ".join(str(n or "").split()), int(x or 0)) for i, n, x in bd.consulta(
+                    "SELECT ID_OPCAO, NOME, INATIVO FROM OPCAOPAGAMENTO")]
+                dados["clientes_prazo"], dados["prazos_erp"] = do_cliente, prazos
+                del do_cliente, prazos
+            except Exception as e:
+                log.warning("não deu para ler os números dos prazos (a página de crédito fica sem a gravação no ERP): %s", e)
+                prazos_erro = str(e)[:300]
         # Conectar regrava o cabeçalho do .GDB e muda a data do arquivo. Guardar a data de antes fazia cada
         # extração parecer uma cópia nova (e o painel extraía de novo a cada minuto); a de depois fica parada.
         banco_mtime = copia_mtime if self.ao_vivo else self.banco.stat().st_mtime
@@ -977,5 +1007,6 @@ class Cache:
             *([("bloqueio_erro", bloqueio_erro)] if bloqueio_erro else []),
             *([("cnpj_erro", cnpj_erro)] if cnpj_erro else []),
             *([("parcelas_detalhe_erro", parcelas_detalhe_erro)] if parcelas_detalhe_erro else []),
+            *([("prazos_erro", prazos_erro)] if prazos_erro else []),
         ]
         return dados

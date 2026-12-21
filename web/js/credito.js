@@ -58,7 +58,7 @@ let ctx = null;
 // /api/credito/rentabilidade trouxe dos clientes escolhidos (lendoRentab: o pedido em andamento).
 const estado = { clientes: [], mes: null, ano: null, vendedor: null, ordens: ORDEM_PADRAO, limite: null, dados: null, pedido: 0,
   busca: 0, analise: 0, parecer: null, reanalises: null, historico: 0, rascunho: null, serasa: null, lendoSerasa: 0,
-  enviandoSerasa: false, rentab: null, lendoRentab: 0 };
+  enviandoSerasa: false, rentab: null, lendoRentab: 0, vigia: 0 };
 
 export function montarCredito(container, contexto) {
   ctx = contexto;
@@ -103,7 +103,7 @@ export function montarCredito(container, contexto) {
         <button class="btn btn-limpar" type="button" id="cr-limpar" hidden>${icone("x")}Limpar filtros</button>
         <a class="btn cr-novo" href="#/credito-capa" title="A capa de análise de crédito de um cadastro novo ou de uma reanálise">${icone("caderneta")}<span>Capa de análise de crédito</span></a>
         <a class="btn cr-novo" href="#/credito-avalista" title="O contrato de avalista: para quando o cliente compra num CNPJ que não está no nome dele">${icone("escudo")}<span>Avalista</span></a>
-        ${ctx.admin ? `<a class="btn btn-config" href="#/config-credito" title="Prazo mínimo entre reanálises e validade dos dados do Serasa">${icone("ajustes")}<span>Configurar</span></a>` : ""}
+        ${ctx.admin ? `<a class="btn btn-config" href="#/config-credito" title="Prazo mínimo entre reanálises, validade dos dados do Serasa e quem pode gravar no ERP">${icone("ajustes")}<span>Configurar</span></a>` : ""}
       </div>
       <div class="cr-escolhidos" id="cr-escolhidos" aria-label="Clientes escolhidos" hidden></div>
     </div>
@@ -1208,6 +1208,8 @@ function ligarReanalises() {
   card.addEventListener("click", (e) => {
     const b = e.target.closest("[data-excluir]");
     if (b) excluirReanalise(Number(b.dataset.excluir), b);
+    const g = e.target.closest("[data-gravar]");
+    if (g) gravarNoErp(g);
   });
   desenharHistorico(); // a página refeita por um filtro já mostra as do mesmo cliente enquanto lê de novo
   carregarReanalises();
@@ -1228,7 +1230,96 @@ async function carregarReanalises() {
   desenharRegistro();
 }
 
-// A última reanálise contra o cadastro de hoje do ERP (o painel não muda o ERP: a pessoa muda lá).
+// ---------- a gravação do limite e do prazo no ERP (bi/gravacao.py) ----------
+// A decisão mais recente do cliente (reanálise ou capa) contra o que se sabe do cadastro do ERP, e, para quem o
+// administrador marcou em Configurar, o botão que manda gravar. As regras são do servidor: aqui só se mostra.
+function blocoErp(r) {
+  const g = r.gravacao, lista = r.reanalises || [];
+  if (!g) return lista.length ? situacaoErp(lista[0]) : ""; // o servidor ainda não manda a gravação
+  const d = g.decisao, u = g.ultimo;
+  if (!d) return "";
+  const dec = `${fmt.moeda2(d.limite)} · ${esc(d.prazo)}`;
+  const erp = `${fmt.moeda2(g.erp.limite)} · ${esc(g.erp.prazo || "sem prazo")}`;
+  if (g.situacao === "gravando") {
+    return `<p class="cr-erp cr-erp-gravando" role="status">${icone("relogio")}<span>Gravando no ERP <b>${dec}</b>, a pedido de
+      ${esc(u.pedido_por)} (${fmt.dataHora(u.pedido_em)}). ${u.tentativas
+        ? "O cadastro do cliente estava em uso no ERP naquele instante; o coletor está tentando de novo."
+        : "O coletor grava em até 20 segundos."}</span></p>`;
+  }
+  if (g.situacao === "igual") {
+    let texto;
+    if (g.erp.fonte === "coletor" && u?.situacao === "gravado") {
+      texto = `Gravado no ERP pelo painel em ${fmt.dataHora(u.em)}, a pedido de ${esc(u.pedido_por)}: <b>${dec}</b>. A próxima leitura do ERP confirma.`;
+    } else if (g.erp.fonte === "coletor") {
+      texto = `O cadastro do ERP já estava com <b>${dec}</b> quando o coletor conferiu, em ${fmt.dataHora(u.em)}. Nada precisou ser gravado.`;
+    } else {
+      texto = `O cadastro do ERP já está com o limite e o prazo da última decisão.${g.gravada
+        ? ` Gravado pelo painel em ${fmt.dataHora(g.gravada.em)}, a pedido de ${esc(g.gravada.por)}.` : ""}`;
+    }
+    return `<p class="cr-erp bom">${icone("certo")}<span>${texto}</span></p>`;
+  }
+  const partes = [g.erp.fonte === "coletor"
+    ? `O cadastro do ERP mudou depois da última leitura: está com <b>${erp}</b>, diferente da última decisão (${dec}).`
+    : `O cadastro do ERP está com <b>${erp}</b>, diferente da última decisão (${dec}).`];
+  if (g.desfeita) partes.push(`O painel gravou esta decisão em ${fmt.dataHora(g.gravada.em)}; depois disso o cadastro foi mudado no ERP.`);
+  if (u?.da_decisao && ["recusado", "falhou", "expirado"].includes(u.situacao) && u.codigo !== "mudou") {
+    partes.push(`A gravação pedida em ${fmt.dataHora(u.pedido_em)} não foi feita: ${esc(u.erro || "o coletor não disse o motivo")}.`);
+  }
+  let acao = "";
+  if (g.pode && g.motivo) acao = `<small class="cr-erp-motivo">Não dá para gravar agora: ${esc(g.motivo)}.</small>`;
+  else if (g.pode) {
+    acao = `<button type="button" class="btn primario cr-erp-gravar" data-gravar>${icone("disco")}${g.erp.fonte === "coletor" ? "Gravar mesmo assim" : "Gravar no ERP"}</button>`;
+  }
+  return `<div class="cr-erp ruim cr-erp-acao">${icone("alerta")}<span>${partes.join(" ")}</span>${acao}</div>`;
+}
+
+// Enquanto o coletor não responde, a página pergunta de novo a cada 2,5 segundos (só a parte das reanálises; o
+// formulário de registro, que a pessoa pode estar preenchendo, fica como está).
+function vigiarGravacao() {
+  clearTimeout(estado.vigia);
+  const r = estado.reanalises;
+  if (r?.gravacao?.situacao !== "gravando" || !document.getElementById("cr-reanalises")) return;
+  estado.vigia = setTimeout(async () => {
+    const atual = estado.reanalises;
+    if (atual !== r || !document.getElementById("cr-reanalises") || estado.clientes.length !== 1
+      || estado.clientes[0].id !== r.cliente) return;
+    try {
+      const novo = await api(`/api/credito/reanalises?cliente=${r.cliente}`);
+      if (estado.reanalises !== r) return; // a pessoa mudou de cliente ou registrou outra coisa enquanto isso
+      estado.reanalises = { ...novo, cliente: r.cliente, chave: r.chave };
+      const g = novo.gravacao, u = g?.ultimo;
+      if (g?.situacao !== "gravando" && u) {
+        if (u.situacao === "gravado") toast("Limite e prazo gravados no ERP.");
+        else if (u.situacao === "ja_estava") toast("O cadastro do ERP já estava com esse limite e esse prazo.");
+        else toast(u.codigo === "mudou" ? "Não gravado: o cadastro mudou no ERP. Veja como ele está agora."
+          : `Não gravado: ${u.erro || "o coletor não atendeu"}.`, "erro");
+      }
+    } catch { /* o site não respondeu agora: tenta de novo na próxima volta */ }
+    desenharHistorico();
+  }, 2500);
+}
+
+async function gravarNoErp(botao) {
+  const r = estado.reanalises, g = r?.gravacao, d = g?.decisao;
+  if (!d) return;
+  const antes = `${fmt.moeda2(g.erp.limite)} · ${g.erp.prazo || "sem prazo"}`, depois = `${fmt.moeda2(d.limite)} · ${d.prazo}`;
+  if (!confirm(`Gravar no cadastro do ERP?\n\n${r.cadastro.nome} (código ${r.cliente})\n\nHoje no ERP: ${antes}\nVai ficar: ${depois}\n\nVale na hora para os próximos pedidos do cliente.`)) return;
+  botao.disabled = true;
+  try {
+    const novo = await api("/api/credito/gravar", { json: { cliente: r.cliente, origem: d.origem, id: d.id,
+      limite_visto: g.erp.limite, prazo_visto: g.erp.prazo } });
+    if (estado.reanalises !== r) return;
+    estado.reanalises = { ...novo, cliente: r.cliente, chave: r.chave };
+    desenharHistorico();
+    toast("Pedido enviado ao coletor. Ele grava em até 20 segundos.");
+  } catch (e) {
+    toast(e.message, "erro");
+    if (estado.reanalises === r) carregarReanalises(); // o cadastro ou a decisão mudou: mostra como está agora
+  }
+}
+
+// A última reanálise contra o cadastro de hoje do ERP: o que a página mostrava antes de a gravação existir (segue para
+// quando o servidor não manda a parte da gravação).
 function situacaoErp(x) {
   const e = x.erp;
   if (!e) return "";
@@ -1292,7 +1383,7 @@ function situacaoCapa(x) {
     texto = `No ERP: ${cliente()}, já com o limite e o prazo concedidos.`;
   } else if (e.situacao === "diferente") {
     [classe, ic] = ["ruim", "alerta"];
-    texto = `No ERP: ${cliente()}, com <b>${fmt.moeda2(e.limite)} · ${esc(e.prazo || "sem prazo")}</b>, diferente do concedido.`;
+    texto = `No ERP: ${cliente()}, com <b>${fmt.moeda2(e.limite)} · ${esc(e.prazo || "sem prazo")}</b>, diferente do concedido. Quem pode gravar no ERP pelo painel grava na página do cliente.`;
   } else if (e.situacao === "fora_do_erp") {
     ic = "relogio";
     texto = "Ainda não está no ERP. Quando o cliente for cadastrado lá, a capa e o Serasa aparecem na página de Crédito dele.";
@@ -1362,7 +1453,7 @@ function desenharHistorico() {
     // as reanálises pelo parecer e as capas juntas, da mais nova para a mais antiga (excluir uma capa é na página dela)
     const todas = [...lista.map((x) => [x.feita_em, itemReanalise(x)]), ...capas.map((x) => [x.feita_em, itemCapa(x, { excluir: false })])]
       .sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
-    corpo = avisoBloqueio(r.bloqueio) + (lista.length ? situacaoErp(lista[0]) : "") + `<ol class="cr-hist">${todas.map((x) => x[1]).join("")}</ol>`;
+    corpo = avisoBloqueio(r.bloqueio) + blocoErp(r) + `<ol class="cr-hist">${todas.map((x) => x[1]).join("")}</ol>`;
   }
   const partes = [lista.length && `${lista.length} reanálise${lista.length === 1 ? "" : "s"} pelo parecer`,
     capas.length && `${capas.length === 1 ? "uma capa" : `${capas.length} capas`} de análise de crédito`].filter(Boolean);
@@ -1372,6 +1463,7 @@ function desenharHistorico() {
     <div class="cartao-cab"><div><h3>${icone("caderneta")}Reanálises deste cliente</h3><p class="sub">${sub}</p></div>
       ${r.ativo ? `<a class="btn cr-novo" href="#/credito-capa?c=${r.cliente}" title="A capa de análise de crédito deste cliente, como reanálise">${icone("caderneta")}<span>Fazer a capa de análise</span></a>` : ""}</div>
     ${corpo}`;
+  vigiarGravacao();
 }
 
 function desenharRegistro() {
@@ -1386,7 +1478,9 @@ function desenharRegistro() {
   alvo.innerHTML = `
     <form class="cr-registro-form" id="cr-registro-form" novalidate>
       <div class="cr-registro-cab"><h4>${icone("caderneta")}Registrar reanálise</h4>
-        <p>Grava a decisão com os números do cliente de agora (dados até ${fmt.dataHora(r.dados_ate)}). O painel não muda o ERP: depois de registrar, mude o limite e o prazo lá.</p></div>
+        <p>Grava a decisão com os números do cliente de agora (dados até ${fmt.dataHora(r.dados_ate)}). ${r.gravacao?.pode
+          ? "Registrar não muda o ERP: depois de registrar, mande gravar pelo botão “Gravar no ERP”, em “Reanálises deste cliente”."
+          : "O painel não muda o ERP: depois de registrar, mude o limite e o prazo lá."}</p></div>
       <div class="cr-registro-campos">
         <label class="campo-form"><span>Limite liberado (R$)</span>
           <input type="text" name="liberado" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(liberado)}"></label>
@@ -1470,7 +1564,9 @@ async function registrar(f) {
     estado.reanalises = { ...novo, cliente: a.cliente.id };
     desenharHistorico();
     desenharRegistro();
-    toast(novo.ja_existia ? "Esta reanálise já estava registrada." : "Reanálise registrada. Agora mude o limite e o prazo no ERP.");
+    toast(novo.ja_existia ? "Esta reanálise já estava registrada."
+      : novo.gravacao?.pode ? "Reanálise registrada. Para pôr no ERP, use o botão “Gravar no ERP”."
+      : "Reanálise registrada. Agora mude o limite e o prazo no ERP.");
   } catch (e) {
     toast(e.message, "erro");
     if (e.status === 400 && /atualizados/.test(e.message)) carregar(true); // extração nova: refaz a página e o parecer
@@ -1560,6 +1656,13 @@ function comoCalcula(d, i) {
             pontualidade, o que está em aberto, os 12 meses da regra, o mês a mês, o bloqueio no ERP e o parecer), para
             comparar decisões depois e para o Assistente. O registro não muda o ERP e fica só no site. Não dá para editar: quem registrou ou
             um administrador exclui e registra de novo.</li>
+          <li><b>Gravar no ERP</b> (em “Reanálises deste cliente”): a página compara a decisão mais recente do cliente
+            (a reanálise ou a capa de análise) com o cadastro do ERP. Quando são diferentes, quem o administrador marcou em
+            Configurar vê o botão “Gravar no ERP”: o painel manda o limite e o prazo ao coletor, que relê o cadastro, só
+            grava se ele ainda está como a página mostrava e confirma em até 20 segundos. Se alguém mudou o cadastro no
+            ERP nesse meio tempo, nada é gravado e a página mostra como ele está. O painel muda só o limite e o prazo;
+            bloqueio, vendedor e o resto do cadastro continuam sendo mudados no ERP. Fica registrado quem pediu cada
+            gravação, com o antes e o depois.</li>
           <li><b>Prazo mínimo entre reanálises:</b> ${d.regras ? (d.regras.intervalo_reanalise_dias
               ? `${d.regras.intervalo_reanalise_dias} dias` : "desligado (0 dias)") : "o que o administrador definir"},
             em Configurar (administrador). Depois de uma reanálise do cliente, um <b>aumento</b> de limite só pode ser

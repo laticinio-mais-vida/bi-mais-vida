@@ -363,10 +363,10 @@ class TestPrazoMinimo(Base):
 
     def test_regras(self):
         self.assertEqual(ConfigCredito(self.banco).atual(),
-                         {"versao": 1, "intervalo_reanalise_dias": 30, "serasa_validade_dias": 90})
+                         {"versao": 1, "intervalo_reanalise_dias": 30, "serasa_validade_dias": 90, "gravar_erp": []})
         self.assertEqual(self.config.validar({}), PADRAO_REGRAS)
         self.assertEqual(self.config.validar({"intervalo_reanalise_dias": "15", "serasa_validade_dias": 60.0}),
-                         {"versao": 1, "intervalo_reanalise_dias": 15, "serasa_validade_dias": 60})
+                         {"versao": 1, "intervalo_reanalise_dias": 15, "serasa_validade_dias": 60, "gravar_erp": []})
         for errado in ({"intervalo_reanalise_dias": -1}, {"intervalo_reanalise_dias": 366},
                        {"intervalo_reanalise_dias": 1.5}, {"intervalo_reanalise_dias": "abc"},
                        {"intervalo_reanalise_dias": True}, {"intervalo_reanalise_dias": None},

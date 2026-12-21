@@ -1718,9 +1718,10 @@ no ERP, na ordem dos dias) e a justificativa (de 10 a 2.000 letras). O painel gr
 naquele momento, calculado no servidor a partir dos dados (a página não manda números). Depois de algumas centenas de
 registros, isso vira a base para uma IA ajudar nas decisões de crédito.
 
-- **O painel não muda o ERP:** depois de registrar, a pessoa muda o limite e o prazo lá. O cartão **Reanálises deste
-  cliente** mostra as anteriores (da mais nova para a mais antiga, com os números do dia) e compara a última com o
-  cadastro de hoje: já aplicado, aguardando a próxima atualização dos dados ou diferente.
+- **Registrar não muda o ERP:** depois de registrar, quem tem a permissão manda gravar pelo botão (veja
+  [Gravar no ERP](#gravar-no-erp)); os outros mudam o limite e o prazo lá. O cartão **Reanálises deste cliente** mostra
+  as anteriores (da mais nova para a mais antiga, com os números do dia) e compara a decisão mais recente com o
+  cadastro do ERP: igual, diferente ou sendo gravada.
 - **Só no site:** o banco do PC é outro, e as reanálises ficam todas num lugar só. No painel do PC, a página avisa.
 - **Não dá para editar:** quem registrou ou um administrador exclui e registra de novo. A excluída some da página e do
   Assistente, mas fica guardada no banco (com quem excluiu e quando).
@@ -1761,6 +1762,42 @@ registros, isso vira a base para uma IA ajudar nas decisões de crédito.
   registrando o mesmo cliente ao mesmo tempo passam uma de cada vez.
 - O retrato leva também o último envio do Serasa do cliente (`serasa`: emissão, idade, fundação, score, faixas,
   pontualidade em R$ e anotações), ou `null` quando não há nenhum.
+
+### Gravar no ERP
+
+Quem o administrador marcar manda o painel pôr no cadastro do ERP o limite e o prazo da decisão mais recente do cliente
+(a última reanálise pelo parecer ou a última capa de análise, a que for mais nova). É a única coisa que o painel muda
+no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gravacao.py`.
+
+- **Quem pode:** em **Configurar** (na página de crédito), o administrador marca as pessoas em "Quem pode gravar no
+  ERP", entre as que têm a página Reavaliação de Crédito. Ninguém vem marcado, nem ele. Não há teto de valor nem de
+  quantidade.
+- **Onde:** no cartão **Reanálises deste cliente**. Quando o cadastro do ERP está diferente da decisão, quem pode vê o
+  botão **Gravar no ERP**; a página mostra como o cadastro está e como vai ficar e pede confirmação. Quem não pode vê
+  só a situação.
+- **O caminho:** o site guarda o pedido e o entrega ao coletor na resposta do sinal dele (até 20 segundos). O coletor
+  relê o cadastro, só grava se ele ainda está como a página mostrava, relê depois de gravar e devolve o resultado. A
+  página acompanha sozinha e avisa: gravado, já estava com esses valores, ou por que não gravou.
+- **Quando não grava:** o cadastro mudou no ERP depois da última leitura (a página mostra como ele está e deixa pedir
+  de novo, sabendo disso); o cadastro do cliente está em uso no ERP naquele instante (o coletor tenta de novo a cada 20
+  segundos, por até 3 minutos); o prazo não existe mais ou está inativo no ERP; a gravação está desligada no coletor ou
+  ele está sem dar sinal (o botão dá lugar ao motivo).
+- **O que muda no ERP:** uma linha de `CLIENTES`, três colunas (`LIMITECREDITO`, `ID_OPCAOPAGAMENTO` e
+  `DATAULTIMAATUALIZACAO`, a data que o programa do ERP também põe ao salvar). Bloqueio, vendedor e o resto do cadastro
+  continuam sendo mudados no ERP.
+- **O registro:** o ERP não guarda quem mudou um limite. O painel guarda cada pedido (tabela `credito_gravacoes`): quem
+  pediu, quando, o cadastro de antes, o que foi gravado e o resultado. No coletor, cada gravação fica em
+  `logs/gravacoes.log`.
+- **Depois:** a leitura seguinte do ERP confirma. Se o painel gravou e uma leitura posterior traz outro valor, alguém
+  mudou no ERP depois, e a página avisa.
+- **Para ligar:** a gravação vem desligada no coletor (`[gravacao] ligada = nao` no `config.ini` dele). O passo a passo
+  está em [docs/publicacao_vps.md](docs/publicacao_vps.md), "Gravação do limite e do prazo no ERP".
+
+`clientes_prazo` e `prazos_erp` (no cache, só para a gravação): o número do prazo de cada cliente
+(`CLIENTES.ID_OPCAOPAGAMENTO`) e todos os prazos do ERP (`OPCAOPAGAMENTO`: número, nome e se está inativo). O cadastro
+guarda o número, e há nomes repetidos ("300 DIAS" tem dois números; "07 DIAS" e "7 DIAS" são prazos diferentes): quando
+dois prazos ativos têm o mesmo nome, vale o que mais clientes usam, e no empate o painel não escolhe. Grupo opcional do
+cache: sem ele (o coletor com o código anterior), a página mostra a situação e avisa que a gravação ainda não dá.
 
 ### CNPJ dos clientes no cache
 
@@ -2233,6 +2270,7 @@ O painel usa dois bancos, cada um para uma coisa:
 | `credito_serasa` | os dados do Serasa, só no site (migração 038): uma linha por envio, que não muda depois, com o cliente, o CNPJ e a razão social do relatório, a emissão, o hash do arquivo (o mesmo PDF não grava duas vezes), a fundação, o score e o resto em `dados` (veja [Dados do Serasa](#dados-do-serasa)) e quem enviou; o excluído fica com `excluido_em` |
 | `credito_capas` | as capas de análise de crédito, só no site (migração 046): uma linha por capa, que não muda depois, com o tipo (cadastro novo ou reanálise), o cliente da reanálise (`id_cliente`; vazio no cadastro novo, que liga pelo CNPJ), o CNPJ (só os dígitos), o nome, o vendedor, o PDF do Serasa (`serasa_id`), o porte, as respostas da capa com os pontos e de onde vieram (`respostas`), a pontuação, a faixa, a indicação (`indicacao`, com o limite sugerido e o máximo também em colunas), o limite e o prazo de antes (na reanálise), os concedidos, as observações, a justificativa, o código de onde veio o histórico Mais Vida e a extração, a regra do prazo mínimo que o administrador passou (`bloqueio`) e quem registrou; a excluída fica com `excluida_em`. A edição (migração 049) grava uma linha nova com `versao_anterior` (a que ela substitui) e `editada_em/por/por_nome`, repetindo o `feita_em/por` do registro; a de antes fica com `substituida_em`. A 046 também deixa `credito_serasa.id_cliente` vazio para o PDF do cadastro novo |
 | `credito_avalistas` | os contratos de avalista, só no site (migração 050): uma linha por contrato, com o tipo de quem garante (`pj` ou `pf`), tudo o que foi digitado (`dados`), cópias para a lista e a busca (a compradora e quem garante, com o CNPJ ou o CPF sem pontuação, só quando conferem), o cliente do ERP de onde veio a compradora (`id_cliente`, opcional), a `versao` (sobe a cada gravação) e quem fez e quem editou; o excluído fica com `excluido_em`. Os dados da Mais Vida que saem no contrato ficam em `regras`, com o nome `avalista` |
+| `credito_gravacoes` | os pedidos de gravação do limite e do prazo no ERP, só no site (migração 054): uma linha por pedido, nunca apagada, com o cliente, a decisão gravada (`origem` e `id_origem`: a reanálise ou a capa), o cadastro que a pessoa viu ao pedir (`limite_antes`, `id_prazo_antes`), o que vai para o ERP (`limite_novo`, `id_prazo_novo`), quem pediu e quando, a situação (aguardando, gravado, já estava, recusado, falhou ou expirado), quantas vezes o coletor achou o cadastro em uso, a hora em que ele atendeu, o que ele achou no cadastro (`limite_lido`, `id_prazo_lido`) e o motivo quando não gravou. Quem pode pedir fica em `regras`, com o nome `credito` (chave `gravar_erp`) |
 | `sincronizacoes` | a página Sincronização, só no site (migração 053): uma linha por sincronização (a leitura do ERP feita pelo coletor ou o pacote do computador da empresa), com a origem (agenda, pedido, à mão ou PC), quem pediu, o começo e o fim, quanto levou, o tamanho do pacote, quando chegou e o resultado; as linhas com mais de 90 dias são apagadas |
 | `parametros` | o segredo que assina os cookies de sessão |
 
@@ -2328,11 +2366,16 @@ O coletor faz o que o painel deste computador faz para o site, sem depender da c
 `config.ini` dele, conecta no Firebird de produção, monta o mesmo cache e manda pelo mesmo caminho (a mesma chave, a
 mesma rota). O site não muda e não sabe de onde veio o pacote.
 
-- **Só lê.** A transação é somente leitura (o próprio Firebird recusa gravar nela, seja qual for o usuário) e a
-  conexão recusa o que não for `SELECT` (`bi/fb.py`); as 32 consultas da extração estão escritas no código e os testes
-  conferem uma a uma (`tests/test_coletor.py`, `TestSoSelect`). O mais seguro é um usuário do Firebird só com
+- **A leitura só lê.** A transação é somente leitura (o próprio Firebird recusa gravar nela, seja qual for o usuário)
+  e a conexão recusa o que não for `SELECT` (`bi/fb.py`); as 34 consultas da extração estão escritas no código e os
+  testes conferem uma a uma (`tests/test_coletor.py`, `TestSoSelect`). O mais seguro é um usuário do Firebird só com
   `GRANT SELECT` nas 23 tabelas da extração (`--permissoes`); em 15/12/2026 decidiu-se usar o `SYSDBA`, e o teste de
   conexão avisa.
+- **Grava uma coisa só, e só se ligarem.** Com `[gravacao] ligada = sim` no `config.ini` dele (o padrão é `nao`, e o
+  site não consegue ligar), o coletor atende os pedidos de [Gravar no ERP](#gravar-no-erp): muda o limite e o prazo de
+  um cliente, por uma conexão à parte e uma instrução fixa (`bi/fb_gravacao.py`). O pedido chega na resposta do sinal,
+  como uma ordem assinada com a chave do envio, só com campos (`bi/ordem_gravacao.py`); os testes conferem que nada
+  mais grava (`tests/test_fb_gravacao.py`).
 - **Não fica conectado.** Conecta, lê por uns 6 minutos (medido no banco de produção) e desconecta. Com o banco fora
   do ar, anota no log e tenta de novo sozinho. `docker stop bi_coletor` encerra na hora; `docker start bi_coletor`
   religa.
@@ -2460,6 +2503,8 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `web/js/crm.js`, `web/js/configcrm.js` | a página CRM e a configuração dela |
 | `bi/inadimplencia.py` | página Inadimplência: as parcelas em aberto de hoje, o fim de cada mês refeito pelas datas, a lista de cobrança com os alertas, os cortes por supervisor, vendedor, cidade, área e prazo, o comportamento de pagamento e o Excel e o PDF da lista |
 | `web/js/inadimplencia.js` | a página Inadimplência (as quatro abas) |
+| `bi/gravacao.py` | gravação do limite e do prazo no ERP, do lado do site: quem pode pedir (a lista do administrador), o pedido (só a decisão mais recente, um por cliente, partindo do cadastro que a pessoa viu), a ordem que vai ao coletor, os resultados que ele conta e a situação que a página mostra |
+| `bi/ordem_gravacao.py` | a ordem de gravação que o site entrega ao coletor: os campos, a assinatura com a chave do envio e a conferência (formato, assinatura e validade); o site e o coletor usam o mesmo arquivo |
 | `bi/sincronizacao.py` | página Sincronização: o sinal do coletor, o pedido de uma leitura na hora (quando pode e quando expira) e o histórico |
 | `web/js/sincronizacao.js` | a página Sincronização, com a barra de andamento |
 | `bi/reanalise.py` | as reanálises de crédito (tabela credito_reanalises, só no site): registrar com o retrato, listar, excluir e o que o Assistente lê (por cliente e parecidas); as regras do crédito (tabela regras) e o prazo mínimo entre reanálises |
@@ -2487,6 +2532,7 @@ salvou e quando, e as anteriores ficam guardadas. O padrão reproduz exatamente 
 | `bi/configuracao.py` | regras editáveis, padrões do Power BI e as versões das regras no banco |
 | `bi/acesso.py` | usuários (no PostgreSQL), senhas (PBKDF2), sessões assinadas e permissões |
 | `bi/planilhas.py` | leitura das planilhas de metas |
+| `bi/fb_gravacao.py` | a única gravação do BI no ERP, no coletor: a conexão de escrita e a instrução fixa que muda o limite e o prazo de um cliente (relê, confere, grava, relê e confirma; desiste sem gravar se o cadastro está em uso) |
 | `bi/fb.py` | conexão somente leitura com o Firebird 2.1 (a mesma do Painel Comercial ES): transação de leitura, em snapshot ou read committed, e recusa de todo comando que não seja `SELECT` |
 | `bi/publicacao.py` | envio do cache e das planilhas ao VPS (no PC; o coletor manda só o cache) e recebimento com conferência (no VPS) |
 | `web/` | página: HTML, CSS (identidade do Guia da Marca 2026) e JavaScript |

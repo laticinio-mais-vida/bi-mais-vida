@@ -28,6 +28,8 @@ $arquivos = [ordered]@{
     "bi\carteira.py"                    = "bi-coletor/bi/carteira.py"
     "bi\coletor.py"                     = "bi-coletor/bi/coletor.py"
     "bi\fb.py"                          = "bi-coletor/bi/fb.py"
+    "bi\fb_gravacao.py"                 = "bi-coletor/bi/fb_gravacao.py"
+    "bi\ordem_gravacao.py"              = "bi-coletor/bi/ordem_gravacao.py"
     "bi\publicacao.py"                  = "bi-coletor/bi/publicacao.py"
 }
 

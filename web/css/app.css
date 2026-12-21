@@ -1616,6 +1616,28 @@ table.dados.cr-titulos tr.cr-parcela.fim td { border-bottom: 1px solid var(--lin
 .cr-erp.bom .ic { color: var(--cr-bom); }
 .cr-erp.ruim { border-color: var(--cr-ruim); }
 .cr-erp.ruim .ic { color: var(--cr-ruim); }
+/* Configurar do crédito: as duas partes, uma embaixo da outra, ao lado do menu; e quem pode gravar no ERP */
+.cc-secoes { display: grid; gap: 18px; }
+.cc-pessoas { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.cc-pessoa { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--linha); border-radius: 12px; background: var(--surface-2); cursor: pointer; }
+.cc-pessoa:has(input:checked) { border-color: var(--acento); }
+.cc-pessoa input { flex: none; width: 17px; height: 17px; accent-color: var(--acento); }
+.cc-pessoa span { display: flex; flex-direction: column; min-width: 0; }
+.cc-pessoa b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-pessoa small { color: var(--tinta-3); font-size: 12px; }
+.cc-gravar-nota { display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--linha); color: var(--tinta-3); font-size: 12.5px; }
+.cc-gravar-nota .ic { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+/* a gravação no ERP: o texto, o botão à direita e, embaixo, por que não dá para gravar agora */
+.cr-erp-acao { flex-wrap: wrap; align-items: center; }
+.cr-erp-acao > span { flex: 1 1 320px; }
+.cr-erp-acao > .ic { align-self: flex-start; }
+.cr-erp .cr-erp-gravar { flex: none; margin-left: auto; }
+.cr-erp .cr-erp-gravar .ic { color: inherit; margin-top: 0; }
+.cr-erp-motivo { flex: 1 1 100%; padding-left: 25px; color: var(--tinta-3); font-size: 12.5px; }
+.cr-erp-gravando { border-color: var(--acento); }
+.cr-erp-gravando .ic { color: var(--acento); animation: cr-espera 1.4s ease-in-out infinite; }
+@keyframes cr-espera { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .cr-erp-gravando .ic { animation: none; } }
 /* o bloqueio no cadastro do ERP: no cabeçalho do cliente (embaixo do nome), no parecer e na busca */
 .cr-cliente.com-bloqueio { flex-wrap: wrap; }
 .cr-cliente .cr-erp-bloqueio { flex: 1 1 100%; margin: 0; }

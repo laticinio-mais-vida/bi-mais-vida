@@ -32,11 +32,11 @@ class TestPedidosNoCache(unittest.TestCase):
 
     def cache(self, pedidos=True, extras=False, rede=True, credito=True, parcelas=True, carteira=True,
               brindes=True, comissao=True, pedidos_detalhe=True, devolucoes_notas=True, bloqueios=True,
-              cnpj=True, comissao_promotores=True, parcelas_detalhe=True) -> Path:
+              cnpj=True, comissao_promotores=True, parcelas_detalhe=True, prazos=True) -> Path:
         calc = criar_calc(self.pasta, pedidos=pedidos, extras=extras, rede=rede, credito=credito, parcelas=parcelas,
                           carteira=carteira, brindes=brindes, comissao=comissao, pedidos_detalhe=pedidos_detalhe,
                           devolucoes_notas=devolucoes_notas, bloqueios=bloqueios, cnpj=cnpj,
-                          comissao_promotores=comissao_promotores, parcelas_detalhe=parcelas_detalhe)
+                          comissao_promotores=comissao_promotores, parcelas_detalhe=parcelas_detalhe, prazos=prazos)
         calc.cache._con.close()
         return self.pasta / "cache.duckdb"
 
@@ -240,6 +240,37 @@ class TestPedidosNoCache(unittest.TestCase):
         self.assertFalse(c.sem_cnpj)
         c._con.close()
 
+    def test_numeros_dos_prazos_opcionais(self):
+        # sem os números dos prazos (o coletor com o código anterior): vale, e o PC extrai de novo uma vez para
+        # trazê-los; se a leitura falhou, espera a próxima cópia
+        arquivo = self.cache(prazos=False)
+        Cache.conferir(arquivo)
+        banco = self.pasta / "copia.gdb"
+        banco.write_bytes(b"x")
+        os.utime(banco, (time.time() - 3600, time.time() - 3600))
+        ini = configparser.ConfigParser()
+        ini.read_dict({"cache": {"arquivo": arquivo.name}, "banco": {"arquivo": str(banco)}})
+        con = duckdb.connect(str(arquivo))
+        con.execute("UPDATE info SET valor = ? WHERE chave = 'banco_mtime'", [str(time.time())])
+        con.close()
+        c = Cache(ini, self.pasta)
+        self.assertEqual((c.sem_prazos, c.sem_cnpj, c.sem_credito, c.desatualizado()), (True, False, False, True))
+        c.info["prazos_erro"] = "Column unknown ID_OPCAOPAGAMENTO"
+        self.assertFalse(c.desatualizado())
+        c._con.close()
+        con = duckdb.connect(str(arquivo))
+        con.execute("CREATE TABLE prazos_erp (id INTEGER, nome VARCHAR)")  # só uma das duas, e com outras colunas
+        con.close()
+        with self.assertRaises(ValueError) as e:
+            Cache.conferir(arquivo)
+        self.assertIn("prazos", str(e.exception))
+        arquivo.unlink()
+        self.cache()
+        c = Cache(ini, self.pasta)
+        self.assertFalse(c.sem_prazos)
+        self.assertEqual(c.consulta("SELECT id_prazo FROM clientes_prazo WHERE id = 1"), [(7,)])
+        c._con.close()
+
     def test_parcelas_uma_a_uma_opcionais(self):
         # sem as parcelas uma a uma (PC com o código anterior): vale, o crédito funciona e o PC extrai de novo uma vez
         # para trazê-las; se a leitura falhou, espera a próxima cópia
@@ -415,6 +446,7 @@ class _ErpFalso:
     falhar_bloqueio = False
     falhar_cnpj = False
     falhar_detalhes = False
+    falhar_prazos = False
     chamadas: list = []
 
     def __init__(self, *a, **k):
@@ -470,6 +502,12 @@ class _ErpFalso:
                 raise RuntimeError("Column unknown CGC")
             return [(11734, "11.222.333/0001-81"), (9300, "123.456.789-09"),  # CPF fica de fora
                     (10908, b"22333444000155"), (5754, "   "), (4765, "00.000.000/0000-00"), (4766, "11222333000181")]
+        if sql.startswith("SELECT ID_CLIENTE, ID_OPCAOPAGAMENTO FROM CLIENTES"):
+            return [(11734, 21), (10908, 225), (4765, 51)]  # quem não tem prazo (vazio ou 0) nem vem do ERP
+        if sql.startswith("SELECT ID_OPCAO, NOME, INATIVO FROM OPCAOPAGAMENTO"):
+            if type(self).falhar_prazos:
+                raise RuntimeError("Column unknown INATIVO")
+            return [(21, "14 DIAS", 0), (225, " 14  E 21 DIAS ", None), (51, "7 DIAS", 0), (27, "90 DIAS", 1), (9, None, 0)]
         if sql.startswith("SELECT p.ID_PARCELA,"):
             # (parcela, título, número, vencimento, vencimento anterior, quitação, quitado, paga em parte, valor,
             #  recebido, juros, abatimento), como o ERP guarda
@@ -506,6 +544,7 @@ class TestPedidosUmAUm(unittest.TestCase):
         _ErpFalso.falhar_itens, _ErpFalso.falhar_notas, _ErpFalso.falhar_bloqueio = False, False, False
         _ErpFalso.falhar_cnpj = False
         _ErpFalso.falhar_detalhes = False
+        _ErpFalso.falhar_prazos = False
         _ErpFalso.chamadas = []
 
     def tearDown(self):
@@ -603,6 +642,27 @@ class TestPedidosUmAUm(unittest.TestCase):
         self.assertNotIn("cnpj_erro", c.info)
         c._con.close()
 
+    def test_numeros_dos_prazos(self):
+        c = self.atualizar()
+        self.assertFalse(c.sem_prazos)
+        self.assertEqual(sorted(c.consulta("SELECT id, id_prazo FROM clientes_prazo")), [(4765, 51), (10908, 225), (11734, 21)])
+        # todos os prazos do ERP, com o nome sem espaços a mais e a marca de inativo (vazia = ativo)
+        self.assertEqual(sorted(c.consulta("SELECT id, nome, inativo FROM prazos_erp")),
+                         [(9, "", 0), (21, "14 DIAS", 0), (27, "90 DIAS", 1), (51, "7 DIAS", 0), (225, "14 E 21 DIAS", 0)])
+        self.assertNotIn("prazos_erro", c.info)
+        c._con.close()
+
+    def test_falha_nos_prazos_deixa_as_duas_tabelas_de_fora(self):
+        _ErpFalso.falhar_prazos = True
+        c = self.atualizar()
+        self.assertTrue(c.sem_prazos)
+        self.assertIn("INATIVO", c.info["prazos_erro"])
+        tabelas = {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")}
+        self.assertFalse({"clientes_prazo", "prazos_erp"} & tabelas)
+        self.assertIn("clientes_cnpj", tabelas)
+        self.assertFalse(c.desatualizado())  # espera a próxima cópia
+        c._con.close()
+
     def test_falha_no_cnpj(self):
         _ErpFalso.falhar_cnpj = True
         c = self.atualizar()
@@ -664,7 +724,7 @@ class TestGravaConformeLe(unittest.TestCase):
         self.ini.read_dict({"cache": {"arquivo": "cache.duckdb", "inicio": "2024-01-01"},
                             "banco": {"arquivo": str(banco), "usuario": "SYSDBA", "senha": "x"}})
         _ErpFalso.falhar_itens = _ErpFalso.falhar_notas = _ErpFalso.falhar_bloqueio = False
-        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = False
+        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = _ErpFalso.falhar_prazos = False
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -757,7 +817,7 @@ class TestLeituraAoVivo(unittest.TestCase):
                             "banco": {"arquivo": r"D:\Dados\NAO-EXISTE-AQUI.GDB", "usuario": "BI_LEITURA", "senha": "x",
                                       "host": "10.0.0.5", "isolamento": "read_committed"}})
         _ErpFalso.falhar_itens = _ErpFalso.falhar_notas = _ErpFalso.falhar_bloqueio = False
-        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = False
+        _ErpFalso.falhar_cnpj = _ErpFalso.falhar_detalhes = _ErpFalso.falhar_prazos = False
 
     def tearDown(self):
         self._tmp.cleanup()

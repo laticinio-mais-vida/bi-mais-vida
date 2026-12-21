@@ -166,13 +166,14 @@ O que muda no dia a dia:
 | O site mostra as vendas até a cópia da manhã | O site mostra as vendas até a última leitura do dia, inclusive as de hoje, ainda parciais |
 | As planilhas de metas vão junto | O coletor não manda planilhas: o site fica com as que tem, e as metas novas vêm da **Aprovação de metas**, no próprio site |
 
-**O coletor só lê.** O que garante isso:
+**A leitura só lê** (a única gravação, desligada até alguém ligar, está em
+[Gravação do limite e do prazo no ERP](#gravação-do-limite-e-do-prazo-no-erp)). O que garante isso:
 
 1. **A conexão é aberta em modo somente leitura.** O próprio banco recusa qualquer gravação nela, seja qual for o
    usuário. Conferido em 15/12/2026 numa cópia do banco: como `SYSDBA`, e pulando o item 2 de propósito, incluir,
    alterar, apagar, criar tabela e apagar tabela foram todos recusados pelo Firebird
    (`attempted update during read-only transaction`).
-2. **O programa só manda consultas (`SELECT`).** As 32 consultas da extração estão escritas no código, nada vem de
+2. **O programa só manda consultas (`SELECT`).** As 34 consultas da extração estão escritas no código, nada vem de
    fora, e os testes automáticos conferem uma a uma. Qualquer outro comando é recusado antes de chegar ao banco.
 3. **Usuário só de leitura (o mais seguro; hoje não está em uso).** Com um usuário que só tem permissão de ler as
    23 tabelas do painel, o banco recusa a gravação também pela permissão. Em 15/12/2026 o TI e o responsável pelo BI
@@ -181,6 +182,45 @@ O que muda no dia a dia:
 
 Ele também não abre o arquivo do banco pela pasta compartilhada (conecta no Firebird do servidor), não abre porta
 nenhuma na rede (só faz conexões de saída) e não fica conectado: conecta, lê por uns 2 a 3 minutos e desconecta.
+
+### Gravação do limite e do prazo no ERP
+
+Desde dez/2026 o coletor pode fazer **uma** gravação no ERP: o limite de crédito e o prazo do cadastro de um cliente,
+quando alguém com a permissão pede no site (página Reavaliação de Crédito, botão "Gravar no ERP"; veja o README,
+"Gravar no ERP"). Vem **desligada**: o coletor só passa a gravar quando alguém escreve `ligada = sim` em `[gravacao]`
+no `config.ini` dele. O site não consegue ligar.
+
+O que o coletor faz com um pedido:
+
+1. Confere a assinatura da ordem (a chave de envio, a mesma do site) e o formato de cada campo. A ordem traz só o
+   cliente, o limite e o prazo de antes e os novos: nunca um comando.
+2. Abre uma conexão à parte, só para isso, e relê o cadastro do cliente.
+3. Só grava se o cadastro ainda está com o limite e o prazo que a pessoa viu ao pedir e se o prazo novo existe e está
+   ativo. Muda uma linha de `CLIENTES`, três colunas: `LIMITECREDITO`, `ID_OPCAOPAGAMENTO` e `DATAULTIMAATUALIZACAO`.
+4. Relê, confere e confirma. Se o cadastro do cliente está em uso no ERP naquele instante, não espera: desiste sem
+   gravar e tenta de novo 20 segundos depois.
+
+Cada gravação leva uns 20 milésimos de segundo e fica registrada em `logs/gravacoes.log`, na pasta do coletor. Ensaiado
+em 21/12/2026 numa cópia do banco, com o Firebird 2.1 (`logs/ensaio_gravacao_modulo.py`).
+
+**Para ligar** (depois de publicar o código no site e de atualizar o coletor, em qualquer ordem):
+
+1. No servidor do coletor, em `/opt/bi-coletor/config.ini`, acrescente (o arquivo é montado sozinho no contêiner: grave
+   por cima com `cat >`, e não com um editor que troca o arquivo):
+   ```ini
+   [gravacao]
+   ligada = sim
+   ```
+   Vale em 20 segundos, sem reiniciar. `docker compose run --rm coletor python coletor.py --testar` mostra "LIGADA".
+2. No site, em Reavaliação de Crédito › **Configurar**, marque em "Quem pode gravar no ERP" as pessoas que vão usar o
+   botão. Ninguém vem marcado.
+3. Na primeira vez, grave um cliente combinado com alguém olhando o cadastro dele no ERP.
+
+**Para desligar na hora:** `ligada = nao` no mesmo lugar (ou `docker stop bi_coletor`, que para tudo). Os pedidos que
+estiverem esperando expiram em 3 minutos, sem gravar.
+
+O usuário do Firebird precisa poder alterar essas três colunas de `CLIENTES`. O `SYSDBA`, em uso desde 15/12/2026, pode.
+Com um usuário só de leitura, a gravação é recusada pelo banco e a página mostra o erro.
 
 ### Conferir se o coletor está funcionando
 
@@ -1046,6 +1086,23 @@ não está no nome dele, preenchido na tela, guardado e baixado em PDF igual ao 
   credito_avalistas`, `DELETE FROM regras WHERE nome = 'avalista'`, recriar `regras_nome_check` sem `'avalista'` e
   `DELETE FROM migracoes WHERE versao = '050_credito_avalistas'`.
 - **PC:** recebe a 050 quando o código for atualizado lá; os contratos ficam só no site (no PC, a página avisa).
+
+#### Gravação do limite e do prazo no ERP (migração 054)
+
+Quem o administrador marcar em Reavaliação de Crédito › Configurar manda gravar no ERP, pelo botão da página do cliente,
+o limite e o prazo da decisão mais recente (veja o README, "Gravar no ERP").
+
+- **Migração 054:** cria a tabela `credito_gravacoes` (os pedidos de gravação). Não muda nenhuma tabela que já existe.
+- **Ordem:** qualquer uma. O site novo com o coletor antigo mostra a situação e avisa que o coletor ainda não grava; o
+  coletor novo com o site antigo só manda duas tabelas a mais no cache (`clientes_prazo` e `prazos_erp`), que o site
+  antigo aceita. O botão só funciona com os dois atualizados, a gravação ligada no coletor e uma leitura do ERP feita
+  pelo coletor novo (é ela que traz o número dos prazos).
+- **Coletor:** pacote novo (`montar_pacote.ps1`, sem semente; ele leva dois arquivos a mais, `bi/fb_gravacao.py` e
+  `bi/ordem_gravacao.py`), `docker compose build` e `docker compose up -d`, fora de uma leitura. A leitura passa de 32
+  para 34 consultas (as duas novas são pequenas).
+- **Ligar:** `[gravacao] ligada = sim` no `config.ini` do coletor e as pessoas marcadas em Configurar; veja
+  [Gravação do limite e do prazo no ERP](#gravação-do-limite-e-do-prazo-no-erp).
+- **Para voltar:** `ligada = nao` no coletor desliga a gravação sem mexer no resto.
 
 #### Inadimplência (sem migração)
 

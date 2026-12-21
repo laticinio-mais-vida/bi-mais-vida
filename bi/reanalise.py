@@ -5,8 +5,9 @@ Registro: quem analisa o crédito de um cliente registra o limite liberado (em R
 analisado no parecer, o limite e o prazo que estavam no cadastro do ERP, o parecer da regra para o pedido e para o
 liberado (sem o do liberado quando ele é 0), o limite sugerido e o retrato do cliente naquele momento (Credito.retrato,
 calculado aqui a partir do cache: a página não manda esses números), com o último envio do Serasa do cliente
-(bi/serasa.py), quando há um. O painel não muda o ERP. Com algumas centenas de registros, vira a base para uma IA
-ajudar nas decisões; o Assistente já lê, com a ferramenta reanalises_credito (para_ia).
+(bi/serasa.py), quando há um. Registrar não muda o ERP: quem tem a permissão manda gravar o limite e o prazo no ERP
+depois, pelo botão da página (bi/gravacao.py); os outros mudam lá. Com algumas centenas de registros, vira a base para
+uma IA ajudar nas decisões; o Assistente já lê, com a ferramenta reanalises_credito (para_ia).
 
 Correção de um engano: cada registro é uma linha nova na tabela credito_reanalises (migração 029) e não muda depois.
 Um engano se corrige excluindo (quem registrou ou um administrador) e registrando de novo: a excluída sai da página e
@@ -23,9 +24,8 @@ cortou (liberado 0 e antes maior que 0), aumentou, reduziu ou manteve (liberado 
 variação = liberado ÷ antes − 1. Pelo prazo: manteve (o mesmo), definiu (não havia prazo antes) ou, comparando o maior
 dia de cada prazo ("07 E 14 DIAS" vale 14), aumentou, diminuiu ou mudou (o mesmo maior dia em prazos diferentes).
 
-Situação no ERP: a reanálise mais nova do cliente contra o cadastro de hoje: aplicado (o cadastro já está com o limite
-e o prazo liberados), aguardando (registrada com os dados de agora: o cadastro aparece na próxima atualização) ou
-diferente.
+Situação no ERP: a decisão mais nova do cliente (reanálise ou capa) contra o cadastro do ERP: igual, diferente ou sendo
+gravada. As regras e o botão "Gravar no ERP" estão em bi/gravacao.py.
 
 O que aconteceu depois: não é gravado: sai, na hora, dos títulos emitidos depois do dia do registro (Credito.depois,
 em bi/credito.py).
@@ -61,9 +61,9 @@ meses tanto faz) e limite pedido ÷ maior saldo (2 vezes mais ou menos; só entr
 diferença 2 quando só um dos dois tem inadimplência, e como 1 cada número que falta em um só. A distância é a raiz da
 soma dos quadrados dessas diferenças; a menor é a mais parecida.
 
-Números fixos e configuráveis: configuráveis em Configurar (administrador) só o prazo mínimo entre reanálises (padrão
-0 = desligado, de 0 a 365 dias) e a validade dos dados do Serasa (padrão 90 dias, de 1 a 365; bi/serasa.py). O resto
-é fixo no código: de 10 a 2.000 letras na justificativa, até 100 reanálises por cliente na página e até 15 no
+Números fixos e configuráveis: configuráveis em Configurar (administrador) o prazo mínimo entre reanálises (padrão
+0 = desligado, de 0 a 365 dias), a validade dos dados do Serasa (padrão 90 dias, de 1 a 365; bi/serasa.py) e quem pode
+gravar o limite e o prazo no ERP (padrão: ninguém; bi/gravacao.py). O resto é fixo no código: de 10 a 2.000 letras na justificativa, até 100 reanálises por cliente na página e até 15 no
 Assistente.
 """
 from __future__ import annotations
@@ -103,9 +103,10 @@ CAMPOS = ("id", "id_cliente", "cliente", "limite_antes", "prazo_antes", "limite_
           "feita_em", "feita_por", "feita_por_nome", "bloqueio")
 _VALORES = ("limite_antes", "limite_pedido", "limite_liberado", "limite_sugerido")
 TRAVA = 38  # pg_advisory_xact_lock(TRAVA, cliente): duas reanálises do mesmo cliente ao mesmo tempo, uma de cada vez
-# As regras do crédito (tabela regras, nome "credito"): o prazo mínimo entre reanálises (0 = sem bloqueio) e os dias até
-# os dados do Serasa ficarem desatualizados.
-PADRAO_REGRAS = {"versao": 1, "intervalo_reanalise_dias": 0, "serasa_validade_dias": 90}
+# As regras do crédito (tabela regras, nome "credito"): o prazo mínimo entre reanálises (0 = sem bloqueio), os dias até
+# os dados do Serasa ficarem desatualizados e quem pode gravar o limite e o prazo no ERP (os ids dos usuários; bi/gravacao.py).
+PADRAO_REGRAS = {"versao": 1, "intervalo_reanalise_dias": 0, "serasa_validade_dias": 90, "gravar_erp": []}
+MAX_GRAVAR_ERP = 500  # pessoas na lista de quem pode gravar no ERP
 
 
 def _dias(valor, nome: str, minimo: int, maximo: int) -> int:
@@ -122,10 +123,25 @@ def _dias(valor, nome: str, minimo: int, maximo: int) -> int:
     return int(v)
 
 
+def _quem_grava(valor) -> list[int]:
+    """Os ids dos usuários que podem gravar no ERP, sem repetir e em ordem. A regra salva antes de a gravação existir não
+    tem a lista: ninguém pode."""
+    if valor is None:
+        return []
+    if not isinstance(valor, (list, tuple)) or len(valor) > MAX_GRAVAR_ERP:
+        raise ValueError("quem pode gravar no ERP: escolha as pessoas na lista")
+    ids = set()
+    for v in valor:
+        if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+            raise ValueError("quem pode gravar no ERP: escolha as pessoas na lista")
+        ids.add(v)
+    return sorted(ids)
+
+
 def _valida_regras(cfg: dict) -> dict:
     cfg = cfg if isinstance(cfg, dict) else {}
     b = PADRAO_REGRAS
-    return {"versao": 1,
+    return {"versao": 1, "gravar_erp": _quem_grava(cfg.get("gravar_erp")),
             "intervalo_reanalise_dias": _dias(cfg.get("intervalo_reanalise_dias", b["intervalo_reanalise_dias"]),
                                               "prazo mínimo entre reanálises", 0, 365),
             "serasa_validade_dias": _dias(cfg.get("serasa_validade_dias", b["serasa_validade_dias"]),
@@ -260,6 +276,7 @@ class Reanalises:
         self.config = config
         self.serasa = serasa
         self.capas = capas
+        self.gravacoes = None  # a gravação do limite e do prazo no ERP (bi/gravacao.py), ligada depois de criar os dois
 
     def _bloqueio(self, con, cliente: int, ate: dt.datetime | None = None, ignorar_capa: int | None = None
                   ) -> dict | None:
@@ -292,7 +309,9 @@ class Reanalises:
     # --- a página ------------------------------------------------------------------------
     def listar(self, cliente, usuario: dict) -> dict:
         """As reanálises de um cliente para a página, da mais nova para a mais antiga (sem as excluídas), com os prazos
-        da caixa, a chave do próximo registro, o cadastro de hoje e, na última, se o ERP já está com o liberado."""
+        da caixa, a chave do próximo registro, o cadastro de hoje e, na última, se o ERP já está com o liberado. Em
+        "gravacao", a decisão mais recente (reanálise ou capa) contra o cadastro do ERP e o pedido de gravação
+        (bi/gravacao.py)."""
         cliente = _cliente(cliente)
         if not self.ativo:
             return {"ativo": False, "aviso": AVISO_PC, "reanalises": []}
@@ -306,10 +325,12 @@ class Reanalises:
         itens = [self._item(_linha(r), usuario) for r in linhas]
         if itens:
             itens[0]["erp"] = self._erp(itens[0], cadastro, extraido)
+        # as capas de análise de crédito do cliente (as de cadastro novo, pelo CNPJ dele)
+        capas = self.capas.do_cliente(cliente, usuario) if self.capas else []
         return {"ativo": True, "aviso": None, "reanalises": itens, "prazos": self.credito.prazos(),
-                "chave": novo_id(), "cadastro": cadastro, "dados_ate": extraido, "bloqueio": bloqueio,
-                # as capas de análise de crédito do cliente (as de cadastro novo, pelo CNPJ dele)
-                "capas": self.capas.do_cliente(cliente, usuario) if self.capas else []}
+                "chave": novo_id(), "cadastro": cadastro, "dados_ate": extraido, "bloqueio": bloqueio, "capas": capas,
+                "gravacao": (self.gravacoes.para_a_pagina(cliente, usuario, itens, capas, cadastro)
+                             if self.gravacoes else None)}
 
     @staticmethod
     def _item(d: dict, usuario: dict) -> dict:

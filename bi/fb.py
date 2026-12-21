@@ -6,6 +6,10 @@ Adaptado de Desktop\\RAG\\gdb2sql\\gdb2sql\\firebird.py:
 - conectamos com charset NONE e decodificamos o texto em cp1252 sem nunca falhar;
 - todas as consultas rodam numa única transação somente leitura (snapshot).
 
+A única gravação que o BI faz no ERP (o limite e o prazo de um cliente, a pedido de quem analisa o crédito) fica à
+parte, em bi/fb_gravacao.py, com a conexão e a transação dela. Esta conexão, a de todas as leituras, continua sem
+gravar.
+
 Nada aqui escreve no ERP, e três coisas garantem isso mesmo com um erro no resto do programa:
 - a transação das consultas é somente leitura (isc_tpb_read): o próprio Firebird recusa INSERT, UPDATE, DELETE e DDL;
 - a transação padrão da conexão, que o fdb abriria sozinho se alguém usasse `con.cursor()`, também é somente leitura;
@@ -108,18 +112,23 @@ def _codec_tolerante(encoding: str) -> str:
     return nome
 
 
+def carregar_api(fbclient: str | None) -> None:
+    """Carrega a biblioteca cliente do Firebird uma vez por processo (a de `fbclient`, ou a que o fdb achar)."""
+    global _api_carregada
+    if not _api_carregada:
+        if fbclient:
+            _instalar_shim_cliente_legado()
+            fdb.load_api(fbclient)
+        _api_carregada = True
+
+
 class BancoSomenteLeitura:
     """Uso: `with BancoSomenteLeitura(...) as bd: linhas = bd.consulta(sql, params)`."""
 
     def __init__(self, arquivo: str, usuario: str, senha: str, host: str = "localhost",
                  fbclient: str | None = None, codificacao: str = "cp1252", isolamento: str = "snapshot"):
-        global _api_carregada
         tpb = tpb_somente_leitura(isolamento)  # antes de conectar: um isolamento errado não chega a abrir o banco
-        if not _api_carregada:
-            if fbclient:
-                _instalar_shim_cliente_legado()
-                fdb.load_api(fbclient)
-            _api_carregada = True
+        carregar_api(fbclient)
         self.codificacao = codificacao
         self.isolamento = isolamento
         dsn = f"{host}:{arquivo}" if host else arquivo

@@ -709,9 +709,10 @@ class TestPermissoes(unittest.TestCase):
 
 
 class TestSoSelect(Base):
-    """O coletor só manda SELECT ao banco do ERP. Estes testes conferem o código que vai no pacote, e não a intenção:
-    com o SYSDBA o banco não recusa gravação pela permissão, então o que protege é a transação somente leitura
-    (tests/test_fb.py) e isto aqui."""
+    """A leitura do coletor só manda SELECT ao banco do ERP. Estes testes conferem o código que vai no pacote, e não a
+    intenção: com o SYSDBA o banco não recusa gravação pela permissão, então o que protege é a transação somente
+    leitura (tests/test_fb.py) e isto aqui. A única gravação (o limite e o prazo de um cliente) fica num arquivo à
+    parte, bi/fb_gravacao.py, com os testes dele (tests/test_fb_gravacao.py): aqui se confere que nada mais grava."""
 
     RAIZ = Path(coletor.__file__).resolve().parent.parent
 
@@ -720,7 +721,7 @@ class TestSoSelect(Base):
         ps1 = (self.RAIZ / "deploy" / "coletor" / "montar_pacote.ps1").read_text(encoding="utf-8")
         nomes = sorted(n.replace("\\", "/") for n in re.findall(r'"([\w\\]+\.py)"\s*=', ps1))
         self.assertEqual(nomes, ["bi/__init__.py", "bi/cache.py", "bi/carteira.py", "bi/coletor.py", "bi/fb.py",
-                                 "bi/publicacao.py", "coletor.py"])
+                                 "bi/fb_gravacao.py", "bi/ordem_gravacao.py", "bi/publicacao.py", "coletor.py"])
         # a imagem Docker copia os mesmos arquivos
         dockerfile = (self.RAIZ / "deploy" / "coletor" / "Dockerfile").read_text(encoding="utf-8")
         copiados = sorted(n for linha in dockerfile.splitlines() if linha.startswith("COPY ")
@@ -759,15 +760,15 @@ class TestSoSelect(Base):
                     consultas.append((nome, no.lineno, sql))
         por_arquivo = {n: sum(1 for a, _, _ in consultas if a == n) for n in {a for a, _, _ in consultas}}
         self.assertEqual(set(por_arquivo), {"bi/cache.py", "bi/coletor.py"})  # a extração, e o teste e a medição
-        self.assertEqual(por_arquivo["bi/cache.py"], 32)  # as 32 consultas da extração
+        self.assertEqual(por_arquivo["bi/cache.py"], 34)  # as 34 consultas da extração
 
     def test_so_a_consulta_fala_com_o_firebird(self):
         arvores = self.pacote()
         for nome, arvore in arvores.items():
-            if nome == "bi/fb.py":
+            if nome in ("bi/fb.py", "bi/fb_gravacao.py"):  # a conexão de leitura e a de gravação
                 continue
             for no in ast.walk(arvore):
-                # fora de bi/fb.py ninguém carrega o driver nem pega a conexão, a transação ou o cursor
+                # fora desses dois ninguém carrega o driver nem pega a conexão, a transação ou o cursor do Firebird
                 if isinstance(no, ast.Import):
                     self.assertNotIn("fdb", [a.name.split(".")[0] for a in no.names], f"{nome}:{no.lineno}")
                 if isinstance(no, ast.ImportFrom):
@@ -784,22 +785,232 @@ class TestSoSelect(Base):
         primeiro = consulta.body[0]
         self.assertTrue(isinstance(primeiro, ast.Expr) and isinstance(primeiro.value, ast.Call)
                         and primeiro.value.func.id == "conferir_select", "consulta() tem de começar pela trava")
+        # a conexão de gravação só é carregada num lugar: dentro de gravar(), o processo do --gravar
+        usos = [(nome, no) for nome, arvore in arvores.items() for no in ast.walk(arvore)
+                if isinstance(no, ast.ImportFrom) and (no.module or "").endswith("fb_gravacao")]
+        self.assertEqual([nome for nome, _ in usos], ["bi/coletor.py"])
+        gravar, = [no for no in arvores["bi/coletor.py"].body if isinstance(no, ast.FunctionDef) and no.name == "gravar"]
+        self.assertIn(usos[0][1], list(ast.walk(gravar)))
 
     def test_tudo_o_que_o_coletor_faz_so_manda_select(self):
         # as três coisas que tocam o banco, de ponta a ponta, com o falso que passa cada SQL pela trava de verdade
         ErpFalso.clientes, ErpFalso.detalhes = [(1, "MERCADO", ES)], [detalhe(1)]
         self.assertEqual(self.batida("10:00", forcar=True), coletor.FEITO)
         extracao = list(ErpFalso.sqls)
-        self.assertEqual(len(extracao), 32)
+        self.assertEqual(len(extracao), 34)
         with mock.patch.object(coletor, "_relogio_do_site", lambda destino: (200, 1.0)):
             coletor.testar(self.ini, self.pasta, escrever=lambda t: None)
         coletor.medir(self.ini, self.pasta, escrever=lambda t: None)
-        self.assertGreater(len(ErpFalso.sqls), 2 * 32)
+        self.assertGreater(len(ErpFalso.sqls), 2 * 34)
         for sql in ErpFalso.sqls:
             self.assertRegex(sql.lstrip(), r"(?i)^select\s")
             for palavra in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "GRANT", "REVOKE", "EXECUTE",
                             "GEN_ID", "SET GENERATOR"):
                 self.assertNotRegex(sql.upper(), rf"\b{palavra}\b")
+
+
+class TestGravacaoNoColetor(Base):
+    """As ordens de gravação no ERP do lado do coletor: o interruptor do config.ini, o processo do --gravar e o que o
+    laço faz com a resposta do sinal. O banco é o falso de tests/test_fb_gravacao.py."""
+
+    def setUp(self):
+        super().setUp()
+        from tests.test_fb_gravacao import BancoFalso
+
+        self.erp = BancoFalso({101: [1500.0, 21]}, {21: ("14 DIAS", 0), 225: ("14 E 21 DIAS", 0)})
+        for troca in (mock.patch.object(fb, "_api_carregada", True),
+                      mock.patch("bi.fb_gravacao.fdb.connect", side_effect=lambda **k: self.erp)):
+            troca.start()
+            self.addCleanup(troca.stop)
+        self.ini = config()
+        self.ini.read_dict({"gravacao": {"ligada": "sim"}})
+        self.processos: list[dict] = []  # as entradas que o laço mandou ao processo que grava
+        self.falha_do_processo: Exception | None = None
+
+        def processo(comando, input, stdout, timeout):  # no lugar do processo à parte
+            self.processos.append(json.loads(input))
+            if self.falha_do_processo:
+                raise self.falha_do_processo
+            return SimpleNamespace(stdout=json.dumps(coletor.gravar(self.ini, input.decode("utf-8"))).encode("utf-8"))
+
+        troca = mock.patch.object(coletor.subprocess, "run", processo)
+        troca.start()
+        self.addCleanup(troca.stop)
+        logging.disable(logging.NOTSET)
+
+    def ordem(self, id_=7, limite=1700.0, chave=CHAVE, em=None, **mais) -> dict:
+        from bi.ordem_gravacao import montar
+
+        return {**montar(chave, id_, 101, 1500.0, 21, limite, 225, "14 E 21 DIAS", pedida_em=em), **mais}
+
+    def gravacoes(self) -> coletor._Gravacoes:
+        return coletor._Gravacoes(self.pasta, ["python", "coletor.py", "--gravar"])
+
+    def test_desligada_enquanto_ninguem_liga(self):
+        self.assertFalse(coletor.gravacao_ligada(config()))
+        for texto, ligada in (("sim", True), (" SIM ", True), ("nao", False), ("não", False), ("", False)):
+            ini = config()
+            ini.read_dict({"gravacao": {"ligada": texto}})
+            self.assertEqual(coletor.gravacao_ligada(ini), ligada, texto)
+            self.assertEqual(coletor.conferir_config(ini), [])
+        # erro de digitação: não liga a gravação nem para as leituras; o teste de conexão aponta
+        ini = config()
+        ini.read_dict({"gravacao": {"ligada": "talvez"}})
+        self.assertEqual((coletor.gravacao_ligada(ini), coletor.conferir_config(ini)), (False, []))
+        linhas: list[str] = []
+        logging.disable(logging.CRITICAL)
+        with mock.patch.object(coletor, "_relogio_do_site", lambda destino: (200, 1.0)):
+            self.assertEqual(coletor.testar(ini, self.pasta, escrever=linhas.append), 1)
+        self.assertTrue(any("FALHOU" in x and "escreva sim ou nao" in x for x in linhas), linhas)
+
+    def test_o_sinal_conta_se_a_gravacao_esta_ligada(self):
+        g = self.gravacoes()
+        self.assertEqual(g.para_o_sinal(self.ini), {"ligada": True, "resultados": []})
+        self.assertEqual(g.para_o_sinal(config())["ligada"], False)
+        self.assertFalse(coletor._Gravacoes(self.pasta, None).para_o_sinal(self.ini)["ligada"])  # sem o processo
+        s = coletor.montar_sinal(Agenda.do_ini(self.ini), {}, SEG, gravacao=g.para_o_sinal(self.ini))
+        self.assertEqual(s["gravacao"], {"ligada": True, "resultados": []})
+        self.assertIsNone(coletor.montar_sinal(Agenda.do_ini(self.ini), {}, SEG)["gravacao"])
+        json.dumps(s)
+
+    def test_ordem_do_site_e_gravada_uma_vez_e_o_resultado_segue_no_sinal(self):
+        g, o = self.gravacoes(), self.ordem()
+        with self.assertLogs("bi.coletor", "INFO") as logs:
+            self.assertTrue(g.atender(self.ini, {"ok": True, "pedido": None, "gravacoes": [o]}))
+        self.assertTrue(any("pediu 1 gravação" in m for m in logs.output))
+        self.assertEqual(self.erp.clientes[101], [1700.0, 225])
+        r, = g.para_o_sinal(self.ini)["resultados"]
+        self.assertEqual((r["id"], r["pedida_em"], r["resultado"], r["limite_lido"], r["prazo_lido"], r["prazo_lido_nome"]),
+                         (7, o["pedida_em"], "gravado", 1500.0, 21, "14 DIAS"))
+        self.assertNotIn("final", r)
+        # o site repete a ordem até saber do resultado: o coletor não grava de novo, nem depois de reiniciar
+        self.assertFalse(g.atender(self.ini, {"gravacoes": [o]}))
+        self.assertFalse(self.gravacoes().atender(self.ini, {"gravacoes": [o]}))
+        self.assertEqual(len(self.processos), 1)
+        self.assertEqual(self.gravacoes().para_o_sinal(self.ini)["resultados"][0]["resultado"], "gravado")
+
+    def test_o_mesmo_numero_com_outra_hora_e_outro_pedido(self):
+        g = self.gravacoes()
+        g.atender(self.ini, {"gravacoes": [self.ordem(em=time.time() - 60)]})
+        self.erp.clientes[101] = [1500.0, 21]  # o banco do site voltou atrás e o número 7 foi usado de novo
+        self.assertTrue(g.atender(self.ini, {"gravacoes": [self.ordem(em=time.time())]}))
+        self.assertEqual((self.erp.clientes[101], len(self.processos)), ([1700.0, 225], 2))
+        self.assertEqual(len(g.para_o_sinal(self.ini)["resultados"]), 2)
+
+    def test_cadastro_em_uso_e_tentado_de_novo(self):
+        g, o = self.gravacoes(), self.ordem()
+        self.erp.em_uso = True
+        self.assertTrue(g.atender(self.ini, {"gravacoes": [o]}))
+        self.assertEqual((g.para_o_sinal(self.ini)["resultados"][0]["resultado"], self.erp.clientes[101]),
+                         ("ocupado", [1500.0, 21]))
+        self.erp.em_uso = False
+        self.assertTrue(g.atender(self.ini, {"gravacoes": [o]}))
+        r, = g.para_o_sinal(self.ini)["resultados"]
+        self.assertEqual((r["resultado"], self.erp.clientes[101], len(self.processos)), ("gravado", [1700.0, 225], 2))
+
+    def test_gravacao_desligada_nem_chama_o_processo(self):
+        g = self.gravacoes()
+        self.assertTrue(g.atender(config(), {"gravacoes": [self.ordem()]}))
+        r, = g.para_o_sinal(config())["resultados"]
+        self.assertEqual((r["resultado"], r["codigo"], self.processos, self.erp.executados),
+                         ("recusado", "desligada", [], []))
+        # ligaram depois: a mesma ordem, que o site ainda manda, é atendida
+        self.assertTrue(g.atender(self.ini, {"gravacoes": [self.ordem()]}))
+        self.assertEqual(self.erp.clientes[101], [1700.0, 225])
+
+    def test_ordem_sem_a_assinatura_certa_nao_chega_ao_processo(self):
+        g = self.gravacoes()
+        ruins = [self.ordem(chave="outra-chave"), self.ordem(id_=8, limite=999999.0, assinatura=self.ordem(id_=8)["assinatura"]),
+                 self.ordem(id_=9, em=time.time() - 3600), {"id": "10; DROP TABLE CLIENTES", "sql": "DELETE FROM CLIENTES"},
+                 "UPDATE CLIENTES SET LIMITECREDITO = 0", None]
+        with self.assertLogs("bi.coletor", "WARNING"):
+            self.assertTrue(g.atender(self.ini, {"gravacoes": ruins}))
+        self.assertEqual((self.processos, self.erp.executados, self.erp.clientes[101]), ([], [], [1500.0, 21]))
+        self.assertEqual(sorted((r["id"], r["resultado"], r["codigo"]) for r in g.para_o_sinal(self.ini)["resultados"]),
+                         [(7, "recusado", "invalida"), (8, "recusado", "invalida"), (9, "recusado", "invalida")])
+        # resposta do site sem ordens, ou com outra coisa no lugar: nada acontece
+        for resposta in (None, {}, {"gravacoes": None}, {"gravacoes": "x"}, {"gravacoes": []}, {"gravacoes": {"id": 1}}):
+            self.assertFalse(g.atender(self.ini, resposta))
+
+    def test_o_processo_confere_de_novo_antes_de_abrir_o_banco(self):
+        # mesmo que o laço deixasse passar, o processo que grava não aceita ordem sem a assinatura certa
+        with self.assertLogs("bi.coletor", "WARNING"):
+            r = coletor.gravar(self.ini, json.dumps({"ordens": [self.ordem(chave="outra"), self.ordem(id_=8, limite=5.0,
+                               assinatura="0" * 64)]}))
+        self.assertEqual([(x["resultado"], x["codigo"]) for x in r["resultados"]], [("recusado", "invalida")] * 2)
+        self.assertEqual(self.erp.executados, [])
+        r = coletor.gravar(config(), json.dumps({"ordens": [self.ordem()]}))  # desligada: não abre o banco
+        self.assertEqual((r["resultados"][0]["codigo"], self.erp.executados), ("desligada", []))
+        for entrada in ("", "isto não é JSON", "[]", '{"ordens": "x"}'):
+            self.assertEqual(coletor.gravar(self.ini, entrada), {"resultados": []})
+
+    def test_processo_que_nao_responde_fica_para_a_proxima_tentativa(self):
+        import subprocess
+
+        g, o = self.gravacoes(), self.ordem()
+        for falha, texto in ((subprocess.TimeoutExpired("coletor.py", 45), "passou de 45 s"),
+                             (OSError("não achei o python"), "não respondeu")):
+            self.falha_do_processo = falha
+            with self.assertLogs("bi.coletor", "WARNING"):
+                self.assertTrue(g.atender(self.ini, {"gravacoes": [o]}))
+            r, = g.para_o_sinal(self.ini)["resultados"]
+            self.assertEqual(r["resultado"], "ocupado")
+            self.assertIn(texto, r["motivo"])
+        self.falha_do_processo = None
+        self.assertTrue(g.atender(self.ini, {"gravacoes": [o]}))  # na tentativa seguinte, grava
+        self.assertEqual(self.erp.clientes[101], [1700.0, 225])
+
+    def test_erro_inesperado_nas_ordens_nao_derruba_o_laco(self):
+        g = self.gravacoes()
+        with mock.patch("bi.ordem_gravacao.conferir", side_effect=RuntimeError("defeito no programa")), \
+                self.assertLogs("bi.coletor", "ERROR"):
+            self.assertFalse(g.atender(self.ini, {"gravacoes": [self.ordem()]}))
+        self.assertEqual((self.processos, self.erp.clientes[101]), ([], [1500.0, 21]))
+        # o arquivo dos resultados estragado (ou escrito à mão) não impede o coletor de subir
+        (self.pasta / "dados").mkdir(exist_ok=True)
+        (self.pasta / "dados" / "coletor_gravacoes.json").write_text('{"resultados": [7, {"sem": "id"}, {"id": 3}]}')
+        self.assertEqual(self.gravacoes().para_o_sinal(self.ini)["resultados"], [{"id": 3}])
+        (self.pasta / "dados" / "coletor_gravacoes.json").write_text('{"resultados": "x"}')
+        self.assertTrue(self.gravacoes().atender(self.ini, {"gravacoes": [self.ordem()]}))
+
+    def test_o_processo_de_verdade_responde_em_json_sem_acento(self):
+        # python coletor.py --gravar, como o laço chama: aqui com a gravação desligada, que nem abre o banco. A resposta
+        # tem acento no motivo e precisa chegar inteira ao laço em qualquer máquina (no Windows a saída não é UTF-8).
+        import subprocess
+
+        arquivo = self.pasta / "config.ini"
+        with open(arquivo, "w", encoding="utf-8") as f:
+            config().write(f)
+        raiz = Path(coletor.__file__).resolve().parent.parent
+        # (Popen direto: o subprocess.run deste teste é o de faz de conta)
+        p = subprocess.Popen([sys.executable, str(raiz / "coletor.py"), "--config", str(arquivo), "--pasta",
+                              str(self.pasta), "--gravar"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+        saida, erro = p.communicate(json.dumps({"ordens": [self.ordem()]}).encode("utf-8"), timeout=60)
+        self.assertEqual(p.returncode, 0, erro.decode("utf-8", "replace"))
+        self.assertTrue(saida.isascii())
+        r, = json.loads(saida.decode("utf-8"))["resultados"]
+        self.assertEqual((r["id"], r["resultado"], r["codigo"], r["motivo"]),
+                         (7, "recusado", "desligada", "a gravação no ERP está desligada no coletor"))
+
+    def test_resultado_estranho_do_processo_nao_passa_adiante(self):
+        limpo = coletor._resultado_limpo
+        self.assertIsNone(limpo({"id": 9, "resultado": "gravado"}, {7}))        # de uma ordem que não foi pedida
+        self.assertIsNone(limpo({"id": 7, "resultado": "apagado"}, {7}))
+        self.assertIsNone(limpo({"id": True, "resultado": "gravado"}, {1}))
+        self.assertIsNone(limpo("gravado", {7}))
+        r = limpo({"id": 7, "resultado": "recusado", "codigo": "mudou", "motivo": "x\ny " * 200, "limite_lido": "1500",
+                   "prazo_lido": 21, "prazo_lido_nome": "N" * 300, "sql": "DELETE"}, {7})
+        self.assertEqual((r["limite_lido"], r["prazo_lido"], len(r["prazo_lido_nome"]), len(r["motivo"]), "sql" in r),
+                         (None, 21, 100, 300, False))
+
+    def test_o_teste_de_conexao_diz_se_a_gravacao_esta_ligada(self):
+        logging.disable(logging.CRITICAL)
+        for ini, texto in ((self.ini, "AVISO   LIGADA"), (config(), "OK      desligada: este coletor só lê")):
+            linhas: list[str] = []
+            with mock.patch.object(coletor, "_relogio_do_site", lambda destino: (200, 1.0)):
+                coletor.testar(ini, self.pasta, escrever=linhas.append)
+            self.assertTrue(any(texto in linha for linha in linhas), linhas)
 
 
 class TestLaco(unittest.TestCase):
@@ -832,9 +1043,9 @@ class TestLaco(unittest.TestCase):
         with open(self.arquivo, "w", encoding="utf-8") as f:
             ini.write(f)
 
-    def laco(self, comando: list[str]) -> threading.Thread:
+    def laco(self, comando: list[str], comando_gravar: list[str] | None = None) -> threading.Thread:
         t = threading.Thread(target=coletor.laco, args=(self.arquivo, self.pasta, comando),
-                             kwargs={"pausa": 0.05, "parar": self.parar}, daemon=True)
+                             kwargs={"pausa": 0.05, "parar": self.parar, "comando_gravar": comando_gravar}, daemon=True)
         t.start()
         self.lacos.append(t)
         return t
@@ -917,6 +1128,43 @@ class TestLaco(unittest.TestCase):
         self.assertEqual(recusado["pedido"], 12)
         self.assertIn("só atende outro pedido a partir das", recusado["motivo"])
         self.assertFalse(marca.exists())  # nenhuma batida foi chamada
+
+    def test_ordem_de_gravacao_vai_ao_processo_e_o_resultado_volta_no_sinal_seguinte(self):
+        from bi.ordem_gravacao import montar
+
+        ini = config()
+        ini.read_dict({"gravacao": {"ligada": "sim"}})
+        self.gravar(ini)
+        (self.pasta / "dados").mkdir()
+        estado = Estado(self.pasta / "dados" / "coletor_estado.json")
+        estado.dados["atendido"] = dt.datetime.now().isoformat(timespec="seconds")  # nada a fazer pela agenda
+        estado.gravar()
+        ordem = montar(CHAVE, 12, 101, 1500.0, 21, 1700.0, 225, "14 E 21 DIAS")
+        self.respostas[:] = [{"ok": True, "pedido": None, "gravacoes": []}, {"ok": True, "pedido": None, "gravacoes": [ordem]}]
+        # o processo que grava, de faz de conta: lê as ordens da entrada e responde "gravado" a cada uma
+        processo = ("import sys, json; ordens = json.load(sys.stdin)['ordens']; "
+                    "print(json.dumps({'resultados': [{'id': o['id'], 'em': '2026-12-21T10:32:00', 'resultado': 'gravado', "
+                    "'limite_lido': o['limite_antes'], 'prazo_lido': o['prazo_antes']} for o in ordens]}))")
+        t = self.laco([sys.executable, "-c", "pass"], [sys.executable, "-c", processo])
+        self.assertTrue(self.esperar(lambda: any((s.get("gravacao") or {}).get("resultados") for s in self.sinais)))
+        self.parar.set()
+        t.join(10)
+        self.assertEqual(self.sinais[0]["gravacao"], {"ligada": True, "resultados": []})
+        r = next(s["gravacao"]["resultados"] for s in self.sinais if s["gravacao"]["resultados"])
+        self.assertEqual([(x["id"], x["pedida_em"], x["resultado"], x["limite_lido"], x["prazo_lido"]) for x in r],
+                         [(12, ordem["pedida_em"], "gravado", 1500.0, 21)])
+        guardado = json.loads((self.pasta / "dados" / "coletor_gravacoes.json").read_text(encoding="utf-8"))
+        self.assertEqual([(x["id"], x["final"]) for x in guardado["resultados"]], [(12, True)])
+
+    def test_coletor_sem_o_processo_de_gravacao_diz_que_nao_grava(self):
+        ini = config()
+        ini.read_dict({"gravacao": {"ligada": "sim"}})
+        self.gravar(ini)
+        t = self.laco([sys.executable, "-c", "pass"])  # sem comando_gravar
+        self.assertTrue(self.esperar(lambda: len(self.sinais) >= 2))
+        self.parar.set()
+        t.join(10)
+        self.assertEqual(self.sinais[0]["gravacao"], {"ligada": False, "resultados": []})
 
     def test_resposta_do_site_que_nao_e_um_pedido_e_ignorada(self):
         (self.pasta / "dados").mkdir()

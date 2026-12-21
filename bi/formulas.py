@@ -52,6 +52,7 @@ TEXTOS = (
     ("credito", ("credito",), PAGINAS["credito"], "Reavaliação de Crédito"),
     ("reanalise", ("credito",), PAGINAS["credito"], "Reanálises de crédito"),
     ("capa_credito", ("credito",), PAGINAS["credito"], "Capa de análise de crédito"),
+    ("gravacao", ("credito",), PAGINAS["credito"], "Gravação do limite e do prazo no ERP"),
     ("serasa", ("credito",), PAGINAS["credito"], "Dados do Serasa"),
     ("manejo", ("manejo",), PAGINAS["manejo"], "Manejo da Base"),
     ("crm", ("crm",), PAGINAS["crm"], "CRM"),

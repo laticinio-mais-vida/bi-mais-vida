@@ -13,9 +13,21 @@ Leitura a pedido
   última leitura terminou há pelo menos 15 minutos (intervalo_pedido_min em [coletor] no config.ini; 0 tira a regra).
   É a única coisa que o site consegue pedir: ele não manda comando nem consulta.
 
+Gravação do limite e do prazo (só com [gravacao] ligada = sim no config.ini; o padrão é nao)
+  No site, quem analisa o crédito e tem a permissão pode mandar gravar no ERP o limite e o prazo que liberou para um
+  cliente. O coletor fica sabendo pela resposta do sinal e muda uma linha de CLIENTES, três colunas: LIMITECREDITO,
+  ID_OPCAOPAGAMENTO e DATAULTIMAATUALIZACAO. Antes de gravar ele relê o cadastro e desiste se alguém mudou no ERP nesse
+  meio tempo; depois de gravar, relê e confere. Se o cadastro do cliente está em uso no ERP naquele instante, ele não
+  espera: desiste e tenta de novo 20 segundos depois. Cada gravação leva alguns milésimos de segundo.
+  O site não manda comando: manda só o cliente, o limite e o prazo, assinados com a chave de envio. A instrução de
+  gravar é uma só e está escrita no programa (bi/fb_gravacao.py).
+  Para desligar na hora: ligada = nao em [gravacao] no config.ini (vale em 20 segundos, sem reiniciar).
+  O registro de cada gravação fica em logs/gravacoes.log.
+
 O que ele NÃO faz
-  - Não grava nada no banco: a conexão é aberta em modo somente leitura (o próprio Firebird recusa gravar nela, mesmo
-    com o SYSDBA) e o programa só manda SELECT; qualquer outro comando ele recusa antes de chegar ao banco.
+  - Não grava nada além disso: a conexão das leituras é aberta em modo somente leitura (o próprio Firebird recusa
+    gravar nela, mesmo com o SYSDBA) e só manda SELECT; qualquer outro comando ela recusa antes de chegar ao banco. A
+    gravação do limite e do prazo usa uma conexão à parte, que só existe enquanto grava.
   - Não abre o arquivo do banco pela pasta compartilhada: conecta no Firebird do servidor, pela porta 3050.
   - Não abre porta nenhuma: só faz conexões de saída (o Firebird, na rede, e o site, por HTTPS).
   - Não fica conectado ao banco: conecta, lê (uns 6 minutos) e desconecta, nos horários marcados e quando pedem pelo
@@ -39,5 +51,6 @@ Arquivos desta pasta
   config.ini        endereço do banco, usuário de leitura, chave de envio e horários. TEM SENHAS: só o coletor lê.
   dados/            o resumo que vai para o site (cache.duckdb) e o estado do coletor. Não apagar.
   logs/coletor.log  o registro de cada leitura e de cada envio (5 arquivos de 5 MB).
+  logs/gravacoes.log  o registro de cada gravação de limite e prazo no ERP (só existe com a gravação ligada).
 
 Instalar e atualizar: docs/publicacao_vps.md do projeto, seção "Coletor".

@@ -24,6 +24,10 @@ Quando o pedido não é aceito: em três casos, e a página diz qual.
 O que acontece com o pedido: se o coletor não o pega em 5 minutos, ele expira. Se uma leitura da agenda começa na mesma
 hora, ela atende o pedido. Se o coletor recusa (a regra dos 15 minutos, conferida por ele), a página mostra o motivo.
 
+As ordens de gravação: a resposta do sinal também leva as ordens de gravação do limite e do prazo de um cliente no
+ERP, pedidas na página de crédito por quem tem a permissão (bi/gravacao.py), e o sinal seguinte traz o resultado de
+cada uma. A página Sincronização não mostra isso: aparece na página do cliente.
+
 A situação que a página mostra: uma destas.
 - Sincronizando: há um pedido esperando ou uma leitura em andamento.
 - Coletor sem sinal: o último sinal tem mais de 2 minutos.
@@ -51,6 +55,7 @@ import threading
 
 from .acesso import eh_admin
 from .banco import Banco, BancoForaDoAr, hora
+from .gravacao import validar_do_sinal
 
 log = logging.getLogger("bi.sincronizacao")
 
@@ -138,7 +143,8 @@ def validar_sinal(corpo) -> dict:
             "intervalo_pedido_min": INTERVALO_PADRAO if intervalo is None else intervalo,
             "tempo_maximo_min": _inteiro(corpo.get("tempo_maximo_min"), 1, 1440),
             "andamento": andamento, "ultimas": ultimas, "recusado": recusado,
-            "erro": _texto(e.get("erro")), "nova_tentativa": _momento(e.get("proxima"))}
+            "erro": _texto(e.get("erro")), "nova_tentativa": _momento(e.get("proxima")),
+            "gravacao": validar_do_sinal(corpo.get("gravacao"))}
 
 
 def _linha(r) -> dict:
@@ -157,15 +163,17 @@ class Sincronizacao:
         self._sinal: dict | None = None  # o último sinal do coletor, já conferido
         self._sinal_em: dt.datetime | None = None
         self._vistas: dict = {}  # as últimas leituras do sinal que já estão no banco como vieram
+        self.gravacoes = None  # a gravação do limite e do prazo no ERP (bi/gravacao.py), ligada depois de criar os dois
 
     # --- o sinal do coletor ------------------------------------------------------------------------------------------
     def sinal(self, corpo) -> dict:
-        """Guarda o sinal, acerta o histórico com o que ele conta e devolve o pedido que estiver esperando. Com o
-        banco fora do ar o sinal vale assim mesmo (a página mostra o coletor ligado); o pedido espera o banco voltar."""
+        """Guarda o sinal, acerta o histórico com o que ele conta e devolve o pedido que estiver esperando, mais as
+        ordens de gravação no ERP que estiverem esperando. Com o banco fora do ar o sinal vale assim mesmo (a página
+        mostra o coletor ligado); o pedido e as ordens esperam o banco voltar."""
         s = validar_sinal(corpo)
         with self._trava:
             self._sinal, self._sinal_em = s, self._agora()
-            pedido = None
+            pedido, ordens = None, []
             try:
                 with self.banco.conexao() as con:
                     self._expirar(con)
@@ -174,9 +182,11 @@ class Sincronizacao:
                         r = con.execute("SELECT id FROM sincronizacoes WHERE situacao = 'aguardando' ORDER BY id "
                                         "LIMIT 1").fetchone()
                         pedido = r[0] if r else None
+                    if self.gravacoes is not None:  # não espera a leitura terminar: é outra conexão, e leva milésimos
+                        ordens = self.gravacoes.do_sinal(con, s["gravacao"])
             except BancoForaDoAr as e:
                 log.warning("sinal do coletor recebido com o banco fora do ar (%s)", e)
-        return {"ok": True, "pedido": pedido}
+        return {"ok": True, "pedido": pedido, "gravacoes": ordens}
 
     @staticmethod
     def _achar(con, pedido=None, inicio=None, extraido_em=None):

@@ -1,7 +1,7 @@
 // Configuração da página Reavaliação de Crédito (só administradores): o prazo mínimo entre reanálises do mesmo cliente
-// (só um aumento de limite esbarra nele; o administrador pode registrar mesmo assim, e a reanálise fica marcada) e os dias
-// até os dados do Serasa aparecerem como desatualizados. As regras ficam em bi/reanalise.py (ConfigCredito) e valem
-// depois de Salvar.
+// (só um aumento de limite esbarra nele; o administrador pode registrar mesmo assim, e a reanálise fica marcada), os dias
+// até os dados do Serasa aparecerem como desatualizados e quem pode gravar o limite e o prazo no ERP (bi/gravacao.py). As
+// regras ficam em bi/reanalise.py (ConfigCredito) e valem depois de Salvar.
 import { api, esc, icone, toast } from "./util.js";
 
 // chave, título, explicação, mínimo e máximo (em dias)
@@ -33,11 +33,34 @@ export async function montarConfigCredito(container, contexto) {
 
 function carregarDados(r) {
   dados = r;
-  orig = { ...r.config };
-  rasc = { ...r.config };
+  // quem pode gravar no ERP: só as pessoas que ainda têm a página (quem perdeu a página sai ao salvar)
+  const tem = new Set((r.pessoas || []).map((p) => p.id));
+  const copia = () => ({ ...r.config, gravar_erp: (r.config.gravar_erp || []).filter((id) => tem.has(id)) });
+  orig = copia();
+  rasc = copia();
 }
 
-const contarAlteracoes = () => CAMPOS.filter(([k]) => String(rasc[k]) !== String(orig[k])).length;
+const mesmaLista = (a, b) => a.length === b.length && [...a].sort((x, y) => x - y).every((v, i) => v === [...b].sort((x, y) => x - y)[i]);
+const contarAlteracoes = () => CAMPOS.filter(([k]) => String(rasc[k]) !== String(orig[k])).length
+  + (mesmaLista(rasc.gravar_erp, orig.gravar_erp) ? 0 : 1);
+
+function secaoGravar() {
+  const pessoas = dados.pessoas || [];
+  const linhas = pessoas.map((p) => `<label class="cc-pessoa"><input type="checkbox" data-pessoa="${p.id}"${rasc.gravar_erp.includes(p.id) ? " checked" : ""}>
+    <span><b>${esc(p.nome)}</b><small>${esc(p.login)}${p.admin ? " · administrador" : ""}</small></span></label>`).join("");
+  return `
+    <section class="cartao secao entra" style="--i:2">
+      <div class="cartao-cab"><div><h2>${icone("disco")}Quem pode gravar no ERP</h2>
+        <p class="sub">As pessoas marcadas veem o botão “Gravar no ERP” na página do cliente: ele põe no cadastro do ERP o
+          limite e o prazo da decisão mais recente (a reanálise ou a capa de análise). Aparecem aqui só as pessoas que têm
+          a página Reavaliação de Crédito (em <a href="#/usuarios">Usuários</a>). Ninguém vem marcado, nem você.</p></div></div>
+      ${pessoas.length ? `<div class="cc-pessoas">${linhas}</div>`
+        : `<p class="cr-hist-vazio">Ninguém tem a página Reavaliação de Crédito ainda.</p>`}
+      <p class="cc-gravar-nota">${icone("info")}<span>O painel muda só o limite e o prazo, e guarda quem pediu cada gravação, com o
+        antes e o depois. A gravação também precisa estar ligada no coletor (a máquina que fala com o ERP); enquanto
+        não estiver, o botão aparece e avisa.${dados.ativo ? "" : " Neste computador ninguém grava: a gravação é pedida no site."}</span></p>
+    </section>`;
+}
 
 function render() {
   raiz.innerHTML = `
@@ -48,6 +71,7 @@ function render() {
         clientes dos vendedores do acesso dela, escolhidos em <a href="#/usuarios">Usuários</a>.
         ${dados.ativo ? "" : "Neste computador as reanálises e os dados do Serasa não ficam gravados: estas regras valem no site."}</div>
     </aside>
+    <div class="cc-secoes">
     <section class="cartao secao entra" style="--i:1">
       <div class="cartao-cab"><div><h2>${icone("cadeado")}Bloqueios e validade</h2>
         <p class="sub">O prazo mínimo vale para quem registra reanálises na página de crédito. Como administrador, você pode
@@ -60,6 +84,8 @@ function render() {
       </div>
       <p class="form-erro" id="cc-erro" hidden></p>
     </section>
+    ${secaoGravar()}
+    </div>
   </div>
   <div class="barra-salvar" id="cc-barra">
     <span id="cc-n">Alterações não salvas</span>
@@ -70,8 +96,13 @@ function render() {
     rasc[inp.dataset.k] = inp.value.trim();
     atualizarBarra();
   }));
+  raiz.querySelectorAll("[data-pessoa]").forEach((cx) => cx.addEventListener("change", () => {
+    const id = Number(cx.dataset.pessoa);
+    rasc.gravar_erp = cx.checked ? [...rasc.gravar_erp, id] : rasc.gravar_erp.filter((x) => x !== id);
+    atualizarBarra();
+  }));
   raiz.querySelector("#cc-salvar").addEventListener("click", salvar);
-  raiz.querySelector("#cc-descartar").addEventListener("click", () => { rasc = { ...orig }; render(); });
+  raiz.querySelector("#cc-descartar").addEventListener("click", () => { rasc = { ...orig, gravar_erp: [...orig.gravar_erp] }; render(); });
   atualizarBarra();
 }
 

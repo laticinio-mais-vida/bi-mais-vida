@@ -124,7 +124,7 @@ class TestSincronizacao(BaseBanco):
 
     # --- o pedido, do clique aos dados
     def test_do_clique_ate_os_dados_novos(self):
-        self.assertEqual(self.sinal(), {"ok": True, "pedido": None})
+        self.assertEqual(self.sinal(), {"ok": True, "pedido": None, "gravacoes": []})
         t = self.tela()
         self.assertEqual((t["situacao"], t["pode_pedir"], t["coletor"]["ligado"], t["historico"]), ("em_dia", True, True, []))
         t = self.sinc.pedir(self.chefe)

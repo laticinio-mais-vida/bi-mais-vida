@@ -8,10 +8,11 @@ O que ele reaproveita, sem mudar: a extração (bi/cache.py Cache.atualizar), a 
 envio ao site (bi/publicacao.py Envio: o mesmo pacote, a mesma chave, a mesma assinatura, a mesma rota). O site não sabe
 se o pacote veio do PC ou do coletor.
 
-Só lê. Duas coisas valem para qualquer usuário do Firebird: a transação é somente leitura (o próprio banco recusa
-INSERT, UPDATE, DELETE e criação de tabela nela) e a conexão só manda SELECT (bi/fb.py recusa o resto antes de chegar
-ao banco). Todo o SQL que vai ao ERP está escrito neste repositório, em bi/cache.py (a extração) e aqui (o teste de
-conexão e a medição); nada vem de fora, e tests/test_coletor.py confere um por um. Uma terceira trava depende do
+A leitura só lê. Duas coisas valem para qualquer usuário do Firebird: a transação é somente leitura (o próprio banco
+recusa INSERT, UPDATE, DELETE e criação de tabela nela) e a conexão só manda SELECT (bi/fb.py recusa o resto antes de
+chegar ao banco). Todo o SQL que vai ao ERP está escrito neste repositório, em bi/cache.py (a extração), aqui (o teste
+de conexão e a medição) e em bi/fb_gravacao.py (a gravação, abaixo); nada vem de fora, e tests/test_coletor.py confere
+um por um. Uma terceira trava depende do
 usuário: com um usuário só de leitura (GRANT SELECT nas tabelas da extração; --permissoes mostra como criar), o banco
 recusa a gravação também pela permissão. Em 15/12/2026 o usuário e o TI decidiram usar o SYSDBA, que pode tudo: nesse
 caso valem as duas primeiras, e o teste de conexão avisa.
@@ -42,7 +43,17 @@ pedido se a última leitura terminou há menos de intervalo_pedido_min (15 minut
 ocupa o servidor do ERP por uns 6 minutos. Pelo mesmo motivo, o horário da agenda que chega menos de
 intervalo_pedido_min depois do fim de uma leitura (ou no meio dela) é dado como atendido por ela, sem ler de novo.
 
-Onde guarda: dados/coletor_estado.json (o horário já atendido, o cache que o site já tem, as falhas e as 10 últimas
+A gravação no ERP: uma coisa só, o limite e o prazo de um cliente, e só com [gravacao] ligada = sim no config.ini
+daqui (o padrão é desligada, e o site não consegue ligar). A resposta do sinal pode trazer ordens de gravação, pedidas
+no site por quem tem a permissão (bi/gravacao.py). Cada ordem vem assinada com a chave do envio e traz só campos (o
+cliente, o limite e o prazo de antes e os novos), nunca SQL (bi/ordem_gravacao.py). O laço confere a assinatura e chama
+um processo à parte (--gravar), que confere de novo e grava com a conexão e a única instrução de bi/fb_gravacao.py:
+ele relê o cadastro, recusa se já não está como a pessoa viu, grava, relê e só então confirma. O resultado volta no
+sinal seguinte. Ordem já atendida não é atendida de novo. Se o cadastro do cliente está em uso no ERP naquele instante
+(ou o banco não respondeu), nada é gravado e a ordem é tentada de novo no sinal seguinte, até o site desistir dela.
+Cada gravação fica em logs/gravacoes.log.
+
+Onde guarda: dados/coletor_gravacoes.json (os resultados das últimas ordens de gravação), dados/coletor_estado.json (o horário já atendido, o cache que o site já tem, as falhas e as 10 últimas
 leituras), dados/coletor_andamento.json (a leitura em curso, para a barra da página), dados/coletor.lock (uma batida
 por vez) e logs/coletor.log (5 MB por arquivo, 5 arquivos).
 
@@ -86,7 +97,11 @@ SINAL_NA_LEITURA = 10  # segundos entre os sinais durante uma leitura (a barra d
 INTERVALO_PEDIDO = 15  # minutos entre o fim de uma leitura e um pedido do site
 MAX_HISTORICO = 10  # leituras guardadas no estado e contadas ao site
 ESPERADO_PADRAO = 360  # segundos de uma leitura, enquanto não há uma anterior para comparar
-CONSULTAS_PADRAO = 32  # as da extração (bi/cache.py), enquanto não há uma leitura anterior para contar
+CONSULTAS_PADRAO = 34  # as da extração (bi/cache.py), enquanto não há uma leitura anterior para contar
+TEMPO_GRAVACAO = 45  # segundos para o processo que grava no ERP terminar (ele leva milésimos; isto é para o banco parado)
+MAX_RESULTADOS = 50  # resultados de ordens de gravação guardados (os 20 mais novos vão em cada sinal)
+RESULTADOS_NO_SINAL = 20
+SIM, NAO = ("sim", "s", "true", "1", "on", "yes"), ("", "nao", "não", "n", "false", "0", "off", "no")
 # Saídas de uma batida.
 FEITO, FALHA_EXTRACAO, FALHA_ENVIO, OCUPADO, TEMPO_ESGOTADO = 0, 1, 2, 4, 3
 
@@ -233,6 +248,18 @@ def ler_config(arquivo: Path) -> configparser.ConfigParser:
     return ini
 
 
+def gravacao_ligada(ini: configparser.ConfigParser) -> bool:
+    """[gravacao] ligada no config.ini do coletor: só "sim" liga. Sem a seção, em branco ou com outra coisa escrita,
+    fica desligada (um erro de digitação aqui não liga a gravação nem para as leituras)."""
+    return ini.get("gravacao", "ligada", fallback="nao").strip().lower() in SIM
+
+
+def gravacao_mal_escrita(ini: configparser.ConfigParser) -> str | None:
+    """O que está escrito em [gravacao] ligada, se não é sim nem nao (None = está certo)."""
+    valor = ini.get("gravacao", "ligada", fallback="nao").strip().lower()
+    return None if valor in SIM or valor in NAO else valor
+
+
 def conferir_config(ini: configparser.ConfigParser) -> list[str]:
     """O que impede o coletor de rodar (lista vazia = pode). Nada aqui conecta."""
     from urllib.parse import urlparse
@@ -327,6 +354,22 @@ def preparar_log(pasta: Path, arquivo: bool = True) -> None:
         saidas.append(logging.handlers.RotatingFileHandler(pasta / "logs" / "coletor.log", maxBytes=5 * 1024 * 1024,
                                                            backupCount=5, encoding="utf-8"))
         saidas[-1].setFormatter(logging.Formatter(FORMATO_LOG))
+    logging.basicConfig(level=logging.INFO, handlers=saidas, force=True)
+
+
+def preparar_log_da_gravacao(pasta: Path) -> None:
+    """O processo que grava no ERP escreve na saída de erro (docker logs: a saída padrão leva o resultado ao laço) e em
+    logs/gravacoes.log, um arquivo só dele: uma leitura pode estar usando o coletor.log na mesma hora."""
+    erro = logging.StreamHandler(sys.stderr)
+    erro.setFormatter(_SemRastro(FORMATO_LOG))
+    saidas: list[logging.Handler] = [erro]
+    try:
+        (pasta / "logs").mkdir(parents=True, exist_ok=True)
+        saidas.append(logging.handlers.RotatingFileHandler(pasta / "logs" / "gravacoes.log", maxBytes=5 * 1024 * 1024,
+                                                           backupCount=5, encoding="utf-8"))
+        saidas[-1].setFormatter(logging.Formatter(FORMATO_LOG))
+    except OSError:
+        pass
     logging.basicConfig(level=logging.INFO, handlers=saidas, force=True)
 
 
@@ -571,9 +614,10 @@ def _assinar(chave: str, data: str, hash_corpo: str) -> str:
 
 
 def montar_sinal(agenda: Agenda, estado: dict, agora: dt.datetime, andamento: dict | None = None,
-                 recusado: dict | None = None) -> dict:
+                 recusado: dict | None = None, gravacao: dict | None = None) -> dict:
     """O que o coletor conta ao site: a agenda, a leitura em andamento, as últimas leituras e a falha de que está
-    se recuperando. recusado: o pedido do site que ele não vai atender, com o motivo."""
+    se recuperando. recusado: o pedido do site que ele não vai atender, com o motivo. gravacao: se a gravação no ERP
+    está ligada aqui e os resultados das últimas ordens (None: um coletor que não grava)."""
     iso = lambda m: m.isoformat(timespec="seconds") if m else None  # noqa: E731
     nova_tentativa = estado.get("extracao_proxima") or estado.get("envio_proxima")
     return {"v": 1, "agora": iso(agora), "agenda": agenda.descricao(), "proxima": iso(agenda.proximo(agora)),
@@ -581,7 +625,7 @@ def montar_sinal(agenda: Agenda, estado: dict, agora: dt.datetime, andamento: di
             "tempo_maximo_min": agenda.tempo_maximo, "andamento": andamento,
             "ultimas": list(estado.get("historico", []))[:MAX_HISTORICO],
             "espera": {"erro": estado.get("erro") if nova_tentativa else None, "proxima": nova_tentativa},
-            "recusado": recusado}
+            "recusado": recusado, "gravacao": gravacao}
 
 
 def enviar_sinal(ini: configparser.ConfigParser, corpo: dict, espera: float = 10.0) -> tuple[dict | None, str | None]:
@@ -605,20 +649,173 @@ def enviar_sinal(ini: configparser.ConfigParser, corpo: dict, espera: float = 10
 
 
 class _Sinais:
-    """Os sinais do laço, com um aviso só quando o site para de responder e outro quando volta."""
+    """Os sinais do laço, com um aviso só quando o site para de responder e outro quando volta. gravacoes: as ordens
+    de gravação no ERP (o estado delas vai em todo sinal)."""
 
-    def __init__(self):
+    def __init__(self, gravacoes: "_Gravacoes | None" = None):
         self.respondeu: bool | None = None
+        self.gravacoes = gravacoes
 
     def enviar(self, ini, agenda: Agenda, estado: dict, agora: dt.datetime, andamento: dict | None = None,
                recusado: dict | None = None) -> dict | None:
-        resposta, erro = enviar_sinal(ini, montar_sinal(agenda, estado, agora, andamento, recusado))
+        gravacao = self.gravacoes.para_o_sinal(ini) if self.gravacoes else None
+        resposta, erro = enviar_sinal(ini, montar_sinal(agenda, estado, agora, andamento, recusado, gravacao))
         if erro and self.respondeu is not False:
             log.warning("o site não respondeu ao sinal (%s); a leitura do ERP segue normalmente", erro)
         elif not erro and self.respondeu is False:
             log.info("o site voltou a responder ao sinal")
         self.respondeu = not erro
         return resposta
+
+
+# --- a gravação no ERP (o limite e o prazo de um cliente) --------------------------------------------------------------
+def _resultado_limpo(r, ids: set[int]) -> dict | None:
+    """Um resultado que o processo de gravação devolveu, só com os campos conhecidos (None se não é de uma das ordens)."""
+    if not isinstance(r, dict) or isinstance(r.get("id"), bool) or r.get("id") not in ids:
+        return None
+    if r.get("resultado") not in ("gravado", "ja_estava", "recusado", "ocupado", "falhou"):
+        return None
+    numero = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # noqa: E731
+    return {"id": r["id"], "pedida_em": None, "em": str(r.get("em") or "")[:19], "resultado": r["resultado"],
+            "codigo": str(r["codigo"])[:20] if r.get("codigo") else None,
+            "motivo": limpo(r["motivo"]) if r.get("motivo") else None, "limite_lido": numero(r.get("limite_lido")),
+            "prazo_lido": numero(r.get("prazo_lido")),
+            "prazo_lido_nome": str(r["prazo_lido_nome"])[:100] if r.get("prazo_lido_nome") else None}
+
+
+def gravar(ini: configparser.ConfigParser, entrada: str) -> dict:
+    """O processo que grava (--gravar): recebe as ordens que o laço já conferiu, confere cada uma de novo (assinatura,
+    formato e validade) e atende com bi/fb_gravacao.py. Devolve {"resultados": [...]}, um por ordem. Com a gravação
+    desligada no config.ini, não abre o banco."""
+    from .ordem_gravacao import MAX_POR_VEZ, OrdemInvalida, conferir
+
+    agora = dt.datetime.now().isoformat(timespec="seconds")
+    try:
+        cruas = json.loads(entrada or "{}").get("ordens")
+    except (ValueError, AttributeError):
+        cruas = None
+    if not isinstance(cruas, list):
+        return {"resultados": []}
+    chave, ordens, resultados = ini.get("publicacao", "chave", fallback="").strip(), [], []
+    ligada = gravacao_ligada(ini)
+    for crua in cruas[:MAX_POR_VEZ]:
+        id_ = crua.get("id") if isinstance(crua, dict) else None
+        try:
+            o = conferir(chave, crua)
+        except OrdemInvalida as e:
+            log.warning("ordem de gravação %s recusada: %s", id_, e)
+            resultados.append({"id": id_, "em": agora, "resultado": "recusado", "codigo": "invalida", "motivo": str(e)})
+            continue
+        if not ligada:
+            resultados.append({"id": o["id"], "em": agora, "resultado": "recusado", "codigo": "desligada",
+                               "motivo": "a gravação no ERP está desligada no coletor"})
+            continue
+        ordens.append(o)
+    if ordens:
+        from .fb_gravacao import executar  # só aqui: é o único lugar que carrega a conexão de gravação
+
+        resultados += executar(ini["banco"], ordens)
+    return {"resultados": resultados}
+
+
+class _Gravacoes:
+    """As ordens de gravação no ERP que chegam na resposta do sinal (no laço). Guarda em dados/coletor_gravacoes.json
+    os resultados das últimas, para contar ao site em todo sinal e para nunca atender a mesma ordem duas vezes. Uma
+    ordem é o número dela mais a hora do pedido (pedida_em): o resultado leva os dois, e o site só o aceita para o
+    pedido que tem os dois iguais."""
+
+    def __init__(self, pasta: Path, comando: list[str] | None):
+        self.arquivo = pasta / "dados" / "coletor_gravacoes.json"
+        self.comando = comando  # o que roda o processo que grava (None: este coletor não grava)
+        dados = _ler_json(self.arquivo) or {}
+        guardados = dados.get("resultados") if isinstance(dados.get("resultados"), list) else []
+        self.resultados: list[dict] = [r for r in guardados if isinstance(r, dict) and isinstance(r.get("id"), int)
+                                       ][:MAX_RESULTADOS]
+
+    def para_o_sinal(self, ini: configparser.ConfigParser) -> dict:
+        ligada = bool(self.comando) and gravacao_ligada(ini)
+        return {"ligada": ligada, "resultados": [{k: v for k, v in r.items() if k != "final"}
+                                                 for r in self.resultados[:RESULTADOS_NO_SINAL]]}
+
+    def _guardar(self, novos: list[dict]) -> None:
+        ids = {(r["id"], r.get("pedida_em")) for r in novos}
+        self.resultados = [*novos, *(r for r in self.resultados if (r.get("id"), r.get("pedida_em")) not in ids)
+                           ][:MAX_RESULTADOS]
+        try:
+            self.arquivo.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.arquivo.with_name(self.arquivo.name + ".tmp")
+            tmp.write_text(json.dumps({"resultados": self.resultados}, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.arquivo)
+        except OSError as e:  # sem o arquivo, a memória deste processo ainda segura a repetição
+            log.warning("não deu para guardar os resultados das gravações: %s", e)
+
+    def atender(self, ini: configparser.ConfigParser, resposta: dict | None) -> bool:
+        """Atende as ordens da resposta do site. True se há resultado novo para contar a ele. Nunca levanta: um erro
+        aqui não pode parar o laço, que é quem faz as leituras do ERP."""
+        try:
+            return self._atender(ini, resposta)
+        except Exception:
+            log.exception("erro ao atender as ordens de gravação do site; as leituras seguem normalmente")
+            return False
+
+    def _atender(self, ini: configparser.ConfigParser, resposta: dict | None) -> bool:
+        from .ordem_gravacao import MAX_POR_VEZ, OrdemInvalida, conferir
+
+        cruas = resposta.get("gravacoes") if isinstance(resposta, dict) else None
+        if not isinstance(cruas, list) or not cruas:
+            return False
+        agora = dt.datetime.now().isoformat(timespec="seconds")
+        chave = ini.get("publicacao", "chave", fallback="").strip()
+        atendidas = {(r["id"], r.get("pedida_em")) for r in self.resultados if r.get("final")}
+        ligada = self.para_o_sinal(ini)["ligada"]
+        inteiro = lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0  # noqa: E731
+        novas, novos, pedidas = [], [], {}  # pedidas: número da ordem -> a hora do pedido
+        for crua in cruas[:MAX_POR_VEZ]:
+            id_, pedida = (crua.get("id"), crua.get("pedida_em")) if isinstance(crua, dict) else (None, None)
+            try:
+                o = conferir(chave, crua)
+            except OrdemInvalida as e:
+                log.warning("ordem de gravação %s do site recusada: %s", id_, e)
+                if inteiro(id_) and inteiro(pedida) and (id_, pedida) not in atendidas:
+                    novos.append({"id": id_, "pedida_em": pedida, "em": agora, "resultado": "recusado",
+                                  "codigo": "invalida", "motivo": limpo(e)})
+                continue
+            if (o["id"], o["pedida_em"]) in atendidas or o["id"] in pedidas:  # já atendida: o resultado segue no sinal
+                continue
+            if not ligada:
+                novos.append({"id": o["id"], "pedida_em": o["pedida_em"], "em": agora, "resultado": "recusado",
+                              "codigo": "desligada", "motivo": "a gravação no ERP está desligada no coletor"})
+                continue
+            pedidas[o["id"]] = o["pedida_em"]
+            novas.append(crua)
+        ids = set(pedidas)
+        if novas:
+            log.info("o site pediu %d gravação(ões) no ERP: ordem %s", len(novas), ", ".join(str(i) for i in sorted(ids)))
+            motivo = None
+            try:
+                processo = subprocess.run(self.comando, input=json.dumps({"ordens": novas}).encode("utf-8"),
+                                          stdout=subprocess.PIPE, timeout=TEMPO_GRAVACAO)
+                saida = json.loads(processo.stdout.decode("utf-8") or "{}")
+                vindos = [x for x in (_resultado_limpo(r, ids) for r in saida.get("resultados", [])) if x]
+            except subprocess.TimeoutExpired:
+                vindos, motivo = [], f"a gravação passou de {TEMPO_GRAVACAO} s e foi encerrada"
+            except Exception as e:
+                vindos, motivo = [], f"o processo de gravação não respondeu: {limpo(e, 160)}"
+            for r in vindos:
+                r["pedida_em"] = pedidas[r["id"]]
+                # a que achou o registro em uso é tentada de novo; a que o processo recusou sem abrir o banco, também
+                r["final"] = r["resultado"] != "ocupado" and r.get("codigo") not in ("invalida", "desligada")
+                novos.append(r)
+            # Sem resposta para uma ordem: não se sabe se gravou. Na nova tentativa, o coletor relê o cadastro e diz.
+            for id_ in sorted(ids - {r["id"] for r in vindos}):
+                novos.append({"id": id_, "pedida_em": pedidas[id_], "em": agora, "resultado": "ocupado",
+                              "motivo": motivo or "o processo de gravação não devolveu o resultado desta ordem"})
+            if motivo:
+                log.warning("gravação no ERP: %s", motivo)
+        if not novos:
+            return False
+        self._guardar(novos)
+        return True
 
 
 def _recusa(agenda: Agenda, estado: dict, agora: dt.datetime) -> str | None:
@@ -687,17 +884,19 @@ def _config_conferida(arquivo_config: Path) -> tuple[configparser.ConfigParser, 
 
 
 def laco(arquivo_config: Path, pasta: Path, comando: list[str], pausa: float = PAUSA_DO_LACO,
-         parar: threading.Event | None = None) -> int:
+         parar: threading.Event | None = None, comando_gravar: list[str] | None = None) -> int:
     """Fica no ar: a cada volta (20 segundos) relê o config.ini, manda o sinal ao site e, havendo o que fazer (um
     horário da agenda, um envio pendente ou um pedido do site), chama uma batida num processo à parte (`comando`).
     Durante a batida, manda o andamento da leitura a cada 10 segundos. Encerra a batida que passar do tempo máximo.
     SIGTERM (docker stop) e Ctrl+C encerram tudo na hora. Com o config.ini errado não sai (o contêiner ficaria
-    reiniciando): avisa e espera a correção. parar: para os testes encerrarem o laço sem sinal."""
+    reiniciando): avisa e espera a correção. parar: para os testes encerrarem o laço sem sinal. comando_gravar: o
+    processo que atende as ordens de gravação no ERP que vêm na resposta do sinal (None: este coletor não grava)."""
     if parar is None:
         parar = threading.Event()
         for sinal in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sinal, lambda *_: parar.set())
-    ultimo_aviso, anunciado, sinais = None, False, _Sinais()
+    gravacoes = _Gravacoes(pasta, comando_gravar)
+    ultimo_aviso, anunciado, sinais = None, False, _Sinais(gravacoes)
     arquivo_estado = pasta / "dados" / "coletor_estado.json"
     while not parar.is_set():
         trabalho, extra = False, []
@@ -713,6 +912,8 @@ def laco(arquivo_config: Path, pasta: Path, comando: list[str], pausa: float = P
             ultimo_aviso = None
             # O sinal: conta ao site como o coletor está e traz o pedido de "Sincronizar agora", se houver.
             resposta = sinais.enviar(ini, agenda, estado, agora, andamento=_andamento_de_outra_batida(pasta))
+            if gravacoes.atender(ini, resposta):  # o resultado da gravação vai logo, sem esperar a próxima volta
+                sinais.enviar(ini, agenda, estado, agora, andamento=_andamento_de_outra_batida(pasta))
             pedido = resposta.get("pedido") if resposta else None
             if isinstance(pedido, int) and not isinstance(pedido, bool) and pedido > 0:
                 motivo = _recusa(agenda, estado, agora)
@@ -743,7 +944,11 @@ def laco(arquivo_config: Path, pasta: Path, comando: list[str], pausa: float = P
                     proximo_sinal = time.monotonic() + SINAL_NA_LEITURA
                     andamento = _ler_json(_arquivo_andamento(pasta))
                     if andamento:
-                        sinais.enviar(ini, agenda, Estado(arquivo_estado).dados, dt.datetime.now(), andamento=andamento)
+                        resposta = sinais.enviar(ini, agenda, Estado(arquivo_estado).dados, dt.datetime.now(),
+                                                 andamento=andamento)
+                        if gravacoes.atender(ini, resposta):  # a gravação não espera a leitura terminar
+                            sinais.enviar(ini, agenda, Estado(arquivo_estado).dados, dt.datetime.now(),
+                                          andamento=andamento)
                 parar.wait(1)
             _fechar_batida(pasta, agenda, estourou or processo.returncode == TEMPO_ESGOTADO)
             if not parar.is_set():  # o resultado vai logo, sem esperar a próxima volta
@@ -880,7 +1085,17 @@ def testar(ini: configparser.ConfigParser, pasta: Path, escrever=print) -> int:
         except Exception as e:
             aviso(f"não deu para conferir as permissões de gravação: {limpo(e, 160)}")
 
-    escrever("3. Histórico da carteira")
+    escrever("3. Gravação no ERP")
+    if gravacao_mal_escrita(ini) is not None:
+        falhou(f"ligada = {gravacao_mal_escrita(ini)!r} em [gravacao] no config.ini: escreva sim ou nao (do jeito que "
+               "está, conta como desligada)")
+    elif gravacao_ligada(ini):
+        aviso("LIGADA ([gravacao] ligada = sim): este coletor muda o limite e o prazo de um cliente quando alguém com "
+              "a permissão pede no site, e nada além disso (bi/fb_gravacao.py). Cada gravação fica em logs/gravacoes.log")
+    else:
+        ok("desligada: este coletor só lê (para ligar, [gravacao] ligada = sim no config.ini)")
+
+    escrever("4. Histórico da carteira")
     try:
         cache = _cache(ini, pasta)
         if not cache.pronto():
@@ -896,7 +1111,7 @@ def testar(ini: configparser.ConfigParser, pasta: Path, escrever=print) -> int:
     except Exception as e:
         falhou(f"não deu para abrir o cache anterior: {e}")
 
-    escrever("4. Site")
+    escrever("5. Site")
     destino = ini.get("publicacao", "enviar_para").strip()
     try:
         codigo, diferenca = _relogio_do_site(destino)
@@ -1076,6 +1291,8 @@ def main(raiz: Path, argumentos: list[str] | None = None) -> int:
     ap.add_argument("--enviar", action="store_true", help="com --medir: manda o cache ao site no fim")
     ap.add_argument("--sem-enviar", action="store_true", help="com --agora ou --uma-vez: extrai e não manda ao site")
     ap.add_argument("--permissoes", action="store_true", help="mostra o SQL das permissões de leitura no Firebird")
+    ap.add_argument("--gravar", action="store_true", help="atende as ordens de gravação no ERP que chegam pela entrada "
+                                                         "padrão (é o laço que usa)")
     ap.add_argument("--config", type=Path, help="o config.ini do coletor (padrão: o da pasta do programa)")
     ap.add_argument("--pasta", type=Path, help="onde ficam dados/ e logs/ (padrão: a pasta do programa)")
     args = ap.parse_args(argumentos)
@@ -1088,11 +1305,24 @@ def main(raiz: Path, argumentos: list[str] | None = None) -> int:
             usuario = ler_config(arquivo).get("banco", "usuario", fallback=usuario)
         print(permissoes("BI_LEITURA" if usuario.strip().upper() == "SYSDBA" else usuario))
         return 0
+    if args.gravar:  # as ordens entram pela entrada padrão e os resultados saem pela saída, em JSON; o log vai à parte
+        try:
+            ini = ler_config(arquivo)
+            faltas = conferir_config(ini)
+            if faltas:
+                raise ConfigInvalida("; ".join(faltas))
+        except ConfigInvalida as e:
+            print(f"Coletor parado: {e}", file=sys.stderr)
+            return 5
+        preparar_log_da_gravacao(pasta)
+        # Só letras sem acento na saída (os acentos vão escritos como \uXXXX): o laço lê igual em qualquer máquina.
+        sys.stdout.write(json.dumps(gravar(ini, sys.stdin.read()), ensure_ascii=True))
+        return 0
     if not (args.testar or args.medir or args.uma_vez or args.agora or args.pedido is not None):  # o laço: fica no ar
         # mesmo com o config errado
         preparar_log(pasta, arquivo=False)
-        comando = [sys.executable, str(raiz / "coletor.py"), "--uma-vez", "--config", str(arquivo), "--pasta", str(pasta)]
-        return laco(arquivo, pasta, comando)
+        base = [sys.executable, str(raiz / "coletor.py"), "--config", str(arquivo), "--pasta", str(pasta)]
+        return laco(arquivo, pasta, [*base, "--uma-vez"], comando_gravar=[*base, "--gravar"])
     try:
         ini = ler_config(arquivo)
         if args.testar:
