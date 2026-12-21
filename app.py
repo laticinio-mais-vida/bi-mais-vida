@@ -666,7 +666,8 @@ class Manipulador(BaseHTTPRequestHandler):
 
     def _mudar_reanalise(self, usuario: dict, caminho: str, corpo: dict):
         """Registrar uma reanálise de crédito (quem tem a página) ou excluir uma (quem registrou ou um administrador);
-        a resposta traz a lista nova do cliente."""
+        a resposta traz a lista nova do cliente. Com "gravar": registra e já pede a gravação do liberado no ERP
+        (bi/gravacao.py confere quem pode); a resposta diz, em "gravar", se o pedido foi feito."""
         if not self._pode_credito(usuario):
             return
         if caminho == "/api/credito/reanalise/excluir":  # quem registrou ou um administrador (bi/reanalise.py)
@@ -677,6 +678,10 @@ class Manipulador(BaseHTTPRequestHandler):
         r = self.app.reanalises.registrar(usuario, corpo)
         if not r["ja_existia"]:
             log.info("%s registrou a reanálise de crédito %s (cliente %s)", usuario["login"], r["id"], corpo.get("cliente"))
+        if corpo.get("gravar") is True:  # "Registrar reanálise e gravar no ERP": registrada; a gravação pode não dar
+            r = self.app.gravacoes.depois_de_registrar(usuario, r, corpo)
+            if r["gravar"].get("motivo"):
+                log.info("reanálise %s registrada sem a gravação no ERP: %s", r["id"], r["gravar"]["motivo"])
         return self._json({"ok": True, **r})
 
     def _gravar_no_erp(self, usuario: dict, corpo: dict):

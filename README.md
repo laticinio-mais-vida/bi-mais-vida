@@ -1772,9 +1772,15 @@ no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gra
 - **Quem pode:** em **Configurar** (na página de crédito), o administrador marca as pessoas em "Quem pode gravar no
   ERP", entre as que têm a página Reavaliação de Crédito. Ninguém vem marcado, nem ele. Não há teto de valor nem de
   quantidade.
-- **Onde:** no cartão **Reanálises deste cliente**. Quando o cadastro do ERP está diferente da decisão, quem pode vê o
-  botão **Gravar no ERP**; a página mostra como o cadastro está e como vai ficar e pede confirmação. Quem não pode vê
-  só a situação.
+- **Ao registrar:** no formulário da reanálise, ao lado de **Registrar reanálise**, quem pode vê **Registrar reanálise
+  e gravar no ERP**. A página mostra como o cadastro está e como vai ficar, pede confirmação, registra e já pede a
+  gravação. Se o cadastro já está com o que foi liberado, só registra e avisa que não havia o que gravar. Se a gravação
+  não puder ser pedida (a página mostrava outro cadastro, o prazo não tem número no ERP), a reanálise fica registrada
+  e a página diz o motivo. Com o coletor sem sinal ou a gravação desligada nele, o botão fica desligado, com o motivo
+  embaixo, e o **Registrar reanálise** continua valendo.
+- **Depois:** no cartão **Reanálises deste cliente**, quando o cadastro do ERP está diferente da decisão mais recente,
+  quem pode vê o botão **Gravar no ERP**: é por ele que se grava a capa de análise, o que foi registrado sem gravar (ou
+  por quem não pode gravar) e o pedido que não deu. Quem não pode vê só a situação.
 - **O caminho:** o site guarda o pedido e o entrega ao coletor na resposta do sinal dele (até 20 segundos). O coletor
   relê o cadastro, só grava se ele ainda está como a página mostrava, relê depois de gravar e devolve o resultado. A
   página acompanha sozinha e avisa: gravado, já estava com esses valores, ou por que não gravou.
@@ -1788,8 +1794,8 @@ no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gra
 - **O registro:** o ERP não guarda quem mudou um limite. O painel guarda cada pedido (tabela `credito_gravacoes`): quem
   pediu, quando, o cadastro de antes, o que foi gravado e o resultado. No coletor, cada gravação fica em
   `logs/gravacoes.log`.
-- **Depois:** a leitura seguinte do ERP confirma. Se o painel gravou e uma leitura posterior traz outro valor, alguém
-  mudou no ERP depois, e a página avisa.
+- **A confirmação:** a leitura seguinte do ERP confirma. Se o painel gravou e uma leitura posterior traz outro valor,
+  alguém mudou no ERP depois, e a página avisa.
 - **Para ligar:** a gravação vem desligada no coletor (`[gravacao] ligada = nao` no `config.ini` dele). O passo a passo
   está em [docs/publicacao_vps.md](docs/publicacao_vps.md), "Gravação do limite e do prazo no ERP".
 

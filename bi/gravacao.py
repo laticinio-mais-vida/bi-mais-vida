@@ -1,8 +1,15 @@
 """Gravação no ERP (página Reavaliação de Crédito): o limite e o prazo liberados vão para o cadastro do ERP pelo painel.
 
 Para que serve: antes, a pessoa registrava a decisão de crédito no painel e depois digitava o limite e o prazo no ERP.
-Agora, quem tem a permissão manda gravar pelo botão "Gravar no ERP", na parte "Reanálises deste cliente" da página do
-cliente. É a única coisa que o painel muda no ERP: o limite de crédito e o prazo do cadastro de um cliente.
+Agora, quem tem a permissão manda gravar pelo painel. É a única coisa que o painel muda no ERP: o limite de crédito e o
+prazo do cadastro de um cliente.
+
+Os dois botões: no formulário da reanálise, ao lado de "Registrar reanálise", há "Registrar reanálise e gravar no ERP",
+que registra e já pede a gravação do que foi liberado. Se a gravação não puder ser pedida (coletor sem sinal, prazo
+sem número no ERP, o cadastro mudou enquanto a pessoa conferia), a reanálise fica registrada do mesmo jeito e a página
+diz o motivo. Na parte "Reanálises deste cliente", o botão "Gravar no ERP" grava a decisão mais recente quando ela
+ainda não está no cadastro: serve para a capa de análise, para a reanálise registrada sem gravar (ou por quem não pode
+gravar) e para pedir de novo depois de uma gravação que não deu.
 
 Quem pode: as pessoas que o administrador marcar em Configurar (regras do crédito, "Quem pode gravar no ERP"), entre
 as que têm a página Reavaliação de Crédito. Ninguém vem marcado, nem o administrador (ele pode marcar a si mesmo). Quem
@@ -59,6 +66,7 @@ import threading
 
 from .acesso import paginas_permitidas
 from .banco import hora
+from .credito import SEM_NUMERO_DOS_PRAZOS
 from .ordem_gravacao import MAX_POR_VEZ, OrdemInvalida, montar, nome_prazo
 
 log = logging.getLogger("bi.gravacao")
@@ -156,6 +164,14 @@ class GravacoesNoERP:
             return "a gravação no ERP está desligada no coletor"
         return None
 
+    def _indisponivel(self) -> str | None:
+        """Por que nenhuma gravação pode ser pedida agora, seja qual for o cliente (None = pode): os dados ainda não
+        trazem o número dos prazos, ou o coletor não pode atender."""
+        cache = self.credito.cache
+        if not cache.pronto() or cache.sem_prazos:
+            return SEM_NUMERO_DOS_PRAZOS
+        return self._sem_coletor()
+
     def do_sinal(self, con, g: dict | None) -> list[dict]:
         """A cada sinal do coletor (bi/sincronizacao.py, na transação dele): guarda o estado, aplica os resultados que
         ele conta, expira os pedidos que ninguém atendeu e devolve as ordens, assinadas, dos que estão esperando."""
@@ -246,7 +262,8 @@ class GravacoesNoERP:
     def para_a_pagina(self, cliente: int, usuario: dict, reanalises: list[dict], capas: list[dict],
                       cadastro: dict) -> dict:
         """O que a página mostra da gravação no ERP: a decisão mais recente, como o cadastro está, a situação (igual,
-        diferente ou gravando), o último pedido e, para quem pode pedir, por que não dá agora (motivo; None = dá).
+        diferente ou gravando), o último pedido e, para quem pode pedir, por que não dá agora: motivo (desta decisão)
+        e indisponivel (de qualquer gravação, para o botão do formulário da reanálise); None = dá.
         reanalises e capas: as do cliente, no formato da página; cadastro: Credito.cadastro."""
         pode = self.pode(usuario)
         decisao = self._decisao(reanalises, capas)
@@ -263,7 +280,7 @@ class GravacoesNoERP:
                     [cliente, decisao["origem"], decisao["id"]]).fetchone()
         erp = self._erp(cliente, cadastro, ultimo)
         saida = {"pode": pode, "decisao": decisao, "erp": erp, "situacao": None, "motivo": None, "ultimo": None,
-                 "gravada": None, "desfeita": False}
+                 "gravada": None, "desfeita": False, "indisponivel": self._indisponivel() if pode else None}
         if ultimo:
             saida["ultimo"] = {
                 "id": ultimo["id"], "situacao": ultimo["situacao"], "pedido_em": hora(ultimo["pedido_em"]),
@@ -289,8 +306,7 @@ class GravacoesNoERP:
         if pode:
             numero, falta = self.credito.prazo_pelo_nome(decisao["prazo"])
             decisao["id_prazo"] = numero
-            saida["motivo"] = falta or (None if erp["id_prazo"] is not None else "os dados do ERP ainda não trazem o "
-                                        "número dos prazos") or self._sem_coletor()
+            saida["motivo"] = falta or saida["indisponivel"]
         return saida
 
     # --- o pedido ----------------------------------------------------------------------------------------------------
@@ -341,3 +357,26 @@ class GravacoesNoERP:
         log.info("%s pediu a gravação %s no ERP: cliente %s, limite %.2f -> %.2f, prazo %s -> %s", usuario["login"], id_,
                  cliente, erp["limite"], decisao["limite"], erp["prazo"] or "sem prazo", decisao["prazo"])
         return {"id": id_, **self.reanalises.listar(cliente, usuario)}
+
+    def depois_de_registrar(self, usuario: dict, registro: dict, dados: dict) -> dict:
+        """"Registrar reanálise e gravar no ERP": logo depois de registrar (registro: o que Reanalises.registrar
+        devolveu), pede a gravação dela. dados: o que a página mandou, com limite_visto e prazo_visto (o cadastro que
+        ela mostrava). A reanálise já está registrada, então nada aqui levanta por causa da gravação: devolve o
+        registro com a lista nova do cliente e, em "gravar", o que aconteceu: {"pedido": True}; {"pedido": False,
+        "igual": True} (o cadastro já está com o liberado: nada a gravar); {"pedido": False, "ja_pedido": True} (o
+        mesmo envio repetido); ou {"pedido": False, "motivo": por que não deu}."""
+        g, cliente = registro.get("gravacao") or {}, registro["cadastro"]["id"]
+        decisao, ultimo = g.get("decisao"), g.get("ultimo")
+        if not decisao or (decisao["origem"], decisao["id"]) != ("reanalise", registro["id"]):
+            return {**registro, "gravar": {"pedido": False, "motivo": "há uma decisão mais nova que esta reanálise"}}
+        if ultimo and ultimo["da_decisao"] and ultimo["situacao"] in ("aguardando", "gravado", "ja_estava"):
+            return {**registro, "gravar": {"pedido": False, "ja_pedido": True}}
+        if g["situacao"] == "igual":
+            return {**registro, "gravar": {"pedido": False, "igual": True}}
+        try:
+            novo = self.pedir(usuario, {"cliente": cliente, "origem": "reanalise", "id": registro["id"],
+                                        "limite_visto": dados.get("limite_visto"), "prazo_visto": dados.get("prazo_visto")})
+        except (ValueError, PermissionError) as e:
+            return {**registro, "gravar": {"pedido": False, "motivo": str(e)}}
+        # a lista nova (com o pedido em andamento) por cima da de antes; o id continua o da reanálise
+        return {**registro, **{k: v for k, v in novo.items() if k != "id"}, "gravar": {"pedido": True, "id": novo["id"]}}

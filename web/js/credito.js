@@ -1111,7 +1111,7 @@ function ligarAnalise() {
   resultado.addEventListener("submit", (e) => {
     if (e.target.id !== "cr-registro-form") return;
     e.preventDefault();
-    registrar(e.target);
+    registrar(e.target, e.submitter?.value === "gravar"); // qual dos dois botões: só registrar, ou registrar e gravar no ERP
   });
   if (estado.limite) analisar(); // veio do link ou deste navegador
 }
@@ -1258,9 +1258,14 @@ function blocoErp(r) {
     }
     return `<p class="cr-erp bom">${icone("certo")}<span>${texto}</span></p>`;
   }
-  const partes = [g.erp.fonte === "coletor"
+  // de onde se sabe como o cadastro está: da última leitura; do que o coletor achou ao recusar um pedido (alguém mudou lá
+  // depois da leitura); ou do que o próprio painel gravou (ou achou já gravado) depois da leitura
+  const mudouLa = g.erp.fonte === "coletor" && u?.situacao === "recusado";
+  const doPainel = g.erp.fonte === "coletor" && !mudouLa
+    ? ` (${u?.situacao === "gravado" ? "gravado pelo painel" : "conferido pelo coletor"} em ${fmt.dataHora(g.erp.em)})` : "";
+  const partes = [mudouLa
     ? `O cadastro do ERP mudou depois da última leitura: está com <b>${erp}</b>, diferente da última decisão (${dec}).`
-    : `O cadastro do ERP está com <b>${erp}</b>, diferente da última decisão (${dec}).`];
+    : `O cadastro do ERP está com <b>${erp}</b>${doPainel}, diferente da última decisão (${dec}).`];
   if (g.desfeita) partes.push(`O painel gravou esta decisão em ${fmt.dataHora(g.gravada.em)}; depois disso o cadastro foi mudado no ERP.`);
   if (u?.da_decisao && ["recusado", "falhou", "expirado"].includes(u.situacao) && u.codigo !== "mudou") {
     partes.push(`A gravação pedida em ${fmt.dataHora(u.pedido_em)} não foi feita: ${esc(u.erro || "o coletor não disse o motivo")}.`);
@@ -1268,7 +1273,7 @@ function blocoErp(r) {
   let acao = "";
   if (g.pode && g.motivo) acao = `<small class="cr-erp-motivo">Não dá para gravar agora: ${esc(g.motivo)}.</small>`;
   else if (g.pode) {
-    acao = `<button type="button" class="btn primario cr-erp-gravar" data-gravar>${icone("disco")}${g.erp.fonte === "coletor" ? "Gravar mesmo assim" : "Gravar no ERP"}</button>`;
+    acao = `<button type="button" class="btn primario cr-erp-gravar" data-gravar>${icone("disco")}${mudouLa ? "Gravar mesmo assim" : "Gravar no ERP"}</button>`;
   }
   return `<div class="cr-erp ruim cr-erp-acao">${icone("alerta")}<span>${partes.join(" ")}</span>${acao}</div>`;
 }
@@ -1479,7 +1484,7 @@ function desenharRegistro() {
     <form class="cr-registro-form" id="cr-registro-form" novalidate>
       <div class="cr-registro-cab"><h4>${icone("caderneta")}Registrar reanálise</h4>
         <p>Grava a decisão com os números do cliente de agora (dados até ${fmt.dataHora(r.dados_ate)}). ${r.gravacao?.pode
-          ? "Registrar não muda o ERP: depois de registrar, mande gravar pelo botão “Gravar no ERP”, em “Reanálises deste cliente”."
+          ? "“Registrar reanálise e gravar no ERP” também põe o limite e o prazo liberados no cadastro do ERP; “Registrar reanálise” só registra, e dá para gravar depois, em “Reanálises deste cliente”."
           : "O painel não muda o ERP: depois de registrar, mude o limite e o prazo lá."}</p></div>
       <div class="cr-registro-campos">
         <label class="campo-form"><span>Limite liberado (R$)</span>
@@ -1492,7 +1497,11 @@ function desenharRegistro() {
         <small>Não escreva CPF, telefone ou endereço: o Assistente lê as justificativas.</small></label>
       <p class="cr-registro-resumo" id="cr-registro-resumo" aria-live="polite"></p>
       <div id="cr-registro-bloqueio" aria-live="polite"></div>
-      <div><button class="btn primario" type="submit">${icone("certo")}Registrar reanálise</button></div>
+      <div class="cr-registro-botoes">
+        ${r.gravacao?.pode ? `<button class="btn primario" type="submit" name="acao" value="gravar"${r.gravacao.indisponivel ? ' data-indisponivel="1"' : ""}>${icone("disco")}Registrar reanálise e gravar no ERP</button>` : ""}
+        <button class="btn${r.gravacao?.pode ? "" : " primario"}" type="submit" name="acao" value="registrar">${icone("certo")}Registrar reanálise</button>
+        ${r.gravacao?.pode && r.gravacao.indisponivel ? `<small class="cr-registro-aviso">Não dá para gravar no ERP agora: ${esc(r.gravacao.indisponivel)}. Dá para registrar e gravar depois, em “Reanálises deste cliente”.</small>` : ""}
+      </div>
     </form>`;
   resumoRegistro();
 }
@@ -1519,7 +1528,9 @@ function bloqueioRegistro(f, aumento) {
           : "Redução, corte ou manter o limite podem ser registrados."}</span></div>
       ${ctx.admin ? `<label class="cr-passar"><input type="checkbox" name="passar">Registrar mesmo assim</label>` : ""}`;
   }
-  f.querySelector('button[type="submit"]').disabled = bloqueado && !(ctx.admin && f.passar?.checked);
+  const parado = bloqueado && !(ctx.admin && f.passar?.checked);
+  // o de gravar no ERP também fica desligado enquanto nenhuma gravação pode ser pedida (o aviso embaixo diz por quê)
+  f.querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = parado || b.dataset.indisponivel === "1"; });
 }
 
 // O que o registro vai gravar, enquanto a pessoa digita.
@@ -1543,7 +1554,9 @@ function resumoRegistro() {
   bloqueioRegistro(f, v != null && v > antes + 0.005);
 }
 
-async function registrar(f) {
+// gravar: o botão "Registrar reanálise e gravar no ERP". O servidor registra e pede a gravação num pedido só; se a
+// gravação não puder ser pedida, a reanálise fica registrada e a resposta diz o motivo.
+async function registrar(f, gravar = false) {
   const a = estado.parecer, r = estado.reanalises;
   if (!a || !r?.ativo) return;
   const liberado = lerValor(f.liberado.value, true), justificativa = f.justificativa.value.trim();
@@ -1555,25 +1568,38 @@ async function registrar(f) {
     faltou[0].focus();
     return;
   }
-  const botao = f.querySelector('button[type="submit"]');
-  botao.disabled = true;
+  const erp = r.gravacao?.erp;
+  let extra = {};
+  if (gravar && erp) {
+    const antes = `${fmt.moeda2(erp.limite)} · ${erp.prazo || "sem prazo"}`, depois = `${fmt.moeda2(liberado)} · ${f.prazo.value}`;
+    const igual = Math.abs(erp.limite - liberado) < 0.005 && (erp.prazo || "").split(/\s+/).join(" ").trim() === f.prazo.value.split(/\s+/).join(" ").trim();
+    // com o cadastro já assim não há o que confirmar: o servidor registra e responde que não havia o que gravar
+    if (!igual && !confirm(`Registrar a reanálise e gravar no cadastro do ERP?\n\n${r.cadastro.nome} (código ${r.cliente})\n\nHoje no ERP: ${antes}\nVai ficar: ${depois}\n\nVale na hora para os próximos pedidos do cliente.`)) return;
+    extra = { gravar: true, limite_visto: erp.limite, prazo_visto: erp.prazo };
+  }
+  f.querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = true; });
   try {
     const novo = await api("/api/credito/reanalise", { json: { chave: r.chave, cliente: a.cliente.id, pedido: a.pedido,
-      liberado, prazo: f.prazo.value, justificativa, dados_ate: estado.dados?.extraido_em, passar_bloqueio: !!f.passar?.checked } });
+      liberado, prazo: f.prazo.value, justificativa, dados_ate: estado.dados?.extraido_em, passar_bloqueio: !!f.passar?.checked,
+      ...extra } });
     estado.rascunho = null;
     estado.reanalises = { ...novo, cliente: a.cliente.id };
     desenharHistorico();
     desenharRegistro();
-    toast(novo.ja_existia ? "Esta reanálise já estava registrada."
-      : novo.gravacao?.pode ? "Reanálise registrada. Para pôr no ERP, use o botão “Gravar no ERP”."
+    const g = novo.gravar;
+    if (g?.pedido) toast("Reanálise registrada. Pedido de gravação enviado ao coletor: ele grava em até 20 segundos.");
+    else if (g?.igual) toast("Reanálise registrada. O cadastro do ERP já está com esse limite e esse prazo: não havia o que gravar.");
+    else if (g?.ja_pedido) toast("Esta reanálise já estava registrada, e a gravação no ERP já tinha sido pedida.");
+    else if (g?.motivo) toast(`Reanálise registrada, mas NÃO gravada no ERP: ${g.motivo.replace(/^Não deu para pedir a gravação: /, "").replace(/\.$/, "")}.`, "erro");
+    else toast(novo.ja_existia ? "Esta reanálise já estava registrada."
+      : novo.gravacao?.pode ? "Reanálise registrada. Para pôr no ERP, use o botão “Gravar no ERP”, em “Reanálises deste cliente”."
       : "Reanálise registrada. Agora mude o limite e o prazo no ERP.");
   } catch (e) {
     toast(e.message, "erro");
     if (e.status === 400 && /atualizados/.test(e.message)) carregar(true); // extração nova: refaz a página e o parecer
     else if (e.status === 400 && /prazo mínimo/.test(e.message)) carregarReanalises(); // outro registrou antes: o bloqueio aparece
   } finally {
-    botao.disabled = false;
-    resumoRegistro(); // o botão volta desligado se o aumento continua bloqueado
+    resumoRegistro(); // religa os botões (o formulário pode ter sido refeito); desligados se o aumento continua bloqueado
   }
 }
 
@@ -1656,10 +1682,12 @@ function comoCalcula(d, i) {
             pontualidade, o que está em aberto, os 12 meses da regra, o mês a mês, o bloqueio no ERP e o parecer), para
             comparar decisões depois e para o Assistente. O registro não muda o ERP e fica só no site. Não dá para editar: quem registrou ou
             um administrador exclui e registra de novo.</li>
-          <li><b>Gravar no ERP</b> (em “Reanálises deste cliente”): a página compara a decisão mais recente do cliente
-            (a reanálise ou a capa de análise) com o cadastro do ERP. Quando são diferentes, quem o administrador marcou em
-            Configurar vê o botão “Gravar no ERP”: o painel manda o limite e o prazo ao coletor, que relê o cadastro, só
-            grava se ele ainda está como a página mostrava e confirma em até 20 segundos. Se alguém mudou o cadastro no
+          <li><b>Gravar no ERP:</b> quem o administrador marcou em Configurar vê, ao registrar, o botão “Registrar
+            reanálise e gravar no ERP”, que registra e já manda o limite e o prazo liberados para o cadastro do ERP. Em
+            “Reanálises deste cliente”, a página compara a decisão mais recente (a reanálise ou a capa de análise) com o
+            cadastro do ERP e, quando são diferentes, mostra o botão “Gravar no ERP” (para a capa, para o que foi
+            registrado sem gravar e para pedir de novo). Nos dois, o painel manda o limite e o prazo ao coletor, que relê
+            o cadastro, só grava se ele ainda está como a página mostrava e confirma em até 20 segundos. Se alguém mudou o cadastro no
             ERP nesse meio tempo, nada é gravado e a página mostra como ele está. O painel muda só o limite e o prazo;
             bloqueio, vendedor e o resto do cadastro continuam sendo mudados no ERP. Fica registrado quem pediu cada
             gravação, com o antes e o depois.</li>

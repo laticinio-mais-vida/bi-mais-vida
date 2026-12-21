@@ -267,6 +267,77 @@ class TestPedido(Base):
         self.assertEqual((ordem["cliente"], ordem["prazo_antes"], ordem["limite_antes"]), (4, 0, 0.0))
 
 
+class TestRegistrarEGravar(Base):
+    """O botão "Registrar reanálise e gravar no ERP": registra e já pede a gravação; se a gravação não puder ser pedida,
+    a reanálise fica registrada e a resposta diz o motivo."""
+
+    def junto(self, quem=None, liberado=6000, prazo="07 DIAS", visto=(5000.0, "28 DIAS"), chave=None) -> dict:
+        dados = {"chave": chave or novo_id(), "cliente": 1, "pedido": 6000, "liberado": liberado, "prazo": prazo,
+                 "justificativa": "Cliente antigo; paga em dia.", "dados_ate": "2026-10-01T08:00:00", "gravar": True,
+                 "limite_visto": visto[0], "prazo_visto": visto[1]}
+        quem = quem or self.ana
+        return self.gravacoes.depois_de_registrar(quem, self.reanalises.registrar(quem, dados), dados)
+
+    def test_registra_e_pede_a_gravacao(self):
+        self.sinal()
+        r = self.junto()
+        self.assertEqual((r["ja_existia"], r["gravar"]["pedido"], r["gravacao"]["situacao"], len(r["reanalises"])),
+                         (False, True, "gravando", 1))
+        self.assertEqual(r["id"], r["reanalises"][0]["id"])  # o id continua o da reanálise
+        linha = self.linha(r["gravar"]["id"])
+        self.assertEqual((linha["origem"], linha["id_origem"], linha["limite_antes"], linha["id_prazo_antes"],
+                          linha["limite_novo"], linha["id_prazo_novo"], linha["pedido_por_nome"]),
+                         ("reanalise", r["id"], 5000, 7, 6000, 2, "Ana"))
+        ordem, = self.sinal()
+        self.assertEqual((ordem["cliente"], ordem["limite"], ordem["prazo"]), (1, 6000.0, 2))
+
+    def test_cadastro_que_ja_esta_com_o_liberado_so_registra(self):
+        self.sinal()
+        r = self.junto(liberado=5000, prazo="28 DIAS")
+        self.assertEqual((r["gravar"], r["gravacao"]["situacao"]), ({"pedido": False, "igual": True}, "igual"))
+        self.assertEqual((self.contar("credito_reanalises"), self.contar("credito_gravacoes")), (1, 0))
+
+    def test_quando_a_gravacao_nao_pode_ser_pedida_a_reanalise_fica_registrada(self):
+        casos = [("sem sinal do coletor", {}, "ainda não deu sinal"),
+                 ("quem não foi marcado", {"quem": self.bia}, "não inclui gravar"),
+                 ("o administrador sem estar marcado", {"quem": self.admin}, "não inclui gravar")]
+        for nome, k, texto in casos:
+            with self.subTest(caso=nome):
+                r = self.junto(**k)
+                self.assertEqual((r["gravar"]["pedido"], r["ja_existia"]), (False, False))
+                self.assertIn(texto, r["gravar"]["motivo"])
+                self.assertEqual(r["reanalises"][0]["id"], r["id"])
+        self.sinal()
+        r = self.junto(visto=(4000.0, "28 DIAS"))  # a página mostrava outro cadastro
+        self.assertEqual(r["gravar"], {"pedido": False, "motivo": MUDOU})
+        self.sinal(ligada=False)
+        self.assertIn("desligada no coletor", self.junto()["gravar"]["motivo"])
+        self.assertEqual((self.contar("credito_reanalises"), self.contar("credito_gravacoes")), (5, 0))
+        # o que ficou registrado sem gravar aparece na página do cliente, com o botão de gravar depois
+        self.sinal()
+        g = self.gravacao()
+        self.assertEqual((g["situacao"], g["motivo"], g["indisponivel"]), ("diferente", None, None))
+
+    def test_o_mesmo_envio_repetido_pede_uma_vez_so(self):
+        self.sinal()
+        chave = novo_id()
+        a = self.junto(chave=chave)
+        b = self.junto(chave=chave)  # clique duplo, ou a rede repetiu o envio
+        self.assertEqual((a["gravar"]["pedido"], b["ja_existia"], b["gravar"]), (True, True, {"pedido": False, "ja_pedido": True}))
+        self.assertEqual((self.contar("credito_reanalises"), self.contar("credito_gravacoes")), (1, 1))
+
+    def test_a_pagina_sabe_antes_se_da_para_gravar(self):
+        # para o botão do formulário: por que nenhuma gravação pode ser pedida agora (só para quem pode gravar)
+        self.assertIn("ainda não deu sinal", self.gravacao()["indisponivel"])
+        self.assertIsNone(self.gravacao(quem=self.bia)["indisponivel"])
+        self.sinal(ligada=False)
+        self.assertIn("desligada no coletor", self.gravacao()["indisponivel"])
+        self.sinal()
+        self.assertIsNone(self.gravacao()["indisponivel"])
+        self.passar(121)
+        self.assertIn("não dá sinal desde", self.gravacao()["indisponivel"])
+
+
 class TestResultados(Base):
     def setUp(self):
         super().setUp()
@@ -625,6 +696,29 @@ class TestRotas(Base):
         # a lista do cliente traz a mesma coisa, para a página acompanhar
         status, d = self.http("/api/credito/reanalises?cliente=1", "bia")
         self.assertEqual((status, d["gravacao"]["situacao"], d["gravacao"]["pode"]), (200, "gravando", False))
+
+    def test_registrar_e_gravar_num_pedido_so(self):
+        self.sinal()
+        corpo = {"chave": novo_id(), "cliente": 1, "pedido": 6000, "liberado": 6000, "prazo": "07 DIAS",
+                 "justificativa": "Cliente antigo; paga em dia.", "dados_ate": "2026-10-01T08:00:00"}
+        visto = {"gravar": True, "limite_visto": 5000.0, "prazo_visto": "28 DIAS"}
+        # quem não foi marcado: a reanálise é registrada, e a resposta diz por que não foi gravada
+        status, d = self.http("/api/credito/reanalise", "bia", {**corpo, **visto})
+        self.assertEqual((status, d["ok"], d["gravar"]["pedido"], len(d["reanalises"])), (200, True, False, 1))
+        self.assertIn("não inclui gravar", d["gravar"]["motivo"])
+        # sem "gravar", nada muda no que a rota já fazia
+        status, d = self.http("/api/credito/reanalise", "ana", {**corpo, "chave": novo_id()})
+        self.assertEqual((status, "gravar" in d, d["gravacao"]["situacao"]), (200, False, "diferente"))
+        self.assertEqual(self.contar("credito_gravacoes"), 0)
+        self.passar(60)
+        status, d = self.http("/api/credito/reanalise", "ana", {**corpo, "chave": novo_id(), "liberado": 6500, **visto})
+        self.assertEqual((status, d["gravar"]["pedido"], d["gravacao"]["situacao"], d["gravacao"]["ultimo"]["limite"]),
+                         (200, True, "gravando", 6500.0))
+        self.assertEqual((self.contar("credito_reanalises"), self.contar("credito_gravacoes")), (3, 1))
+        # o que impede registrar continua impedindo tudo (nada é registrado nem pedido)
+        status, d = self.http("/api/credito/reanalise", "ana", {**corpo, "chave": novo_id(), "justificativa": "curta", **visto})
+        self.assertEqual(status, 400)
+        self.assertEqual((self.contar("credito_reanalises"), self.contar("credito_gravacoes")), (3, 1))
 
     def test_cliente_fora_do_acesso(self):
         self.config.salvar({**PADRAO_REGRAS, "gravar_erp": [self.ana["id"], self.app.usuarios.pessoas["edu"]["id"]]},

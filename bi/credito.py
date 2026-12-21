@@ -320,6 +320,10 @@ def situacao(quitado: bool, dias: int) -> str:
     return "vencido" if dias > 0 else "a_vencer"
 
 
+SEM_NUMERO_DOS_PRAZOS = ("os dados do ERP ainda não trazem o número dos prazos (chegam com a próxima leitura do coletor "
+                         "atualizado)")
+
+
 class Credito:
     def __init__(self, cache: Cache, nomes_vendedores):
         """nomes_vendedores: função que devolve {id: nome} (a mesma das Projeções e do Assistente)."""
@@ -721,7 +725,7 @@ class Credito:
         número do prazo, e o painel mostra o nome; quando há mais de um prazo ativo com o mesmo nome, vale o que mais
         clientes têm no cadastro, e empate não é resolvido aqui."""
         if not self.cache.pronto() or self.cache.sem_prazos:
-            return None, "os dados do ERP ainda não trazem o número dos prazos (chegam com a próxima leitura do coletor atualizado)"
+            return None, SEM_NUMERO_DOS_PRAZOS
         nome = " ".join(str(nome or "").split())
         if not nome:
             return None, "a decisão está sem prazo"
