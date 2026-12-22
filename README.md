@@ -1806,8 +1806,10 @@ Para liberar um limite ou um prazo só para uma venda. Quem pode gravar no ERP r
 o valor temporário no cadastro do ERP e, um dia útil depois, devolve sozinho o valor de antes. As regras estão em
 `bi/liberacao.py`; a ida e a volta usam o mesmo caminho de [Gravar no ERP](#gravar-no-erp), sem nada novo no coletor.
 
-- **Onde:** no cartão **Reanálises deste cliente**, o botão **Liberação temporária** (para quem pode gravar no ERP).
-  Marca-se o limite, o prazo ou os dois, e escreve-se para qual venda é. O que não é marcado não é mexido.
+- **Onde:** no formulário de registro da reanálise (depois do parecer), o botão **Liberar temporariamente**, ao lado de
+  **Registrar reanálise e gravar no ERP** (para quem pode gravar no ERP). Ele usa o limite, o prazo e a justificativa
+  do formulário: vai para o ERP o que estiver diferente do cadastro (só o limite, só o prazo ou os dois), e o que
+  estiver igual não é mexido. A justificativa diz para qual venda é.
 - **Quando volta:** um dia útil depois, na mesma hora (liberada na terça às 10:30, volta na quarta às 10:30; na sexta
   às 16:00, na segunda às 16:00). Valem os dias úteis do calendário do painel (Metas › Configurar), pelo estado do
   cliente: o da Bahia para cliente da BA, o do Espírito Santo para os outros. A página mostra o dia e a hora antes de
@@ -1823,8 +1825,8 @@ o valor temporário no cadastro do ERP e, um dia útil depois, devolve sozinho o
 - **Com uma reanálise por cima:** uma reanálise gravada no ERP enquanto a liberação está em vigor encerra a liberação,
   e nada volta sozinho (a página avisa antes de confirmar). Se a gravação da reanálise não for feita, a liberação
   continua e volta na hora.
-- **O que não é:** não é reanálise. Não passa pelo parecer, não muda a decisão mais recente do cliente e não conta no
-  prazo mínimo entre reanálises.
+- **O que não é:** não fica registrada como reanálise. Não muda a decisão mais recente do cliente, não conta no prazo
+  mínimo entre reanálises, e esse prazo não a impede.
 - **Limites:** uma liberação em aberto por cliente; o cliente sem prazo no cadastro do ERP não pode ter (primeiro se
   define o prazo por uma reanálise).
 - **Onde aparece:** na página do cliente, a liberação em aberto e as anteriores, com o desfecho de cada uma.

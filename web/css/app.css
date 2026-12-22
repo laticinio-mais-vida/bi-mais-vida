@@ -1656,18 +1656,12 @@ table.dados.cr-titulos tr.cr-parcela.fim td { border-bottom: 1px solid var(--lin
 #cr-registro-bloqueio .cr-bloqueio { margin: 0; }
 .cr-passar { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13.5px; font-weight: 700; cursor: pointer; }
 .cr-passar input { width: 17px; height: 17px; accent-color: var(--cr-ruim); }
-/* a liberação temporária de limite e prazo: o bloco da que está em aberto e o formulário */
-.cr-hist-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+/* a liberação temporária de limite e prazo: o bloco da que está em aberto */
 .cr-lib-vigor { border-color: var(--acento); }
 .cr-lib-vigor > .ic { color: var(--acento); }
 .cr-lib-just { flex: 1 1 100%; padding-left: 25px; color: var(--tinta-3); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cr-lib-botoes { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .cr-lib-botoes .btn .ic, .cr-erp [data-lib-voltar] .ic { color: inherit; margin-top: 0; }
-.cr-lib-form { margin: 0 0 14px; padding: 14px; border: 1px solid var(--acento); border-radius: 14px; background: var(--surface-2); }
-.cr-lib-campo { display: grid; gap: 8px; align-content: start; min-width: 0; }
-.cr-lib-marca { display: inline-flex; align-items: center; gap: 8px; width: fit-content; font-size: 13.5px; font-weight: 700; cursor: pointer; }
-.cr-lib-marca input { width: 17px; height: 17px; accent-color: var(--acento); }
-.cr-lib-form input:disabled, .cr-lib-form select:disabled { opacity: .55; cursor: not-allowed; }
 .cr-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .cr-hist-item { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--linha); background: var(--surface); }
 .cr-hist-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }

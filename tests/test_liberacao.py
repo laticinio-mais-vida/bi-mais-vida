@@ -172,6 +172,20 @@ class TestLiberar(Base):
         self.assertEqual((linha["regiao"], linha["limite_normal"], linha["limite_temporario"], linha["id_prazo_normal"],
                           linha["id_prazo_temporario"]), ("BA", 2000, 3000, 3, 2))
 
+    def test_o_que_esta_igual_ao_cadastro_nao_e_liberado(self):
+        """O botão manda o limite e o prazo do formulário: vai para o ERP, e volta depois, só o que está diferente."""
+        self.sinal()
+        r = self.liberar(limite=6000, prazo="28 DIAS")  # o prazo do formulário é o de hoje: só o limite
+        linha = self.lib(r["id"])
+        self.assertEqual((linha["limite_normal"], linha["limite_temporario"], linha["id_prazo_normal"],
+                          linha["id_prazo_temporario"]), (5000, 6000, None, None))
+        ordem, = self.sinal()
+        self.assertEqual((ordem["limite"], ordem["prazo_antes"], ordem["prazo"]), (6000.0, 7, 7))
+        r = self.liberar(limite=2000, prazo="07 DIAS", cliente=2, visto=(2000.0, "A VISTA"))  # o limite é o de hoje: só o prazo
+        linha = self.lib(r["id"])
+        self.assertEqual((linha["limite_normal"], linha["limite_temporario"], linha["id_prazo_normal"],
+                          linha["id_prazo_temporario"]), (None, None, 3, 2))
+
     def test_conferencias(self):
         with self.assertRaises(PermissionError):
             self.liberar(quem=self.bia)
@@ -181,9 +195,10 @@ class TestLiberar(Base):
             self.liberar()
         self.assertIn("ainda não deu sinal", str(e.exception))
         self.sinal()
-        casos = [({"limite": None}, "escolha o que liberar"), ({"limite": ""}, "escolha o que liberar"),
-                 ({"limite": 5000}, "igual ao que já está"), ({"limite": -1}, "limite temporário"),
-                 ({"limite": "abc"}, "limite temporário"), ({"limite": None, "prazo": "28 DIAS"}, "igual ao que já está"),
+        mesmos = "são os mesmos que já estão no cadastro"
+        casos = [({"limite": None}, mesmos), ({"limite": ""}, mesmos), ({"limite": 5000}, mesmos),
+                 ({"limite": 5000, "prazo": "28 DIAS"}, mesmos), ({"limite": -1}, "limite temporário"),
+                 ({"limite": "abc"}, "limite temporário"), ({"limite": None, "prazo": "28 DIAS"}, mesmos),
                  ({"limite": None, "prazo": "99 DIAS"}, "escolha o prazo"), ({"visto": (4000.0, "28 DIAS")}, MUDOU),
                  ({"visto": (5000.0, "07 DIAS")}, MUDOU), ({"justificativa": "curta"}, "justificativa"),
                  ({"justificativa": "x" * 2001}, "passou de 2000"), ({"chave": "nao-e-uuid"}, "expirou"),

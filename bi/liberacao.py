@@ -4,9 +4,13 @@ Para que serve: às vezes o crédito libera um limite maior ou um prazo diferent
 volta ao que era. Antes isso era feito à mão no ERP, duas vezes. Agora quem pode gravar no ERP registra a liberação
 temporária no painel: ele grava o valor temporário no cadastro e, um dia útil depois, devolve o valor de antes sozinho.
 
-O que se escolhe: só o limite, só o prazo ou os dois. O campo que não é escolhido não é mexido, nem na ida nem na
-volta. É preciso escrever a justificativa (de 10 a 2.000 letras: para qual venda, quem pediu). Não passa pelo parecer
-e não conta como reanálise: não muda a decisão mais recente do cliente nem o prazo mínimo entre reanálises.
+Onde se pede: no formulário de registro da reanálise (depois do parecer), o botão "Liberar temporariamente", ao lado
+de "Registrar reanálise e gravar no ERP". Ele usa o limite, o prazo e a justificativa do próprio formulário.
+
+O que é liberado: o que estiver diferente do cadastro do ERP: só o limite, só o prazo ou os dois. O que estiver igual
+ao cadastro não é mexido, nem na ida nem na volta. É preciso escrever a justificativa (de 10 a 2.000 letras: para qual
+venda, quem pediu). Não fica registrada como reanálise: não muda a decisão mais recente do cliente nem conta no prazo
+mínimo entre reanálises (e esse prazo não impede a liberação temporária).
 
 Quem pode: as mesmas pessoas que podem gravar no ERP (Reavaliação de Crédito › Configurar, "Quem pode gravar no ERP").
 Quem só tem a página vê as liberações do cliente, sem poder criar.
@@ -194,9 +198,10 @@ class LiberacoesTemporarias:
 
     # --- liberar -----------------------------------------------------------------------------------------------------
     def liberar(self, usuario: dict, dados: dict) -> dict:
-        """Registra a liberação e pede a gravação do temporário no ERP: {chave, cliente, limite (R$; vazio = não mexe),
-        prazo (o nome; vazio = não mexe), justificativa, limite_visto, prazo_visto (o cadastro que a página mostrava)}.
-        Sem a permissão -> PermissionError; o resto -> ValueError. Devolve o id e a lista nova do cliente."""
+        """Registra a liberação e pede a gravação do temporário no ERP: {chave, cliente, limite (R$), prazo (o nome),
+        justificativa, limite_visto, prazo_visto (o cadastro que a página mostrava)}. O limite e o prazo são os do
+        formulário: é liberado o que estiver diferente do cadastro (vazio ou igual = não mexe). Sem a permissão ->
+        PermissionError; o resto -> ValueError. Devolve o id e a lista nova do cliente."""
         if not self.ativo:
             raise ValueError(AVISO_PC)
         if not self.gravacoes.pode(usuario):
@@ -240,29 +245,28 @@ class LiberacoesTemporarias:
         if not erp["id_prazo"]:
             raise ValueError("este cliente está sem prazo no cadastro do ERP: defina o prazo dele por uma reanálise antes de "
                              "fazer uma liberação temporária")
-        quer_limite = dados.get("limite") not in (None, "")
-        quer_prazo = dados.get("prazo") not in (None, "")
-        if not quer_limite and not quer_prazo:
-            raise ValueError("escolha o que liberar: o limite, o prazo ou os dois")
+        # o limite e o prazo do formulário: o que for igual ao cadastro (ou vier vazio) não é liberado
         novo = {"limite": erp["limite"], "id_prazo": erp["id_prazo"], "prazo": erp["prazo"]}
         limite_normal = limite_temp = id_prazo_normal = prazo_normal = id_prazo_temp = prazo_temp = None
-        if quer_limite:
-            limite_temp = _reais(dados.get("limite"), "digite o limite temporário em reais", zero=True)
-            if abs(limite_temp - erp["limite"]) < TOLERANCIA:
-                raise ValueError("o limite temporário é igual ao que já está no cadastro: desmarque o limite ou mude o valor")
-            limite_normal, novo["limite"] = round(erp["limite"], 2), limite_temp
-        if quer_prazo:
+        if dados.get("limite") not in (None, ""):
+            valor = _reais(dados.get("limite"), "digite o limite temporário em reais", zero=True)
+            if abs(valor - erp["limite"]) >= TOLERANCIA:
+                limite_normal, limite_temp, novo["limite"] = round(erp["limite"], 2), valor, valor
+        if dados.get("prazo") not in (None, ""):
             prazo = dados.get("prazo")
             if not isinstance(prazo, str) or prazo not in lista["prazos"]:
                 raise ValueError("escolha o prazo temporário na lista (os prazos do ERP)")
-            numero, falta = self.credito.prazo_pelo_nome(prazo)
-            if numero is None:
-                raise ValueError(f"Não deu para liberar esse prazo: {falta}.")
-            if numero == erp["id_prazo"]:
-                raise ValueError("o prazo temporário é igual ao que já está no cadastro: desmarque o prazo ou escolha outro")
-            id_prazo_normal, prazo_normal = erp["id_prazo"], nome_prazo(erp["prazo"])
-            id_prazo_temp, prazo_temp = numero, nome_prazo(prazo)
-            novo["id_prazo"], novo["prazo"] = numero, prazo
+            if nome_prazo(prazo) != nome_prazo(erp["prazo"]):
+                numero, falta = self.credito.prazo_pelo_nome(prazo)
+                if numero is None:
+                    raise ValueError(f"Não deu para liberar esse prazo: {falta}.")
+                if numero != erp["id_prazo"]:
+                    id_prazo_normal, prazo_normal = erp["id_prazo"], nome_prazo(erp["prazo"])
+                    id_prazo_temp, prazo_temp = numero, nome_prazo(prazo)
+                    novo["id_prazo"], novo["prazo"] = numero, prazo
+        if limite_temp is None and id_prazo_temp is None:
+            raise ValueError("o limite e o prazo são os mesmos que já estão no cadastro do ERP: mude o que vai ser liberado "
+                             "temporariamente")
         regiao = self._regiao(cliente)
         agora = self._agora()
         volta = volta_em(agora, calendario(self.configuracao), regiao)  # antes da transação: lê as regras
