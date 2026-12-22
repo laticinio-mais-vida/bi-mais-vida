@@ -138,6 +138,7 @@ class GravacoesNoERP:
     def __init__(self, banco, credito, config, chave: str, ativo: bool, agora=None):
         self.banco, self.credito, self.config, self.chave, self.ativo = banco, credito, config, chave, ativo
         self.reanalises = None
+        self.liberacoes = None  # as liberações temporárias (bi/liberacao.py), ligadas depois de criar os dois
         self._agora = agora or (lambda: dt.datetime.now().astimezone())
         self._trava = threading.Lock()
         self._coletor: dict | None = None  # o último sinal: {"em", "ligada"} (ligada None = coletor que não grava)
@@ -181,6 +182,8 @@ class GravacoesNoERP:
         for r in reversed(g["resultados"]) if g else ():  # do mais antigo para o mais novo
             self._resultado(con, r, agora)
         self._expirar(con, agora)
+        if self.liberacoes is not None:  # as liberações temporárias: o que deu cada pedido delas, e as voltas que venceram
+            self.liberacoes.acertar(con, agora, pedir_voltas=bool(g and g["ligada"]))
         ordens = []
         for id_, cliente, limite_antes, prazo_antes, limite, prazo, nome, pedido_em in con.execute(
                 "SELECT id, id_cliente, limite_antes, id_prazo_antes, limite_novo, id_prazo_novo, prazo_novo, pedido_em "
@@ -234,6 +237,24 @@ class GravacoesNoERP:
                    "feita_em": x["feita_em"], "feita_por": x["feita_por"]} for x in capas]
         return max(todas, key=lambda d: (d["feita_em"], d["origem"] == "reanalise")) if todas else None
 
+    @staticmethod
+    def _ultimo(con, cliente: int) -> dict | None:
+        """O último pedido de gravação do cliente (de qualquer origem)."""
+        linha = con.execute(f"SELECT {', '.join(CAMPOS)} FROM credito_gravacoes WHERE id_cliente = %s "
+                            "ORDER BY id DESC LIMIT 1", [cliente]).fetchone()
+        return _linha(linha) if linha else None
+
+    @staticmethod
+    def _ultima_resposta(con, cliente: int) -> dict | None:
+        """O último pedido do cliente em que o coletor disse como o cadastro ficou ou estava: o que ele gravou, ou o que
+        achou ao recusar. O pedido que expirou ou falhou não conta: não diz nada do cadastro, e o que vale continua
+        sendo a resposta anterior."""
+        linha = con.execute(
+            f"SELECT {', '.join(CAMPOS)} FROM credito_gravacoes WHERE id_cliente = %s AND gravado_em IS NOT NULL AND "
+            "(situacao IN ('gravado', 'ja_estava') OR (situacao = 'recusado' AND limite_lido IS NOT NULL)) "
+            "ORDER BY gravado_em DESC, id DESC LIMIT 1", [cliente]).fetchone()
+        return _linha(linha) if linha else None
+
     def _lido_em(self) -> dt.datetime | None:
         """Quando o ERP foi lido para os dados de agora (o começo da leitura, no relógio do coletor)."""
         info = self.credito.cache.info
@@ -242,21 +263,23 @@ class GravacoesNoERP:
         except ValueError:
             return None
 
-    def _erp(self, cliente: int, cadastro: dict, ultimo: dict | None) -> dict:
-        """O que se sabe do cadastro do ERP agora: o da última leitura ou, se for mais nova que ela, a resposta do
-        coletor ao último pedido deste cliente (o que ele gravou, ou o que achou ao recusar)."""
+    def _erp(self, cliente: int, cadastro: dict, resposta: dict | None) -> dict:
+        """O que se sabe do cadastro do ERP agora: o da última leitura ou, se for mais nova que ela, a última resposta
+        do coletor sobre este cliente (_ultima_resposta: o que ele gravou, ou o que achou ao recusar)."""
         lido_em = self._lido_em()
         erp = {"limite": cadastro["limite"], "prazo": cadastro["prazo"], "id_prazo": self.credito.numero_do_prazo(cliente),
                "fonte": "leitura", "em": lido_em.isoformat(timespec="minutes") if lido_em else None}
-        if not ultimo or not ultimo["gravado_em"] or (lido_em and ultimo["gravado_em"] < lido_em):
+        if not resposta or not resposta["gravado_em"] or (lido_em and resposta["gravado_em"] < lido_em):
             return erp
-        em = ultimo["gravado_em"].isoformat(timespec="seconds")
-        if ultimo["situacao"] in ("gravado", "ja_estava"):
-            return {"limite": ultimo["limite_novo"], "prazo": ultimo["prazo_novo"], "id_prazo": ultimo["id_prazo_novo"],
-                    "fonte": "coletor", "em": em}
-        if ultimo["situacao"] == "recusado" and ultimo["limite_lido"] is not None:
-            return {"limite": ultimo["limite_lido"], "prazo": ultimo["prazo_lido"],
-                    "id_prazo": ultimo["id_prazo_lido"] or 0, "fonte": "coletor", "em": em}
+        # resposta: o que o coletor respondeu (gravado, ja_estava ou recusado); por: quem tinha pedido
+        do_coletor = {"fonte": "coletor", "em": resposta["gravado_em"].isoformat(timespec="seconds"),
+                      "resposta": resposta["situacao"], "por": resposta["pedido_por_nome"] or "usuário excluído"}
+        if resposta["situacao"] in ("gravado", "ja_estava"):
+            return {"limite": resposta["limite_novo"], "prazo": resposta["prazo_novo"], "id_prazo": resposta["id_prazo_novo"],
+                    **do_coletor}
+        if resposta["situacao"] == "recusado" and resposta["limite_lido"] is not None:
+            return {"limite": resposta["limite_lido"], "prazo": resposta["prazo_lido"],
+                    "id_prazo": resposta["id_prazo_lido"] or 0, **do_coletor}
         return erp
 
     def para_a_pagina(self, cliente: int, usuario: dict, reanalises: list[dict], capas: list[dict],
@@ -269,16 +292,16 @@ class GravacoesNoERP:
         decisao = self._decisao(reanalises, capas)
         with self.banco.conexao() as con:
             self._expirar(con, self._agora())
-            linha = con.execute(f"SELECT {', '.join(CAMPOS)} FROM credito_gravacoes WHERE id_cliente = %s "
-                                "ORDER BY id DESC LIMIT 1", [cliente]).fetchone()
-            ultimo = _linha(linha) if linha else None
+            if self.liberacoes is not None:  # o que deu cada pedido das liberações (as voltas são pedidas só no sinal)
+                self.liberacoes.acertar(con, self._agora(), pedir_voltas=False)
+            ultimo, resposta = self._ultimo(con, cliente), self._ultima_resposta(con, cliente)
             gravada = None
             if decisao:  # a última vez que o painel gravou esta decisão
                 gravada = con.execute(
                     "SELECT gravado_em, pedido_por_nome FROM credito_gravacoes WHERE id_cliente = %s AND origem = %s "
                     "AND id_origem = %s AND situacao = 'gravado' ORDER BY id DESC LIMIT 1",
                     [cliente, decisao["origem"], decisao["id"]]).fetchone()
-        erp = self._erp(cliente, cadastro, ultimo)
+        erp = self._erp(cliente, cadastro, resposta)
         saida = {"pode": pode, "decisao": decisao, "erp": erp, "situacao": None, "motivo": None, "ultimo": None,
                  "gravada": None, "desfeita": False, "indisponivel": self._indisponivel() if pode else None}
         if ultimo:
@@ -344,19 +367,28 @@ class GravacoesNoERP:
             raise ValueError(MUDOU)
         with self.banco.conexao() as con:
             con.execute("SELECT pg_advisory_xact_lock(%s::int, %s::int)", [TRAVA, cliente])
-            if con.execute("SELECT 1 FROM credito_gravacoes WHERE id_cliente = %s AND situacao = 'aguardando'",
-                           [cliente]).fetchone():
-                raise ValueError("já há uma gravação em andamento para este cliente")
-            id_ = con.execute(
-                "INSERT INTO credito_gravacoes (id_cliente, cliente, origem, id_origem, limite_antes, id_prazo_antes, "
-                "prazo_antes, limite_novo, id_prazo_novo, prazo_novo, pedido_em, pedido_por, pedido_por_nome) VALUES "
-                "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, (SELECT id FROM usuarios WHERE id = %s), %s) RETURNING id",
-                [cliente, lista["cadastro"]["nome"], decisao["origem"], decisao["id"], round(erp["limite"], 2),
-                 erp["id_prazo"], erp["prazo"], round(decisao["limite"], 2), decisao["id_prazo"],
-                 nome_prazo(decisao["prazo"]), self._agora(), usuario["id"], usuario["nome"]]).fetchone()[0]
+            id_ = self.inserir(con, cliente, lista["cadastro"]["nome"], decisao["origem"], decisao["id"], erp,
+                               {"limite": decisao["limite"], "id_prazo": decisao["id_prazo"], "prazo": decisao["prazo"]},
+                               usuario["id"], usuario["nome"])
+        # com uma liberação temporária em aberto, ela acaba quando esta gravação for confirmada (bi/liberacao.py, acertar)
         log.info("%s pediu a gravação %s no ERP: cliente %s, limite %.2f -> %.2f, prazo %s -> %s", usuario["login"], id_,
                  cliente, erp["limite"], decisao["limite"], erp["prazo"] or "sem prazo", decisao["prazo"])
         return {"id": id_, **self.reanalises.listar(cliente, usuario)}
+
+    def inserir(self, con, cliente: int, nome: str, origem: str, id_origem: int, antes: dict, novo: dict,
+                id_usuario: int | None, nome_usuario: str) -> int:
+        """Cria o pedido de gravação (na transação de quem chama): antes e novo são {limite, id_prazo, prazo}; antes é o
+        cadastro que o coletor tem de achar para gravar. Um pedido por cliente de cada vez -> ValueError."""
+        if con.execute("SELECT 1 FROM credito_gravacoes WHERE id_cliente = %s AND situacao = 'aguardando'",
+                       [cliente]).fetchone():
+            raise ValueError("já há uma gravação em andamento para este cliente")
+        return con.execute(
+            "INSERT INTO credito_gravacoes (id_cliente, cliente, origem, id_origem, limite_antes, id_prazo_antes, "
+            "prazo_antes, limite_novo, id_prazo_novo, prazo_novo, pedido_em, pedido_por, pedido_por_nome) VALUES "
+            "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, (SELECT id FROM usuarios WHERE id = %s), %s) RETURNING id",
+            [cliente, nome, origem, id_origem, round(antes["limite"] or 0, 2), antes["id_prazo"] or 0, antes["prazo"],
+             round(novo["limite"], 2), novo["id_prazo"], nome_prazo(novo["prazo"]), self._agora(), id_usuario,
+             nome_usuario]).fetchone()[0]
 
     def depois_de_registrar(self, usuario: dict, registro: dict, dados: dict) -> dict:
         """"Registrar reanálise e gravar no ERP": logo depois de registrar (registro: o que Reanalises.registrar
@@ -372,6 +404,11 @@ class GravacoesNoERP:
         if ultimo and ultimo["da_decisao"] and ultimo["situacao"] in ("aguardando", "gravado", "ja_estava"):
             return {**registro, "gravar": {"pedido": False, "ja_pedido": True}}
         if g["situacao"] == "igual":
+            # o cadastro já está com o liberado. Se é por causa de uma liberação temporária, ela vira definitiva: não volta.
+            if self.liberacoes is not None and self.pode(usuario):
+                with self.banco.conexao() as con:
+                    self.liberacoes.encerrar_por_definitiva(con, cliente, self._agora(), virou=True)
+                registro = {**registro, **{k: v for k, v in self.reanalises.listar(cliente, usuario).items() if k != "chave"}}
             return {**registro, "gravar": {"pedido": False, "igual": True}}
         try:
             novo = self.pedir(usuario, {"cliente": cliente, "origem": "reanalise", "id": registro["id"],

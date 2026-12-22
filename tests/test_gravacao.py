@@ -187,6 +187,7 @@ class TestPedido(Base):
         self.assertEqual((g["situacao"], g["desfeita"], g["ultimo"]["situacao"]), ("igual", False, "gravado"))
         # o cache ainda é o de antes: a página vale-se do que o coletor gravou até a próxima leitura
         self.assertEqual(g["erp"], {"limite": 6000.0, "prazo": "07 DIAS", "id_prazo": 2, "fonte": "coletor",
+                                    "resposta": "gravado", "por": "Ana",
                                     "em": iso(self.agora)})
         self.assertEqual(g["gravada"], {"em": iso(self.agora), "por": "Ana"})
         with self.assertRaises(ValueError) as e:
@@ -380,6 +381,24 @@ class TestResultados(Base):
         self.assertEqual(self.linha(self.pedido)["situacao"], "gravado")
         self.assertEqual(self.gravacao()["situacao"], "igual")
 
+    def test_pedido_que_expira_depois_de_uma_gravacao_nao_apaga_o_que_o_painel_sabe(self):
+        self.sinal(resultados=[self.resultado(self.ordem, "gravado", limite_lido=5000.0, prazo_lido=7)])
+        self.passar(60)
+        nova = self.registrar(liberado=4000)
+        self.sinal()
+        self.pedir(nova, limite=6000.0, prazo="07 DIAS")
+        self.passar(EXPIRA + 1)
+        self.assertEqual(self.sinal(), [])
+        g = self.gravacao()
+        # o pedido novo venceu sem resposta: o cadastro continua sendo o que o painel gravou antes, e não o da leitura
+        self.assertEqual((g["ultimo"]["situacao"], g["erp"]["limite"], g["erp"]["prazo"], g["erp"]["fonte"]),
+                         ("expirado", 6000.0, "07 DIAS", "coletor"))
+        # e um erro ao gravar também não diz nada do cadastro
+        self.pedir(nova, limite=6000.0, prazo="07 DIAS")
+        self.sinal(resultados=[self.resultado(self.sinal()[-1], "falhou", motivo="erro ao gravar no ERP, nada foi gravado: x")])
+        g = self.gravacao()
+        self.assertEqual((g["ultimo"]["situacao"], g["erp"]["limite"], g["erp"]["fonte"]), ("falhou", 6000.0, "coletor"))
+
     def test_cadastro_que_mudou_no_erp(self):
         mudou = self.resultado(self.ordem, "recusado", codigo="mudou", limite_lido=5500.0, prazo_lido=21,
                                prazo_lido_nome="14 DIAS", motivo="o cadastro do ERP não está mais como estava")
@@ -388,6 +407,7 @@ class TestResultados(Base):
         self.assertEqual((g["situacao"], g["ultimo"]["situacao"], g["ultimo"]["codigo"]), ("diferente", "recusado", "mudou"))
         # a página passa a mostrar o cadastro que o coletor achou, e o pedido novo parte dele
         self.assertEqual(g["erp"], {"limite": 5500.0, "prazo": "14 DIAS", "id_prazo": 21, "fonte": "coletor",
+                                    "resposta": "recusado", "por": "Ana",
                                     "em": iso(self.agora)})
         with self.assertRaises(ValueError) as e:
             self.pedir(self.decisao)  # com o cadastro da última leitura, que já não vale

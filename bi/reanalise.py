@@ -277,6 +277,7 @@ class Reanalises:
         self.serasa = serasa
         self.capas = capas
         self.gravacoes = None  # a gravação do limite e do prazo no ERP (bi/gravacao.py), ligada depois de criar os dois
+        self.liberacoes = None  # as liberações temporárias (bi/liberacao.py), também ligadas depois
 
     def _bloqueio(self, con, cliente: int, ate: dt.datetime | None = None, ignorar_capa: int | None = None
                   ) -> dict | None:
@@ -311,7 +312,7 @@ class Reanalises:
         """As reanálises de um cliente para a página, da mais nova para a mais antiga (sem as excluídas), com os prazos
         da caixa, a chave do próximo registro, o cadastro de hoje e, na última, se o ERP já está com o liberado. Em
         "gravacao", a decisão mais recente (reanálise ou capa) contra o cadastro do ERP e o pedido de gravação
-        (bi/gravacao.py)."""
+        (bi/gravacao.py); em "liberacoes", a liberação temporária em aberto e as anteriores (bi/liberacao.py)."""
         cliente = _cliente(cliente)
         if not self.ativo:
             return {"ativo": False, "aviso": AVISO_PC, "reanalises": []}
@@ -330,7 +331,9 @@ class Reanalises:
         return {"ativo": True, "aviso": None, "reanalises": itens, "prazos": self.credito.prazos(),
                 "chave": novo_id(), "cadastro": cadastro, "dados_ate": extraido, "bloqueio": bloqueio, "capas": capas,
                 "gravacao": (self.gravacoes.para_a_pagina(cliente, usuario, itens, capas, cadastro)
-                             if self.gravacoes else None)}
+                             if self.gravacoes else None),
+                # as liberações temporárias do cliente (depois da gravação, que acerta a situação delas)
+                "liberacoes": self.liberacoes.do_cliente(cliente, usuario) if self.liberacoes else None}
 
     @staticmethod
     def _item(d: dict, usuario: dict) -> dict:

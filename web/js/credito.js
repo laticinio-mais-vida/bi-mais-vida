@@ -55,10 +55,11 @@ let ctx = null;
 // trouxe do cliente (historico: o pedido em andamento); rascunho: o que foi digitado no registro, que fica quando a
 // página é refeita por um filtro e some ao trocar de cliente ou depois de registrar; serasa: o que /api/credito/serasa
 // trouxe do cliente (lendoSerasa: o pedido em andamento; enviandoSerasa: um PDF subindo); rentab: o que
-// /api/credito/rentabilidade trouxe dos clientes escolhidos (lendoRentab: o pedido em andamento).
+// /api/credito/rentabilidade trouxe dos clientes escolhidos (lendoRentab: o pedido em andamento); liberando: o que foi
+// digitado no formulário da liberação temporária (com o cliente).
 const estado = { clientes: [], mes: null, ano: null, vendedor: null, ordens: ORDEM_PADRAO, limite: null, dados: null, pedido: 0,
   busca: 0, analise: 0, parecer: null, reanalises: null, historico: 0, rascunho: null, serasa: null, lendoSerasa: 0,
-  enviandoSerasa: false, rentab: null, lendoRentab: 0, vigia: 0 };
+  enviandoSerasa: false, rentab: null, lendoRentab: 0, vigia: 0, liberando: null };
 
 export function montarCredito(container, contexto) {
   ctx = contexto;
@@ -1210,6 +1211,20 @@ function ligarReanalises() {
     if (b) excluirReanalise(Number(b.dataset.excluir), b);
     const g = e.target.closest("[data-gravar]");
     if (g) gravarNoErp(g);
+    const l = e.target.closest("[data-lib-abrir], [data-lib-cancelar], [data-lib-voltar], [data-lib-resolver]");
+    if (!l) return;
+    if (l.matches("[data-lib-abrir]")) abrirLiberacao();
+    else if (l.matches("[data-lib-cancelar]")) { estado.liberando = null; desenharHistorico(); }
+    else if (l.matches("[data-lib-voltar]")) voltarLiberacao(l);
+    else resolverLiberacao(l);
+  });
+  card.addEventListener("input", (e) => { if (e.target.closest("#cr-lib-form")) resumoLiberacao(); });
+  card.addEventListener("change", (e) => { if (e.target.closest("#cr-lib-form")) resumoLiberacao(); });
+  card.addEventListener("submit", (e) => {
+    const f = e.target.closest("#cr-lib-form");
+    if (!f) return;
+    e.preventDefault();
+    liberar(f);
   });
   desenharHistorico(); // a página refeita por um filtro já mostra as do mesmo cliente enquanto lê de novo
   carregarReanalises();
@@ -1238,6 +1253,8 @@ function blocoErp(r) {
   if (!g) return lista.length ? situacaoErp(lista[0]) : ""; // o servidor ainda não manda a gravação
   const d = g.decisao, u = g.ultimo;
   if (!d) return "";
+  // do que o coletor respondeu vem o que se sabe do cadastro (quando não é da leitura): gravado, ja_estava ou recusado
+  const resposta = g.erp.resposta ?? u?.situacao, por = g.erp.por ?? u?.pedido_por;
   const dec = `${fmt.moeda2(d.limite)} · ${esc(d.prazo)}`;
   const erp = `${fmt.moeda2(g.erp.limite)} · ${esc(g.erp.prazo || "sem prazo")}`;
   if (g.situacao === "gravando") {
@@ -1248,10 +1265,10 @@ function blocoErp(r) {
   }
   if (g.situacao === "igual") {
     let texto;
-    if (g.erp.fonte === "coletor" && u?.situacao === "gravado") {
-      texto = `Gravado no ERP pelo painel em ${fmt.dataHora(u.em)}, a pedido de ${esc(u.pedido_por)}: <b>${dec}</b>. A próxima leitura do ERP confirma.`;
+    if (g.erp.fonte === "coletor" && resposta === "gravado") {
+      texto = `Gravado no ERP pelo painel em ${fmt.dataHora(g.erp.em)}, a pedido de ${esc(por)}: <b>${dec}</b>. A próxima leitura do ERP confirma.`;
     } else if (g.erp.fonte === "coletor") {
-      texto = `O cadastro do ERP já estava com <b>${dec}</b> quando o coletor conferiu, em ${fmt.dataHora(u.em)}. Nada precisou ser gravado.`;
+      texto = `O cadastro do ERP já estava com <b>${dec}</b> quando o coletor conferiu, em ${fmt.dataHora(g.erp.em)}. Nada precisou ser gravado.`;
     } else {
       texto = `O cadastro do ERP já está com o limite e o prazo da última decisão.${g.gravada
         ? ` Gravado pelo painel em ${fmt.dataHora(g.gravada.em)}, a pedido de ${esc(g.gravada.por)}.` : ""}`;
@@ -1260,9 +1277,9 @@ function blocoErp(r) {
   }
   // de onde se sabe como o cadastro está: da última leitura; do que o coletor achou ao recusar um pedido (alguém mudou lá
   // depois da leitura); ou do que o próprio painel gravou (ou achou já gravado) depois da leitura
-  const mudouLa = g.erp.fonte === "coletor" && u?.situacao === "recusado";
+  const mudouLa = g.erp.fonte === "coletor" && resposta === "recusado";
   const doPainel = g.erp.fonte === "coletor" && !mudouLa
-    ? ` (${u?.situacao === "gravado" ? "gravado pelo painel" : "conferido pelo coletor"} em ${fmt.dataHora(g.erp.em)})` : "";
+    ? ` (${resposta === "gravado" ? "gravado pelo painel" : "conferido pelo coletor"} em ${fmt.dataHora(g.erp.em)})` : "";
   const partes = [mudouLa
     ? `O cadastro do ERP mudou depois da última leitura: está com <b>${erp}</b>, diferente da última decisão (${dec}).`
     : `O cadastro do ERP está com <b>${erp}</b>${doPainel}, diferente da última decisão (${dec}).`];
@@ -1278,12 +1295,21 @@ function blocoErp(r) {
   return `<div class="cr-erp ruim cr-erp-acao">${icone("alerta")}<span>${partes.join(" ")}</span>${acao}</div>`;
 }
 
-// Enquanto o coletor não responde, a página pergunta de novo a cada 2,5 segundos (só a parte das reanálises; o
-// formulário de registro, que a pessoa pode estar preenchendo, fica como está).
+// De quanto em quanto tempo a página pergunta de novo (null = não precisa): a cada 2,5 segundos enquanto o coletor não
+// responde a um pedido; com uma liberação temporária em vigor, na hora de ela voltar e, se atrasar, a cada 30 segundos.
+function esperaDaVigia(r) {
+  const x = r?.liberacoes?.ativa;
+  if (r?.gravacao?.situacao === "gravando" || ["gravando", "voltando"].includes(x?.situacao)) return 2500;
+  if (x?.situacao !== "em_vigor") return null;
+  return Math.min(Math.max(new Date(x.volta_em).getTime() - Date.now() + 25000, 30000), 2 ** 31 - 1);
+}
+
+// Enquanto o coletor não responde, a página pergunta de novo (só a parte das reanálises; o formulário de registro, que
+// a pessoa pode estar preenchendo, fica como está).
 function vigiarGravacao() {
   clearTimeout(estado.vigia);
-  const r = estado.reanalises;
-  if (r?.gravacao?.situacao !== "gravando" || !document.getElementById("cr-reanalises")) return;
+  const r = estado.reanalises, espera = esperaDaVigia(r);
+  if (espera == null || !document.getElementById("cr-reanalises")) return;
   estado.vigia = setTimeout(async () => {
     const atual = estado.reanalises;
     if (atual !== r || !document.getElementById("cr-reanalises") || estado.clientes.length !== 1
@@ -1293,15 +1319,20 @@ function vigiarGravacao() {
       if (estado.reanalises !== r) return; // a pessoa mudou de cliente ou registrou outra coisa enquanto isso
       estado.reanalises = { ...novo, cliente: r.cliente, chave: r.chave };
       const g = novo.gravacao, u = g?.ultimo;
-      if (g?.situacao !== "gravando" && u) {
-        if (u.situacao === "gravado") toast("Limite e prazo gravados no ERP.");
-        else if (u.situacao === "ja_estava") toast("O cadastro do ERP já estava com esse limite e esse prazo.");
+      // o pedido que andou era o de uma decisão definitiva (que, gravada, encerra a liberação temporária em aberto) ou
+      // o de uma liberação: aí o aviso é o dela
+      const definitiva = r.gravacao?.situacao === "gravando" && r.gravacao.ultimo?.da_decisao;
+      const acabou = definitiva && r.liberacoes?.ativa && !novo.liberacoes?.ativa ? " A liberação temporária foi encerrada: o cadastro não volta sozinho ao valor de antes." : "";
+      if (!definitiva && avisarLiberacao(r.liberacoes?.ativa, novo)) { /* já avisou */ }
+      else if (r.gravacao?.situacao === "gravando" && g?.situacao !== "gravando" && u) {
+        if (u.situacao === "gravado") toast(`Limite e prazo gravados no ERP.${acabou}`);
+        else if (u.situacao === "ja_estava") toast(`O cadastro do ERP já estava com esse limite e esse prazo.${acabou}`);
         else toast(u.codigo === "mudou" ? "Não gravado: o cadastro mudou no ERP. Veja como ele está agora."
           : `Não gravado: ${u.erro || "o coletor não atendeu"}.`, "erro");
       }
     } catch { /* o site não respondeu agora: tenta de novo na próxima volta */ }
     desenharHistorico();
-  }, 2500);
+  }, espera);
 }
 
 async function gravarNoErp(botao) {
@@ -1449,26 +1480,284 @@ function serasaDaCapa(s) {
 function desenharHistorico() {
   const card = document.getElementById("cr-reanalises"), r = estado.reanalises;
   if (!card || !r || estado.clientes.length !== 1 || r.cliente !== estado.clientes[0].id) return;
-  const lista = r.reanalises || [], capas = r.capas || [];
+  const lista = r.reanalises || [], capas = r.capas || [], lib = r.liberacoes, libs = lib?.historico || [];
+  // o formulário da liberação temporária só para quem pode, do cliente em que foi aberto e sem outra em aberto
+  if (estado.liberando && (estado.liberando.cliente !== r.cliente || !lib?.pode || lib.ativa)) estado.liberando = null;
   let corpo;
   if (r.erro) corpo = `<div class="aviso">${icone("alerta")}<span>Não foi possível ler as reanálises: ${esc(r.erro)}</span></div>`;
   else if (!r.ativo) corpo = `<div class="aviso">${icone("info")}<span>${esc(r.aviso)}</span></div>`;
-  else if (!lista.length && !capas.length) corpo = `<p class="cr-hist-vazio">Nenhuma reanálise registrada para este cliente. Analise um limite e registre a decisão logo abaixo do parecer, ou faça a capa de análise de crédito.</p>`;
   else {
-    // as reanálises pelo parecer e as capas juntas, da mais nova para a mais antiga (excluir uma capa é na página dela)
-    const todas = [...lista.map((x) => [x.feita_em, itemReanalise(x)]), ...capas.map((x) => [x.feita_em, itemCapa(x, { excluir: false })])]
-      .sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
-    corpo = avisoBloqueio(r.bloqueio) + blocoErp(r) + `<ol class="cr-hist">${todas.map((x) => x[1]).join("")}</ol>`;
+    // as reanálises pelo parecer, as capas e as liberações temporárias que já acabaram, da mais nova para a mais antiga
+    // (excluir uma capa é na página dela)
+    const todas = [...lista.map((x) => [x.feita_em, itemReanalise(x)]), ...capas.map((x) => [x.feita_em, itemCapa(x, { excluir: false })]),
+      ...libs.map((x) => [x.feita_em, itemLiberacao(x)])].sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0));
+    // no alto: o formulário da liberação, a liberação em aberto ou a decisão mais recente contra o cadastro do ERP
+    // (com uma decisão definitiva sendo gravada por cima da liberação, aparece a gravação dela)
+    const definitiva = r.gravacao?.situacao === "gravando" && r.gravacao.ultimo?.da_decisao;
+    const topo = estado.liberando ? formLiberacao(r) : lib?.ativa && !definitiva ? blocoLiberacao(r) : blocoErp(r);
+    corpo = avisoBloqueio(r.bloqueio) + topo + (todas.length ? `<ol class="cr-hist">${todas.map((x) => x[1]).join("")}</ol>`
+      : `<p class="cr-hist-vazio">Nenhuma reanálise registrada para este cliente. Analise um limite e registre a decisão logo abaixo do parecer, ou faça a capa de análise de crédito.</p>`);
   }
+  const temporarias = libs.length + (lib?.ativa ? 1 : 0);
   const partes = [lista.length && `${lista.length} reanálise${lista.length === 1 ? "" : "s"} pelo parecer`,
-    capas.length && `${capas.length === 1 ? "uma capa" : `${capas.length} capas`} de análise de crédito`].filter(Boolean);
+    capas.length && `${capas.length === 1 ? "uma capa" : `${capas.length} capas`} de análise de crédito`,
+    temporarias && `${temporarias === 1 ? "uma liberação temporária" : `${temporarias} liberações temporárias`}`].filter(Boolean);
   const sub = partes.length ? `${partes.join(" e ")}, da mais nova para a mais antiga`
     : "o limite e o prazo liberados em cada reanálise, com a justificativa";
+  const foco = document.activeElement?.form?.id === "cr-lib-form" ? document.activeElement : null;
+  const ondeEstava = foco && { nome: foco.name, de: foco.selectionStart, ate: foco.selectionEnd };
   card.innerHTML = `
     <div class="cartao-cab"><div><h3>${icone("caderneta")}Reanálises deste cliente</h3><p class="sub">${sub}</p></div>
-      ${r.ativo ? `<a class="btn cr-novo" href="#/credito-capa?c=${r.cliente}" title="A capa de análise de crédito deste cliente, como reanálise">${icone("caderneta")}<span>Fazer a capa de análise</span></a>` : ""}</div>
+      <div class="cr-hist-acoes">
+        ${r.ativo && lib?.pode && !lib.ativa && !estado.liberando ? `<button type="button" class="btn cr-novo" data-lib-abrir title="Liberar um limite ou um prazo só para uma venda: o cadastro volta ao normal um dia útil depois">${icone("ampulheta")}<span>Liberação temporária</span></button>` : ""}
+        ${r.ativo ? `<a class="btn cr-novo" href="#/credito-capa?c=${r.cliente}" title="A capa de análise de crédito deste cliente, como reanálise">${icone("caderneta")}<span>Fazer a capa de análise</span></a>` : ""}</div></div>
     ${corpo}`;
+  resumoLiberacao();
+  if (ondeEstava) {
+    const campo = card.querySelector(`#cr-lib-form [name="${ondeEstava.nome}"]`);
+    campo?.focus();
+    try { campo?.setSelectionRange?.(ondeEstava.de, ondeEstava.ate); } catch { /* a caixa de marcar não tem cursor */ }
+  }
   vigiarGravacao();
+}
+
+// ---------- liberação temporária de limite e prazo (bi/liberacao.py) ----------
+// Só para uma venda: quem pode gravar no ERP libera o limite, o prazo ou os dois, e o painel devolve o valor de antes um
+// dia útil depois. As regras (quem pode, quando volta, o que a volta desfaz) são do servidor: aqui só se mostra e pede.
+const DIAS_SEMANA = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+
+// "quarta-feira, 23/12/2026 às 10:30"
+function diaEHora(iso) {
+  if (!iso) return "—";
+  const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return `${DIAS_SEMANA[new Date(a, m - 1, d).getDay()]}, ${fmt.dataHora(iso)}`;
+}
+
+// "na quarta-feira, 23/12/2026 às 10:30"; "no sábado, …"
+function noDia(iso) {
+  const t = diaEHora(iso);
+  return `${/^(sábado|domingo)/.test(t) ? "no" : "na"} ${t}`;
+}
+
+// A volta de uma liberação feita agora: o dia que o servidor calculou (o próximo dia útil do estado do cliente), na hora
+// deste instante. O servidor refaz a conta ao receber o pedido.
+function voltaSeLiberarAgora(l) {
+  const agora = new Date(), dois = (n) => String(n).padStart(2, "0");
+  return `${l.volta_prevista.slice(0, 10)}T${dois(agora.getHours())}:${dois(agora.getMinutes())}`;
+}
+
+function novaChave() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+// "limite R$ 6.000,00 (o normal é R$ 5.000,00) · prazo 07 DIAS (o normal é 28 DIAS)"
+function oQueLiberou(x) {
+  const partes = [];
+  if (x.limite_temporario != null) partes.push(`limite <b>${fmt.moeda2(x.limite_temporario)}</b> (o normal é ${fmt.moeda2(x.limite_normal)})`);
+  if (x.prazo_temporario) partes.push(`prazo <b>${esc(x.prazo_temporario)}</b> (o normal é ${esc(x.prazo_normal)})`);
+  return partes.join(" · ");
+}
+
+// A liberação em aberto do cliente, no lugar da comparação com a decisão mais recente (que volta a aparecer quando o
+// cadastro volta ao normal).
+function blocoLiberacao(r) {
+  const l = r.liberacoes, x = l.ativa, o = oQueLiberou(x);
+  const quem = `Liberada por ${esc(x.feita_por)} em ${fmt.dataHora(x.feita_em)}`;
+  const just = `<small class="cr-lib-just">${esc(x.justificativa)}</small>`;
+  if (x.situacao === "gravando") {
+    return `<div class="cr-erp cr-erp-gravando cr-erp-acao" role="status">${icone("relogio")}<span><b>Liberação temporária:</b> gravando no ERP
+      ${o}, a pedido de ${esc(x.feita_por)}. O coletor grava em até 20 segundos.</span>${just}</div>`;
+  }
+  if (x.situacao === "voltando") {
+    return `<div class="cr-erp cr-erp-gravando cr-erp-acao" role="status">${icone("relogio")}<span><b>Liberação temporária:</b> voltando o
+      cadastro do ERP ao normal (estava com ${o}). O coletor grava em até 20 segundos.</span>${just}</div>`;
+  }
+  if (x.situacao === "problema") {
+    return `<div class="cr-erp ruim cr-erp-acao">${icone("alerta")}<span><b>Liberação temporária que não voltou ao normal.</b> O cadastro do
+      ERP pode ainda estar com ${o}. ${quem}; devia ter voltado ${noDia(x.volta_em)}. O que aconteceu:
+      ${esc(x.desfecho || "o painel não conseguiu gravar a volta")}. Confira o limite e o prazo do cliente no ERP.</span>
+      ${l.pode ? `<span class="cr-lib-botoes"><button type="button" class="btn primario" data-lib-resolver="tentar">${icone("restaurar")}Tentar voltar de novo</button>
+        <button type="button" class="btn" data-lib-resolver="encerrar">${icone("certo")}Já acertei no ERP</button></span>` : ""}${just}</div>`;
+  }
+  const botao = l.pode ? `<button type="button" class="btn cr-erp-gravar" data-lib-voltar>${icone("restaurar")}Voltar ao normal agora</button>` : "";
+  if (x.atrasada) {
+    return `<div class="cr-erp ruim cr-erp-acao">${icone("alerta")}<span><b>Liberação temporária que ainda não voltou ao normal:</b> ${o}.
+      ${quem}. Devia ter voltado ${noDia(x.volta_em)}${x.motivo_do_atraso ? `, mas ${esc(x.motivo_do_atraso)}` : ""}.
+      O painel volta o cadastro assim que o coletor conseguir gravar.</span>${botao}${just}</div>`;
+  }
+  return `<div class="cr-erp cr-lib-vigor cr-erp-acao">${icone("ampulheta")}<span><b>Liberação temporária em vigor:</b> ${o}. ${quem}.
+    Volta ao normal sozinha <b>${noDia(x.volta_em)}</b>.</span>${botao}${just}</div>`;
+}
+
+// Uma liberação que já acabou, na lista com as reanálises e as capas.
+function itemLiberacao(x) {
+  const voltou = x.situacao === "encerrada" && (x.voltou_limite || x.voltou_prazo) && x.voltou_limite !== false && x.voltou_prazo !== false;
+  const chip = x.situacao === "nao_gravada" ? `<span class="status ruim">${icone("x")}não foi gravada no ERP</span>`
+    : voltou ? `<span class="status bom">${icone("certo")}voltou ao normal</span>`
+    : x.encerrada_por && /^dada por resolvida/.test(x.desfecho || "") ? `<span class="status neutro">${icone("certo")}resolvida no ERP</span>`
+    : `<span class="status neutro">${icone("ampulheta")}encerrada</span>`;
+  const valores = [x.limite_temporario != null && `<span>Limite ${fmt.moeda2(x.limite_normal)} → <b>${fmt.moeda2(x.limite_temporario)}</b></span>`,
+    x.prazo_temporario && `<span>prazo ${esc(x.prazo_normal)} → <b>${esc(x.prazo_temporario)}</b></span>`].filter(Boolean).join("");
+  const fim = x.desfecho ? `${esc(maiuscula(x.desfecho))}${x.encerrada_em ? ` (${fmt.dataHora(x.encerrada_em)}${x.encerrada_por ? `, por ${esc(x.encerrada_por)}` : ""})` : ""}.` : "";
+  return `
+  <li class="cr-hist-item">
+    <div class="cr-hist-cab">
+      <span class="cr-hist-quando"><b>${fmt.dataHora(x.feita_em)}</b> · ${esc(x.feita_por)}</span>
+      <span class="cr-hist-tipo">Liberação temporária</span>
+      ${chip}
+    </div>
+    <p class="cr-hist-valores">${valores}<small>${fim}</small></p>
+    <p class="cr-hist-just">${esc(x.justificativa)}</p>
+  </li>`;
+}
+
+// O formulário, aberto pelo botão "Liberação temporária" do cartão. O que foi digitado fica em estado.liberando, para
+// não se perder quando o cartão é redesenhado.
+function formLiberacao(r) {
+  const l = r.liberacoes, g = r.gravacao, erp = g.erp, s = estado.liberando;
+  const impede = g.indisponivel ? `Não dá para liberar agora: ${g.indisponivel}.`
+    : !erp.id_prazo ? "Este cliente está sem prazo no cadastro do ERP: defina o prazo dele por uma reanálise antes de fazer uma liberação temporária."
+    : g.ultimo?.situacao === "aguardando" ? "Há uma gravação em andamento para este cliente: espere ela terminar." : "";
+  const opcoes = r.prazos.filter((x) => x !== erp.prazo)
+    .map((x) => `<option value="${esc(x)}"${x === s.prazo ? " selected" : ""}>${esc(x)}</option>`).join("");
+  return `
+    <form class="cr-registro-form cr-lib-form" id="cr-lib-form" novalidate>
+      <div class="cr-registro-cab"><h4>${icone("ampulheta")}Liberação temporária</h4>
+        <p>Só para uma venda. O painel grava o valor temporário no cadastro do ERP agora e, um dia útil depois, na mesma
+          hora, devolve sozinho o valor de hoje. Hoje no ERP: <b>${fmt.moeda2(erp.limite)} · ${esc(erp.prazo || "sem prazo")}</b>.</p></div>
+      <div class="cr-registro-campos">
+        <div class="cr-lib-campo">
+          <label class="cr-lib-marca"><input type="checkbox" name="quer_limite"${s.querLimite ? " checked" : ""}>Liberar limite</label>
+          <label class="campo-form"><span>Limite temporário (R$)</span>
+            <input type="text" name="limite" inputmode="decimal" autocomplete="off" spellcheck="false" value="${esc(s.limite)}"${s.querLimite ? "" : " disabled"}></label>
+        </div>
+        <div class="cr-lib-campo">
+          <label class="cr-lib-marca"><input type="checkbox" name="quer_prazo"${s.querPrazo ? " checked" : ""}>Liberar prazo</label>
+          <label class="campo-form"><span>Prazo temporário</span><span class="campo"><span class="ic-campo">${icone("calendario")}</span>
+            <select name="prazo"${s.querPrazo ? "" : " disabled"}>${s.prazo ? "" : `<option value="" selected>Escolha o prazo</option>`}${opcoes}</select></span></label>
+        </div>
+      </div>
+      <label class="campo-form"><span>Justificativa</span>
+        <textarea name="justificativa" rows="2" maxlength="2000" placeholder="Para qual venda é a liberação? Quem pediu?">${esc(s.justificativa)}</textarea></label>
+      <p class="cr-registro-resumo" id="cr-lib-resumo" aria-live="polite"></p>
+      <div class="cr-registro-botoes">
+        <button class="btn primario" type="submit"${impede ? " disabled" : ""}>${icone("disco")}Liberar e gravar no ERP</button>
+        <button class="btn" type="button" data-lib-cancelar>Cancelar</button>
+        ${impede ? `<small class="cr-registro-aviso">${esc(impede)}</small>` : ""}
+      </div>
+    </form>`;
+}
+
+function abrirLiberacao() {
+  const r = estado.reanalises;
+  if (!r?.liberacoes?.pode || r.liberacoes.ativa) return;
+  estado.liberando = { cliente: r.cliente, chave: novaChave(), querLimite: false, limite: "", querPrazo: false, prazo: "", justificativa: "" };
+  desenharHistorico();
+  document.getElementById("cr-lib-form")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+// Guarda o que foi digitado, liga e desliga os campos pelas caixas e escreve o que vai acontecer.
+function resumoLiberacao() {
+  const f = document.getElementById("cr-lib-form"), r = estado.reanalises, s = estado.liberando;
+  if (!f || !r?.gravacao || !s) return;
+  Object.assign(s, { querLimite: f.quer_limite.checked, limite: f.limite.value, querPrazo: f.quer_prazo.checked,
+    prazo: f.prazo.value, justificativa: f.justificativa.value });
+  f.limite.disabled = !s.querLimite;
+  f.prazo.disabled = !s.querPrazo;
+  const erp = r.gravacao.erp, v = lerValor(s.limite, true), partes = [];
+  if (s.querLimite) partes.push(v == null ? "digite o limite temporário" : `limite ${fmt.moeda2(erp.limite)} → <b>${fmt.moeda2(v)}</b>`);
+  if (s.querPrazo) partes.push(s.prazo ? `prazo ${esc(erp.prazo || "sem prazo")} → <b>${esc(s.prazo)}</b>` : "escolha o prazo temporário");
+  f.querySelector("#cr-lib-resumo").innerHTML = partes.length
+    ? `${maiuscula(partes.join(" · "))}. Volta ao normal sozinho <b>${noDia(voltaSeLiberarAgora(r.liberacoes))}</b>.`
+    : "Marque o que liberar: o limite, o prazo ou os dois. O que não for marcado não é mexido.";
+}
+
+async function liberar(f) {
+  const r = estado.reanalises, s = estado.liberando, erp = r?.gravacao?.erp;
+  if (!erp || !s) return;
+  resumoLiberacao();
+  const limite = lerValor(s.limite, true), justificativa = s.justificativa.trim();
+  const faltou = !s.querLimite && !s.querPrazo ? [f.quer_limite, "Marque o que liberar: o limite, o prazo ou os dois."]
+    : s.querLimite && limite == null ? [f.limite, "Digite o limite temporário, em reais."]
+    : s.querLimite && Math.abs(limite - erp.limite) < 0.005 ? [f.limite, "O limite temporário é igual ao que já está no cadastro."]
+    : s.querPrazo && !s.prazo ? [f.prazo, "Escolha o prazo temporário."]
+    : justificativa.length < 10 ? [f.justificativa, "Escreva a justificativa (pelo menos 10 letras): para qual venda é a liberação."] : null;
+  if (faltou) {
+    toast(faltou[1], "erro");
+    faltou[0].focus();
+    return;
+  }
+  const hoje = `${fmt.moeda2(erp.limite)} · ${erp.prazo || "sem prazo"}`;
+  const fica = `${fmt.moeda2(s.querLimite ? limite : erp.limite)} · ${s.querPrazo ? s.prazo : erp.prazo}`;
+  if (!confirm(`Fazer a liberação temporária e gravar no cadastro do ERP?\n\n${r.cadastro.nome} (código ${r.cliente})\n\nHoje no ERP: ${hoje}\nFica temporariamente: ${fica}\nVolta sozinho para ${hoje} ${noDia(voltaSeLiberarAgora(r.liberacoes))}\n\nVale na hora para os próximos pedidos do cliente.`)) return;
+  const botao = f.querySelector('button[type="submit"]');
+  botao.disabled = true;
+  try {
+    const novo = await api("/api/credito/liberacao", { json: { chave: s.chave, cliente: r.cliente, limite: s.querLimite ? limite : "",
+      prazo: s.querPrazo ? s.prazo : "", justificativa, limite_visto: erp.limite, prazo_visto: erp.prazo } });
+    estado.liberando = null;
+    if (estado.reanalises !== r) return;
+    estado.reanalises = { ...novo, cliente: r.cliente, chave: r.chave };
+    desenharHistorico();
+    toast("Liberação temporária registrada. Pedido de gravação enviado ao coletor: ele grava em até 20 segundos.");
+  } catch (e) {
+    toast(e.message, "erro");
+    botao.disabled = false;
+    if (estado.reanalises === r && /mudaram|em andamento|em aberto/.test(e.message)) carregarReanalises(); // mostra como está agora
+  }
+}
+
+// "Voltar ao normal agora", "Tentar voltar de novo" e "Já acertei no ERP".
+async function mudarLiberacao(botao, rota, corpo, pergunta, feito) {
+  const r = estado.reanalises, x = r?.liberacoes?.ativa;
+  if (!x || (pergunta && !confirm(pergunta(r, x)))) return;
+  botao.disabled = true;
+  try {
+    const novo = await api(rota, { json: { id: x.id, ...corpo } });
+    if (estado.reanalises !== r) return;
+    estado.reanalises = { ...novo, cliente: r.cliente, chave: r.chave };
+    desenharHistorico();
+    toast(feito(novo.liberacoes?.ativa));
+  } catch (e) {
+    toast(e.message, "erro");
+    if (estado.reanalises === r) carregarReanalises();
+  }
+}
+
+const voltarLiberacao = (botao) => mudarLiberacao(botao, "/api/credito/liberacao/voltar", {},
+  (r, x) => {
+    const partes = [x.limite_temporario != null && `Limite: ${fmt.moeda2(x.limite_temporario)} → ${fmt.moeda2(x.limite_normal)}`,
+      x.prazo_temporario && `Prazo: ${x.prazo_temporario} → ${x.prazo_normal}`].filter(Boolean);
+    return `Voltar o cadastro do ERP ao normal agora?\n\n${r.cadastro.nome} (código ${r.cliente})\n\n${partes.join("\n")}\n\nO que tiver sido mudado no ERP depois da liberação fica como está.`;
+  },
+  (a) => (a?.situacao === "voltando" ? "Pedido enviado ao coletor. Ele grava a volta em até 20 segundos."
+    : "O coletor não pode gravar agora: a volta será feita assim que ele puder."));
+
+const resolverLiberacao = (botao) => mudarLiberacao(botao, "/api/credito/liberacao/resolver", { como: botao.dataset.libResolver },
+  botao.dataset.libResolver === "encerrar"
+    ? () => "Dar esta liberação por resolvida?\n\nUse só depois de conferir, no ERP, que o limite e o prazo do cliente estão certos. O painel não vai mais tentar voltar o cadastro."
+    : null,
+  (a) => (!a ? "Liberação temporária dada por resolvida."
+    : a.situacao === "voltando" ? "Pedido enviado ao coletor. Ele grava a volta em até 20 segundos."
+    : "O coletor não pode gravar agora: a volta será feita assim que ele puder."));
+
+// O aviso de quando a liberação muda de situação enquanto a página espera (antes: a que estava em aberto).
+function avisarLiberacao(antes, novo) {
+  const l = novo.liberacoes;
+  if (!antes || !l) return false;
+  const d = l.ativa?.id === antes.id ? l.ativa : (l.historico || []).find((x) => x.id === antes.id);
+  if (!d || d.situacao === antes.situacao) return false;
+  if (antes.situacao === "gravando" && d.situacao === "em_vigor") toast(`Liberação temporária gravada no ERP. Volta ao normal ${noDia(d.volta_em)}.`);
+  else if (d.situacao === "nao_gravada") toast(`Liberação temporária NÃO gravada: ${(d.desfecho || "").replace(/^não foi gravada no ERP: /, "") || "o coletor não atendeu"}.`, "erro");
+  else if (d.situacao === "encerrada") toast(`Liberação temporária encerrada: ${d.desfecho || "o cadastro voltou ao normal"}.`);
+  else if (d.situacao === "problema") toast("A liberação temporária não conseguiu voltar ao normal. Veja o motivo e confira o cadastro no ERP.", "erro");
+  else if (antes.situacao === "voltando" && d.situacao === "em_vigor") toast("Não deu para voltar ao normal agora. O painel tenta de novo sozinho.", "erro");
+  return true;
 }
 
 function desenharRegistro() {
@@ -1574,7 +1863,11 @@ async function registrar(f, gravar = false) {
     const antes = `${fmt.moeda2(erp.limite)} · ${erp.prazo || "sem prazo"}`, depois = `${fmt.moeda2(liberado)} · ${f.prazo.value}`;
     const igual = Math.abs(erp.limite - liberado) < 0.005 && (erp.prazo || "").split(/\s+/).join(" ").trim() === f.prazo.value.split(/\s+/).join(" ").trim();
     // com o cadastro já assim não há o que confirmar: o servidor registra e responde que não havia o que gravar
-    if (!igual && !confirm(`Registrar a reanálise e gravar no cadastro do ERP?\n\n${r.cadastro.nome} (código ${r.cliente})\n\nHoje no ERP: ${antes}\nVai ficar: ${depois}\n\nVale na hora para os próximos pedidos do cliente.`)) return;
+    // com uma liberação temporária em vigor, a decisão definitiva fica no lugar dela, e nada volta sozinho depois
+    const temporaria = r.liberacoes?.ativa
+      ? "\n\nEste cliente está com uma liberação temporária em aberto. Gravada esta reanálise, a liberação é encerrada: o cadastro fica com o que for gravado agora e não volta sozinho ao valor de antes."
+      : "";
+    if ((!igual || temporaria) && !confirm(`Registrar a reanálise e gravar no cadastro do ERP?\n\n${r.cadastro.nome} (código ${r.cliente})\n\nHoje no ERP: ${antes}\nVai ficar: ${depois}${temporaria}\n\nVale na hora para os próximos pedidos do cliente.`)) return;
     extra = { gravar: true, limite_visto: erp.limite, prazo_visto: erp.prazo };
   }
   f.querySelectorAll('button[type="submit"]').forEach((b) => { b.disabled = true; });
@@ -1691,6 +1984,17 @@ function comoCalcula(d, i) {
             ERP nesse meio tempo, nada é gravado e a página mostra como ele está. O painel muda só o limite e o prazo;
             bloqueio, vendedor e o resto do cadastro continuam sendo mudados no ERP. Fica registrado quem pediu cada
             gravação, com o antes e o depois.</li>
+          <li><b>Liberação temporária</b> (com um cliente escolhido, no botão de “Reanálises deste cliente”): para
+            liberar um limite ou um prazo só para uma venda. Quem pode gravar no ERP escolhe o limite, o prazo ou os
+            dois e escreve para qual venda é; o painel grava o valor temporário no cadastro do ERP e, <b>um dia útil
+            depois, na mesma hora</b>, devolve sozinho o valor que estava antes (liberada na sexta às 16h, volta na
+            segunda às 16h; feriado e fim de semana não contam, pelo calendário do estado do cliente). A volta só
+            desfaz o que ainda está com o valor temporário: se alguém mudou o limite ou o prazo no ERP nesse meio
+            tempo, o que a pessoa mudou fica. Dá para voltar antes, no botão “Voltar ao normal agora”. Não é uma
+            reanálise: não passa pelo parecer e não conta no prazo mínimo entre reanálises. Uma por cliente de cada
+            vez; uma reanálise gravada no ERP por cima encerra a liberação, e nada volta sozinho (se essa gravação
+            não for feita, a liberação continua e volta na hora). A que não conseguiu voltar fica marcada em vermelho na
+            página do cliente até alguém resolver.</li>
           <li><b>Prazo mínimo entre reanálises:</b> ${d.regras ? (d.regras.intervalo_reanalise_dias
               ? `${d.regras.intervalo_reanalise_dias} dias` : "desligado (0 dias)") : "o que o administrador definir"},
             em Configurar (administrador). Depois de uma reanálise do cliente, um <b>aumento</b> de limite só pode ser

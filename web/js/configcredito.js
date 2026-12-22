@@ -53,7 +53,8 @@ function secaoGravar() {
       <div class="cartao-cab"><div><h2>${icone("disco")}Quem pode gravar no ERP</h2>
         <p class="sub">As pessoas marcadas veem, na página do cliente, os botões “Registrar reanálise e gravar no ERP” e
           “Gravar no ERP”: eles põem no cadastro do ERP o limite e o prazo da decisão mais recente (a reanálise ou a capa
-          de análise). Aparecem aqui só as pessoas que têm
+          de análise). As mesmas pessoas podem fazer a liberação temporária (limite ou prazo só para uma venda, que volta
+          ao normal um dia útil depois). Aparecem aqui só as pessoas que têm
           a página Reavaliação de Crédito (em <a href="#/usuarios">Usuários</a>). Ninguém vem marcado, nem você.</p></div></div>
       ${pessoas.length ? `<div class="cc-pessoas">${linhas}</div>`
         : `<p class="cr-hist-vazio">Ninguém tem a página Reavaliação de Crédito ainda.</p>`}

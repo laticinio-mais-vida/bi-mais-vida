@@ -1104,6 +1104,22 @@ o limite e o prazo da decisão mais recente (veja o README, "Gravar no ERP").
   [Gravação do limite e do prazo no ERP](#gravação-do-limite-e-do-prazo-no-erp).
 - **Para voltar:** `ligada = nao` no coletor desliga a gravação sem mexer no resto.
 
+#### Liberação temporária de limite e prazo (migração 055)
+
+Quem pode gravar no ERP libera um limite ou um prazo só para uma venda, e o painel devolve o valor de antes um dia útil
+depois (veja o README, "Liberação temporária").
+
+- **Migração 055:** cria a tabela `credito_liberacoes` e passa a aceitar, em `credito_gravacoes`, as origens
+  `liberacao` e `volta` (troca a regra `credito_gravacoes_origem_check`). Nenhuma linha que já existe muda.
+- **Ordem:** só o site. O coletor não muda: a ida e a volta são as mesmas ordens de limite e prazo que ele já atende.
+- **Depois de publicar:** nada a configurar. Quem já está marcado em "Quem pode gravar no ERP" vê o botão **Liberação
+  temporária** no cartão das reanálises do cliente. As voltas saem no sinal do coletor (a cada 20 segundos); com o site
+  reiniciado, a primeira sai em até 20 segundos depois de o coletor dar sinal de novo.
+- **Para voltar atrás:** antes de voltar ao código anterior, confira que não há liberação em aberto (`SELECT id,
+  id_cliente, situacao, volta_em FROM credito_liberacoes WHERE situacao IN ('gravando', 'em_vigor', 'voltando',
+  'problema')`): o código anterior não faz a volta, e o cadastro ficaria com o valor temporário até alguém mudar no
+  ERP. O código anterior ignora a tabela nova.
+
 #### Inadimplência (sem migração)
 
 Página nova, no PC e no site (veja o README, "Página Inadimplência"): as parcelas vencidas há mais de 7 dias, parcela a

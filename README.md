@@ -1800,6 +1800,37 @@ no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gra
 - **Para ligar:** a gravação vem desligada no coletor (`[gravacao] ligada = nao` no `config.ini` dele). O passo a passo
   está em [docs/publicacao_vps.md](docs/publicacao_vps.md), "Gravação do limite e do prazo no ERP".
 
+### Liberação temporária
+
+Para liberar um limite ou um prazo só para uma venda. Quem pode gravar no ERP registra a liberação no painel: ele grava
+o valor temporário no cadastro do ERP e, um dia útil depois, devolve sozinho o valor de antes. As regras estão em
+`bi/liberacao.py`; a ida e a volta usam o mesmo caminho de [Gravar no ERP](#gravar-no-erp), sem nada novo no coletor.
+
+- **Onde:** no cartão **Reanálises deste cliente**, o botão **Liberação temporária** (para quem pode gravar no ERP).
+  Marca-se o limite, o prazo ou os dois, e escreve-se para qual venda é. O que não é marcado não é mexido.
+- **Quando volta:** um dia útil depois, na mesma hora (liberada na terça às 10:30, volta na quarta às 10:30; na sexta
+  às 16:00, na segunda às 16:00). Valem os dias úteis do calendário do painel (Metas › Configurar), pelo estado do
+  cliente: o da Bahia para cliente da BA, o do Espírito Santo para os outros. A página mostra o dia e a hora antes de
+  confirmar, e o botão **Voltar ao normal agora** adianta a volta.
+- **O valor normal:** o que estava no cadastro do ERP na hora da liberação. É para ele que o cadastro volta.
+- **O que a volta desfaz:** só o que ainda está com o valor temporário, campo a campo. Se alguém mudou o limite no ERP
+  nesse meio tempo, o limite fica como a pessoa deixou e só o prazo volta (e vice-versa).
+- **Quando a volta não dá:** com o coletor parado ou a gravação desligada nele, a liberação continua em vigor, a página
+  avisa que ela devia ter voltado e a volta sai assim que o coletor puder. Com o cadastro em uso no ERP, ou um erro na
+  hora de gravar, o painel tenta de novo a cada 5 minutos (até 40 vezes). Se o coletor recusa por um motivo que não se resolve sozinho (o prazo normal ficou inativo
+  no ERP), a liberação fica marcada como **Precisa de atenção**, em vermelho, até alguém mandar tentar de novo ou
+  acertar no ERP e dar por resolvida.
+- **Com uma reanálise por cima:** uma reanálise gravada no ERP enquanto a liberação está em vigor encerra a liberação,
+  e nada volta sozinho (a página avisa antes de confirmar). Se a gravação da reanálise não for feita, a liberação
+  continua e volta na hora.
+- **O que não é:** não é reanálise. Não passa pelo parecer, não muda a decisão mais recente do cliente e não conta no
+  prazo mínimo entre reanálises.
+- **Limites:** uma liberação em aberto por cliente; o cliente sem prazo no cadastro do ERP não pode ter (primeiro se
+  define o prazo por uma reanálise).
+- **Onde aparece:** na página do cliente, a liberação em aberto e as anteriores, com o desfecho de cada uma.
+- **O registro:** tabela `credito_liberacoes` (quem liberou, o normal e o temporário, a justificativa, quando volta e
+  como acabou); a ida e a volta ficam também em `credito_gravacoes`.
+
 `clientes_prazo` e `prazos_erp` (no cache, só para a gravação): o número do prazo de cada cliente
 (`CLIENTES.ID_OPCAOPAGAMENTO`) e todos os prazos do ERP (`OPCAOPAGAMENTO`: número, nome e se está inativo). O cadastro
 guarda o número, e há nomes repetidos ("300 DIAS" tem dois números; "07 DIAS" e "7 DIAS" são prazos diferentes): quando
@@ -2279,6 +2310,7 @@ O painel usa dois bancos, cada um para uma coisa:
 | `credito_capas` | as capas de análise de crédito, só no site (migração 046): uma linha por capa, que não muda depois, com o tipo (cadastro novo ou reanálise), o cliente da reanálise (`id_cliente`; vazio no cadastro novo, que liga pelo CNPJ), o CNPJ (só os dígitos), o nome, o vendedor, o PDF do Serasa (`serasa_id`), o porte, as respostas da capa com os pontos e de onde vieram (`respostas`), a pontuação, a faixa, a indicação (`indicacao`, com o limite sugerido e o máximo também em colunas), o limite e o prazo de antes (na reanálise), os concedidos, as observações, a justificativa, o código de onde veio o histórico Mais Vida e a extração, a regra do prazo mínimo que o administrador passou (`bloqueio`) e quem registrou; a excluída fica com `excluida_em`. A edição (migração 049) grava uma linha nova com `versao_anterior` (a que ela substitui) e `editada_em/por/por_nome`, repetindo o `feita_em/por` do registro; a de antes fica com `substituida_em`. A 046 também deixa `credito_serasa.id_cliente` vazio para o PDF do cadastro novo |
 | `credito_avalistas` | os contratos de avalista, só no site (migração 050): uma linha por contrato, com o tipo de quem garante (`pj` ou `pf`), tudo o que foi digitado (`dados`), cópias para a lista e a busca (a compradora e quem garante, com o CNPJ ou o CPF sem pontuação, só quando conferem), o cliente do ERP de onde veio a compradora (`id_cliente`, opcional), a `versao` (sobe a cada gravação) e quem fez e quem editou; o excluído fica com `excluido_em`. Os dados da Mais Vida que saem no contrato ficam em `regras`, com o nome `avalista` |
 | `credito_gravacoes` | os pedidos de gravação do limite e do prazo no ERP, só no site (migração 054): uma linha por pedido, nunca apagada, com o cliente, a decisão gravada (`origem` e `id_origem`: a reanálise ou a capa), o cadastro que a pessoa viu ao pedir (`limite_antes`, `id_prazo_antes`), o que vai para o ERP (`limite_novo`, `id_prazo_novo`), quem pediu e quando, a situação (aguardando, gravado, já estava, recusado, falhou ou expirado), quantas vezes o coletor achou o cadastro em uso, a hora em que ele atendeu, o que ele achou no cadastro (`limite_lido`, `id_prazo_lido`) e o motivo quando não gravou. Quem pode pedir fica em `regras`, com o nome `credito` (chave `gravar_erp`) |
+| `credito_liberacoes` | as liberações temporárias de limite e prazo, só no site (migração 055): uma linha por liberação, nunca apagada, com o cliente, o estado dele (`regiao`, de onde sai o calendário dos dias úteis), o valor normal e o temporário de cada campo liberado (`limite_normal`/`limite_temporario`, `id_prazo_normal`/`id_prazo_temporario` e os nomes; vazio no campo que não foi liberado), a justificativa, quem fez e quando, quando volta (`volta_em`), a situação (gravando, em vigor, voltando, encerrada, não gravada ou precisa de atenção), como acabou (`desfecho`, e `voltou_limite`/`voltou_prazo`: se a volta desfez cada campo) e quem mandou voltar antes ou deu por resolvida. A ida e a volta são linhas de `credito_gravacoes`, com a `origem` `liberacao` e `volta` |
 | `sincronizacoes` | a página Sincronização, só no site (migração 053): uma linha por sincronização (a leitura do ERP feita pelo coletor ou o pacote do computador da empresa), com a origem (agenda, pedido, à mão ou PC), quem pediu, o começo e o fim, quanto levou, o tamanho do pacote, quando chegou e o resultado; as linhas com mais de 90 dias são apagadas |
 | `parametros` | o segredo que assina os cookies de sessão |
 

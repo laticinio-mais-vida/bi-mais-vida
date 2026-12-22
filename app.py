@@ -77,6 +77,7 @@ from bi.projecoes import NOME_EQUIPE, ConfigProjecoes, Projetor, SemVendedores  
 from bi.publicacao import (ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, conferir_assinatura,  # noqa: E402
                            gerar_chave)
 from bi.gravacao import GravacoesNoERP  # noqa: E402
+from bi.liberacao import LiberacoesTemporarias  # noqa: E402
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
 from bi.sincronizacao import MAX_SINAL, ROTA_SINAL, Sincronizacao  # noqa: E402
@@ -197,6 +198,11 @@ class Aplicacao:
                                         ini.get("publicacao", "chave", fallback="").strip(), self.vps)
         self.gravacoes.reanalises = self.reanalises
         self.reanalises.gravacoes = self.gravacoes
+        # As liberações temporárias (limite ou prazo só para uma venda, que voltam ao normal um dia útil depois): a ida e
+        # a volta vão pelos pedidos de gravação, e o dia útil sai do calendário das regras das Metas.
+        self.liberacoes = LiberacoesTemporarias(self.banco, self.credito, self.gravacoes, self.configuracao, self.vps)
+        self.gravacoes.liberacoes = self.liberacoes
+        self.reanalises.liberacoes = self.liberacoes
         # Os contratos de avalista (botão "Avalista" da página de crédito), também só no site; os dados da Mais Vida
         # que saem neles são do administrador (tabela regras).
         self.avalistas = Avalistas(self.banco, self.credito, ConfigAvalista(self.banco), self.vps)
@@ -691,6 +697,21 @@ class Manipulador(BaseHTTPRequestHandler):
             return
         self.app.credito.conferir_cliente(corpo.get("cliente"), self._ids(usuario))
         return self._json({"ok": True, **self.app.gravacoes.pedir(usuario, corpo)})
+
+    def _mudar_liberacao(self, usuario: dict, caminho: str, corpo: dict):
+        """A liberação temporária de limite e prazo (bi/liberacao.py, que confere quem pode): criar, mandar voltar ao
+        normal agora, e tentar de novo ou dar por resolvida a que precisa de atenção. A resposta traz a lista nova do
+        cliente."""
+        if not self._pode_credito(usuario):
+            return
+        liberacoes = self.app.liberacoes
+        if caminho == "/api/credito/liberacao":
+            self.app.credito.conferir_cliente(corpo.get("cliente"), self._ids(usuario))
+            return self._json({"ok": True, **liberacoes.liberar(usuario, corpo)})
+        if caminho == "/api/credito/liberacao/voltar":
+            return self._json({"ok": True, **liberacoes.voltar_agora(usuario, corpo.get("id"), self._ids(usuario))})
+        return self._json({"ok": True, **liberacoes.resolver(usuario, corpo.get("id"), corpo.get("como"),
+                                                             self._ids(usuario))})
 
     def _config_credito(self, cfg: dict | None = None) -> dict:
         """As regras do crédito para a tela de configuração (só o administrador), com as pessoas que têm a página de
@@ -1653,6 +1674,8 @@ class Manipulador(BaseHTTPRequestHandler):
             if url.path in ("/api/credito/avalista", "/api/credito/avalista/conferir", "/api/credito/avalista/excluir",
                             "/api/credito/avalista/fornecedor"):
                 return self._mudar_avalista(usuario, url.path, self._corpo_json())
+            if url.path in ("/api/credito/liberacao", "/api/credito/liberacao/voltar", "/api/credito/liberacao/resolver"):
+                return self._mudar_liberacao(usuario, url.path, self._corpo_json())
             if url.path == "/api/credito/gravar":  # o limite e o prazo da decisão mais recente, no ERP
                 return self._gravar_no_erp(usuario, self._corpo_json())
             if url.path == "/api/credito/config":
