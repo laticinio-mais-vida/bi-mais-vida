@@ -197,8 +197,8 @@ class TestLiberar(Base):
         self.sinal()
         mesmos = "são os mesmos que já estão no cadastro"
         casos = [({"limite": None}, mesmos), ({"limite": ""}, mesmos), ({"limite": 5000}, mesmos),
-                 ({"limite": 5000, "prazo": "28 DIAS"}, mesmos), ({"limite": -1}, "limite temporário"),
-                 ({"limite": "abc"}, "limite temporário"), ({"limite": None, "prazo": "28 DIAS"}, mesmos),
+                 ({"limite": 5000, "prazo": "28 DIAS"}, mesmos), ({"limite": -1}, "digite o limite em reais"),
+                 ({"limite": "abc"}, "digite o limite em reais"), ({"limite": None, "prazo": "28 DIAS"}, mesmos),
                  ({"limite": None, "prazo": "99 DIAS"}, "escolha o prazo"), ({"visto": (4000.0, "28 DIAS")}, MUDOU),
                  ({"visto": (5000.0, "07 DIAS")}, MUDOU), ({"justificativa": "curta"}, "justificativa"),
                  ({"justificativa": "x" * 2001}, "passou de 2000"), ({"chave": "nao-e-uuid"}, "expirou"),
@@ -491,6 +491,135 @@ class TestComADecisaoDefinitiva(Base):
         self.assertEqual((self.lib(id_)["situacao"], self.ativa()["situacao"]), ("em_vigor", "em_vigor"))
 
 
+class TestUmTemporarioEOutroDeVez(Base):
+    """Os botões "apenas limite" e "apenas prazo": só esse campo é temporário; o outro campo do formulário, se for
+    diferente do cadastro, fica de vez (registrado como reanálise), e os dois vão ao ERP numa gravação só."""
+
+    def misto(self, temporario, limite, prazo, **mais) -> dict:
+        return self.liberar(limite=limite, prazo=prazo, temporario=temporario, pedido=limite, dados_ate="2026-10-01T08:00:00",
+                            **mais)
+
+    def contagens(self) -> tuple:
+        return (self.contar("credito_liberacoes"), self.contar("credito_reanalises"), self.contar("credito_gravacoes"))
+
+    def test_apenas_prazo_o_limite_do_formulario_fica_de_vez(self):
+        self.sinal()
+        r = self.misto("prazo", 8000, "07 DIAS")
+        rea = r["reanalises"][0]  # a reanálise registrada junto: o limite novo, com o prazo de hoje (o que vale depois da volta)
+        self.assertEqual((rea["id"], rea["limite_liberado"], rea["prazo_liberado"], rea["feita_por"]),
+                         (r["reanalise"], 8000.0, "28 DIAS", "Ana"))
+        linha = self.lib(r["id"])
+        self.assertEqual((linha["limite_normal"], linha["limite_temporario"], linha["id_prazo_normal"],
+                          linha["id_prazo_temporario"]), (None, None, 7, 2))
+        ordem, = self.sinal()  # uma gravação só leva o limite de vez e o prazo temporário
+        self.assertEqual((ordem["limite_antes"], ordem["prazo_antes"], ordem["limite"], ordem["prazo"]), (5000.0, 7, 8000.0, 2))
+        self.sinal(resultados=[self.gravado(ordem)])
+        self.assertEqual(self.ativa()["situacao"], "em_vigor")
+        self.vencer(r["id"])
+        volta, = self.sinal()  # só o prazo volta: o limite novo fica
+        self.assertEqual((volta["limite_antes"], volta["prazo_antes"], volta["limite"], volta["prazo"]), (8000.0, 2, 8000.0, 7))
+        self.sinal(resultados=[self.gravado(volta)])
+        self.assertEqual((self.lib(r["id"])["situacao"], self.lib(r["id"])["desfecho"]), ("encerrada", "o prazo voltou ao normal"))
+        g = self.gravacao()  # o cadastro ficou com a decisão registrada
+        self.assertEqual((g["situacao"], g["decisao"]["id"], g["erp"]["limite"], g["erp"]["prazo"]),
+                         ("igual", r["reanalise"], 8000.0, "28 DIAS"))
+        self.assertEqual(self.contagens(), (1, 1, 2))
+        self.assertEqual(self.sinal(), [])
+
+    def test_apenas_limite_o_prazo_do_formulario_fica_de_vez(self):
+        self.sinal()
+        r = self.misto("limite", 8000, "07 DIAS")
+        rea = r["reanalises"][0]  # a reanálise mantém o limite de hoje e muda o prazo
+        self.assertEqual((rea["id"], rea["limite_liberado"], rea["prazo_liberado"]), (r["reanalise"], 5000.0, "07 DIAS"))
+        linha = self.lib(r["id"])
+        self.assertEqual((linha["limite_normal"], linha["limite_temporario"], linha["id_prazo_normal"],
+                          linha["id_prazo_temporario"]), (5000, 8000, None, None))
+        ordem, = self.sinal()
+        self.assertEqual((ordem["limite_antes"], ordem["prazo_antes"], ordem["limite"], ordem["prazo"]), (5000.0, 7, 8000.0, 2))
+        self.sinal(resultados=[self.gravado(ordem)])
+        self.vencer(r["id"])
+        volta, = self.sinal()  # só o limite volta: o prazo novo fica
+        self.assertEqual((volta["limite_antes"], volta["prazo_antes"], volta["limite"], volta["prazo"]), (8000.0, 2, 5000.0, 2))
+        self.sinal(resultados=[self.gravado(volta)])
+        g = self.gravacao()
+        self.assertEqual((g["situacao"], g["erp"]["limite"], g["erp"]["prazo"]), ("igual", 5000.0, "07 DIAS"))
+        self.assertEqual(self.lib(r["id"])["desfecho"], "o limite voltou ao normal")
+
+    def test_sem_nada_de_vez_nao_ha_reanalise(self):
+        self.sinal()
+        r = self.misto("prazo", 5000, "07 DIAS")  # o limite do formulário é o do cadastro: só o prazo, temporário
+        self.assertEqual((r["reanalise"], self.lib(r["id"])["id_prazo_temporario"], self.lib(r["id"])["limite_temporario"]),
+                         (None, 2, None))
+        r = self.misto("limite", 3000, "A VISTA", cliente=2, visto=(2000.0, "A VISTA"))  # o prazo é o do cadastro
+        self.assertEqual((r["reanalise"], self.lib(r["id"])["limite_temporario"], self.lib(r["id"])["id_prazo_temporario"]),
+                         (None, 3000, None))
+        r = self.misto("os_dois", 1500, "28 DIAS", cliente=3, visto=(1000.0, "07 DIAS"))  # os dois temporários
+        self.assertEqual((r["reanalise"], self.lib(r["id"])["limite_temporario"], self.lib(r["id"])["id_prazo_temporario"]),
+                         (None, 1500, 7))
+        self.assertEqual(self.contagens(), (3, 0, 3))
+
+    def test_o_campo_temporario_tem_de_ser_diferente_do_cadastro(self):
+        self.sinal()
+        for temporario, limite, prazo, texto in (("limite", 5000, "07 DIAS", "não há limite para liberar temporariamente"),
+                                                 ("prazo", 8000, "28 DIAS", "não há prazo para liberar temporariamente"),
+                                                 ("os_dois", 5000, "28 DIAS", "são os mesmos que já estão no cadastro"),
+                                                 ("tudo", 8000, "07 DIAS", "escolha o que fica temporário")):
+            with self.subTest(temporario=temporario), self.assertRaises(ValueError) as e:
+                self.misto(temporario, limite, prazo)
+            self.assertIn(texto, str(e.exception))
+        self.assertEqual(self.contagens(), (0, 0, 0))
+
+    def test_aumento_de_vez_dentro_do_prazo_minimo_nao_passa_e_nada_e_feito(self):
+        self.config.salvar({**self.config.atual(), "intervalo_reanalise_dias": 30}, self.admin)
+        self.registrar(liberado=5000, prazo="28 DIAS")  # uma reanálise de hoje abre o prazo mínimo
+        self.sinal()
+        with self.assertRaises(ValueError) as e:  # "apenas prazo": o limite de 8.000 ficaria de vez, e é aumento
+            self.misto("prazo", 8000, "07 DIAS")
+        self.assertIn("prazo mínimo entre reanálises", str(e.exception))
+        self.assertEqual(self.contagens(), (0, 1, 0))
+        # o limite temporário não entra no prazo mínimo: aqui o que fica de vez é o prazo, e não é aumento
+        r = self.misto("limite", 8000, "07 DIAS")
+        self.assertIsNotNone(r["reanalise"])
+        self.assertEqual(self.contagens(), (1, 2, 1))
+
+    def test_o_mesmo_envio_de_novo_nao_repete_a_liberacao_nem_a_reanalise(self):
+        self.sinal()
+        chave = novo_id()
+        a = self.misto("prazo", 8000, "07 DIAS", chave=chave)
+        b = self.misto("prazo", 8000, "07 DIAS", chave=chave)  # clique duplo
+        self.assertEqual((b["ja_existia"], b["id"]), (True, a["id"]))
+        self.assertEqual(self.contagens(), (1, 1, 1))
+
+    def test_sem_o_parecer_a_parte_de_vez_nao_e_registrada_e_nada_e_feito(self):
+        self.sinal()
+        with self.assertRaises(ValueError) as e:  # a reanálise precisa do limite analisado no parecer
+            self.liberar(limite=8000, prazo="07 DIAS", temporario="prazo", dados_ate="2026-10-01T08:00:00")
+        self.assertIn("analise o limite pedido", str(e.exception))
+        with self.assertRaises(ValueError):  # e dos dados que a página mostrava
+            self.liberar(limite=8000, prazo="07 DIAS", temporario="prazo", pedido=8000, dados_ate="2026-09-30T08:00:00")
+        self.assertEqual(self.contagens(), (0, 0, 0))
+
+    def test_se_a_liberacao_nao_entra_a_reanalise_fica_e_a_resposta_diz(self):
+        self.sinal()
+        chave, de_verdade = novo_id(), self.gravacoes.inserir
+
+        def recusa(*a, **k):
+            raise ValueError("já há uma gravação em andamento para este cliente")
+
+        self.gravacoes.inserir = recusa  # outra gravação do cliente entrou no mesmo instante
+        try:
+            with self.assertRaises(ValueError) as e:
+                self.misto("prazo", 8000, "07 DIAS", chave=chave)
+        finally:
+            self.gravacoes.inserir = de_verdade
+        self.assertIn("a reanálise foi registrada, mas a liberação temporária não", str(e.exception))
+        self.assertIn("gravação em andamento", str(e.exception))
+        self.assertEqual(self.contagens(), (0, 1, 0))
+        # a decisão registrada fica para gravar pelo botão de sempre
+        g = self.gravacao()
+        self.assertEqual((g["situacao"], g["decisao"]["limite"], g["decisao"]["prazo"]), ("diferente", 8000.0, "28 DIAS"))
+
+
 class UsuariosFalsos:
     def __init__(self, pessoas):
         self.pessoas = pessoas
@@ -564,6 +693,20 @@ class TestRotas(Base):
         self.assertEqual((status, d["liberacoes"]["ativa"]["situacao"]), (200, "voltando"))
         self.assertEqual(self.http("/api/credito/liberacao/resolver", "ana", {"id": id_, "como": "encerrar"})[0], 400)
 
+    def test_apenas_prazo_pela_rota_registra_a_reanalise_junto(self):
+        self.sinal()
+        corpo = {"chave": novo_id(), "cliente": 1, "limite": 8000, "prazo": "07 DIAS", "limite_visto": 5000.0,
+                 "prazo_visto": "28 DIAS", "justificativa": "Limite novo de vez; prazo menor só nesta venda.",
+                 "temporario": "prazo", "pedido": 8000, "dados_ate": "2026-10-01T08:00:00"}
+        self.assertEqual(self.http("/api/credito/liberacao", "bia", corpo)[0], 403)  # não pode gravar: nada é registrado
+        self.assertEqual(self.contar("credito_reanalises"), 0)
+        status, d = self.http("/api/credito/liberacao", "ana", corpo)
+        self.assertEqual((status, d["ok"], d["liberacoes"]["ativa"]["prazo_temporario"], d["liberacoes"]["ativa"]["limite_temporario"]),
+                         (200, True, "07 DIAS", None))
+        self.assertEqual((d["reanalise"], d["reanalises"][0]["limite_liberado"], d["reanalises"][0]["prazo_liberado"]),
+                         (d["reanalises"][0]["id"], 8000.0, "28 DIAS"))
+        self.assertEqual(self.http("/api/credito/liberacao", "ana", {**corpo, "chave": novo_id(), "temporario": "nenhum"})[0], 400)
+
     def test_liberacao_de_cliente_fora_do_acesso_nao_existe_para_a_pessoa(self):
         dele = self.em_vigor(limite=6000)  # o cliente 1 é do vendedor do acesso do Edu
         outra = self.em_vigor(limite=3000, cliente=2, visto=(2000.0, "A VISTA"))  # o cliente 2, não
@@ -622,6 +765,20 @@ class TestComOColetorDeVerdade(Base):
         self.assertEqual((linha["situacao"], linha["desfecho"]), ("encerrada", "o limite voltou ao normal; o prazo voltou ao normal"))
         self.assertFalse(self.volta_do_laco())
         self.assertEqual(len([1 for sql, _ in self.erp.executados if sql is fb_gravacao.GRAVAR]), 2)  # a ida e a volta
+
+    def test_apenas_prazo_o_limite_fica_e_o_prazo_volta_no_cadastro_do_erp(self):
+        self.volta_do_laco()
+        dados_ate = self.reanalises.listar(1, self.ana)["dados_ate"]
+        r = self.liberar(limite=8000, prazo="07 DIAS", temporario="prazo", pedido=8000, dados_ate=dados_ate)
+        self.assertTrue(self.volta_do_laco())
+        self.assertEqual(self.erp.clientes[1], [8000.0, 2])  # uma gravação só: o limite de vez e o prazo temporário
+        self.volta_do_laco()
+        self.chegou_a_hora(r["id"])
+        self.assertTrue(self.volta_do_laco())
+        self.assertEqual(self.erp.clientes[1], [8000.0, 7])  # o prazo voltou; o limite ficou
+        self.volta_do_laco()
+        self.assertEqual((self.lib(r["id"])["situacao"], self.gravacao()["situacao"]), ("encerrada", "igual"))
+        self.assertEqual(len([1 for sql, _ in self.erp.executados if sql is fb_gravacao.GRAVAR]), 2)
 
     def test_limite_mudado_no_erp_durante_a_liberacao_nao_e_desfeito(self):
         self.volta_do_laco()

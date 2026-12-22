@@ -4,13 +4,21 @@ Para que serve: às vezes o crédito libera um limite maior ou um prazo diferent
 volta ao que era. Antes isso era feito à mão no ERP, duas vezes. Agora quem pode gravar no ERP registra a liberação
 temporária no painel: ele grava o valor temporário no cadastro e, um dia útil depois, devolve o valor de antes sozinho.
 
-Onde se pede: no formulário de registro da reanálise (depois do parecer), o botão "Liberar temporariamente", ao lado
-de "Registrar reanálise e gravar no ERP". Ele usa o limite, o prazo e a justificativa do próprio formulário.
+Onde se pede: no formulário de registro da reanálise (depois do parecer), junto de "Registrar reanálise e gravar no
+ERP", três botões: "Liberar apenas limite temporariamente", "Liberar apenas prazo temporariamente" e "Liberar limite e
+prazo temporariamente". Eles usam o limite, o prazo e a justificativa do próprio formulário (de 10 a 2.000 letras:
+para qual venda, quem pediu).
 
-O que é liberado: o que estiver diferente do cadastro do ERP: só o limite, só o prazo ou os dois. O que estiver igual
-ao cadastro não é mexido, nem na ida nem na volta. É preciso escrever a justificativa (de 10 a 2.000 letras: para qual
-venda, quem pediu). Não fica registrada como reanálise: não muda a decisão mais recente do cliente nem conta no prazo
-mínimo entre reanálises (e esse prazo não impede a liberação temporária).
+O que é temporário e o que fica de vez: em "limite e prazo", o que estiver diferente do cadastro vai para o ERP e volta
+um dia útil depois. Em "apenas limite", só o limite é temporário; o prazo do formulário, se for diferente do cadastro,
+fica de vez. Em "apenas prazo", só o prazo é temporário; o limite do formulário, se for diferente do cadastro, fica de
+vez. Exemplo: cadastro com R$ 5.000 e 28 DIAS, formulário com R$ 8.000 e 07 DIAS, botão "apenas prazo": o ERP fica com
+R$ 8.000 e 07 DIAS agora; um dia útil depois, o prazo volta para 28 DIAS e o limite continua R$ 8.000. O que estiver
+igual ao cadastro não é mexido. Tudo vai ao ERP numa gravação só.
+
+O que é reanálise: a parte que fica de vez é registrada como reanálise, igual às outras (com o parecer e os números do
+dia; conta no prazo mínimo entre reanálises, que impede o aumento de limite de vez dentro dele). A parte temporária
+não é reanálise: não muda a decisão mais recente do cliente nem conta nesse prazo, e ele não a impede.
 
 Quem pode: as mesmas pessoas que podem gravar no ERP (Reavaliação de Crédito › Configurar, "Quem pode gravar no ERP").
 Quem só tem a página vê as liberações do cliente, sem poder criar.
@@ -198,10 +206,14 @@ class LiberacoesTemporarias:
 
     # --- liberar -----------------------------------------------------------------------------------------------------
     def liberar(self, usuario: dict, dados: dict) -> dict:
-        """Registra a liberação e pede a gravação do temporário no ERP: {chave, cliente, limite (R$), prazo (o nome),
-        justificativa, limite_visto, prazo_visto (o cadastro que a página mostrava)}. O limite e o prazo são os do
-        formulário: é liberado o que estiver diferente do cadastro (vazio ou igual = não mexe). Sem a permissão ->
-        PermissionError; o resto -> ValueError. Devolve o id e a lista nova do cliente."""
+        """Registra a liberação e pede a gravação no ERP: {chave, cliente, limite (R$), prazo (o nome), justificativa,
+        limite_visto, prazo_visto (o cadastro que a página mostrava), temporario ("limite", "prazo" ou "os_dois", que é
+        o padrão)}. O limite e o prazo são os do formulário; o que for igual ao cadastro (ou vier vazio) não é mexido.
+        Com "os_dois", o que estiver diferente é temporário. Com "limite" ou "prazo", só esse campo é temporário, e o
+        outro, se estiver diferente, fica de vez: é registrado como reanálise (Reanalises.registrar, com pedido,
+        dados_ate e passar_bloqueio, também de `dados`) e vai ao ERP na mesma gravação. Sem a permissão ->
+        PermissionError; o resto -> ValueError. Devolve o id, a reanálise registrada junto (ou None) e a lista nova do
+        cliente."""
         if not self.ativo:
             raise ValueError(AVISO_PC)
         if not self.gravacoes.pode(usuario):
@@ -245,48 +257,86 @@ class LiberacoesTemporarias:
         if not erp["id_prazo"]:
             raise ValueError("este cliente está sem prazo no cadastro do ERP: defina o prazo dele por uma reanálise antes de "
                              "fazer uma liberação temporária")
-        # o limite e o prazo do formulário: o que for igual ao cadastro (ou vier vazio) não é liberado
-        novo = {"limite": erp["limite"], "id_prazo": erp["id_prazo"], "prazo": erp["prazo"]}
-        limite_normal = limite_temp = id_prazo_normal = prazo_normal = id_prazo_temp = prazo_temp = None
+        temporario = dados.get("temporario") or "os_dois"
+        if temporario not in ("limite", "prazo", "os_dois"):
+            raise ValueError("escolha o que fica temporário: só o limite, só o prazo ou os dois")
+        # o limite e o prazo do formulário: o que for igual ao cadastro (ou vier vazio) não muda nada
+        novo = {"limite": erp["limite"], "id_prazo": erp["id_prazo"], "prazo": erp["prazo"]}  # o que vai para o ERP agora
+        limite_form = numero_form = prazo_form = None
         if dados.get("limite") not in (None, ""):
-            valor = _reais(dados.get("limite"), "digite o limite temporário em reais", zero=True)
+            valor = _reais(dados.get("limite"), "digite o limite em reais", zero=True)
             if abs(valor - erp["limite"]) >= TOLERANCIA:
-                limite_normal, limite_temp, novo["limite"] = round(erp["limite"], 2), valor, valor
+                limite_form = novo["limite"] = valor
         if dados.get("prazo") not in (None, ""):
             prazo = dados.get("prazo")
             if not isinstance(prazo, str) or prazo not in lista["prazos"]:
-                raise ValueError("escolha o prazo temporário na lista (os prazos do ERP)")
+                raise ValueError("escolha o prazo na lista (os prazos do ERP)")
             if nome_prazo(prazo) != nome_prazo(erp["prazo"]):
                 numero, falta = self.credito.prazo_pelo_nome(prazo)
                 if numero is None:
                     raise ValueError(f"Não deu para liberar esse prazo: {falta}.")
                 if numero != erp["id_prazo"]:
-                    id_prazo_normal, prazo_normal = erp["id_prazo"], nome_prazo(erp["prazo"])
-                    id_prazo_temp, prazo_temp = numero, nome_prazo(prazo)
+                    numero_form, prazo_form = numero, prazo
                     novo["id_prazo"], novo["prazo"] = numero, prazo
-        if limite_temp is None and id_prazo_temp is None:
+        if temporario == "limite" and limite_form is None:
+            raise ValueError("o limite é o mesmo que já está no cadastro do ERP: não há limite para liberar temporariamente")
+        if temporario == "prazo" and numero_form is None:
+            raise ValueError("o prazo é o mesmo que já está no cadastro do ERP: não há prazo para liberar temporariamente")
+        if limite_form is None and numero_form is None:
             raise ValueError("o limite e o prazo são os mesmos que já estão no cadastro do ERP: mude o que vai ser liberado "
                              "temporariamente")
+        # o que é temporário (volta ao cadastro de agora) e o que fica de vez
+        limite_normal = limite_temp = id_prazo_normal = prazo_normal = id_prazo_temp = prazo_temp = None
+        if limite_form is not None and temporario != "prazo":
+            limite_normal, limite_temp = round(erp["limite"], 2), limite_form
+        if numero_form is not None and temporario != "limite":
+            id_prazo_normal, prazo_normal = erp["id_prazo"], nome_prazo(erp["prazo"])
+            id_prazo_temp, prazo_temp = numero_form, nome_prazo(prazo_form)
+        limite_de_vez = limite_form if limite_temp is None else None
+        prazo_de_vez = prazo_form if id_prazo_temp is None else None
         regiao = self._regiao(cliente)
         agora = self._agora()
         volta = volta_em(agora, calendario(self.configuracao), regiao)  # antes da transação: lê as regras
         nome = lista["cadastro"]["nome"]
-        with self.banco.conexao() as con:
-            con.execute("SELECT pg_advisory_xact_lock(%s::int, %s::int)", [TRAVA, cliente])
-            if con.execute("SELECT 1 FROM credito_liberacoes WHERE id_cliente = %s AND situacao = ANY(%s)",
-                           [cliente, list(ABERTAS)]).fetchone():
-                raise ValueError("este cliente já está com uma liberação temporária em aberto")
-            id_ = con.execute(
-                "INSERT INTO credito_liberacoes (chave, id_cliente, cliente, regiao, limite_normal, limite_temporario, "
-                "id_prazo_normal, prazo_normal, id_prazo_temporario, prazo_temporario, justificativa, feita_em, feita_por, "
-                "feita_por_nome, volta_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                "(SELECT id FROM usuarios WHERE id = %s), %s, %s) RETURNING id",
-                [chave, cliente, nome, regiao, limite_normal, limite_temp, id_prazo_normal, prazo_normal, id_prazo_temp,
-                 prazo_temp, justificativa, agora, usuario["id"], usuario["nome"], volta]).fetchone()[0]
-            self.gravacoes.inserir(con, cliente, nome, "liberacao", id_, erp, novo, usuario["id"], usuario["nome"])
-        log.info("%s fez a liberação temporária %s: cliente %s, limite %s -> %s, prazo %s -> %s, volta em %s",
-                 usuario["login"], id_, cliente, limite_normal, limite_temp, prazo_normal, prazo_temp, hora(volta))
-        return {"id": id_, "ja_existia": False, **reanalises.listar(cliente, usuario)}
+        id_reanalise = None
+        if limite_de_vez is not None or prazo_de_vez is not None:
+            # A parte que fica de vez é uma reanálise como as outras (o parecer, o prazo mínimo entre reanálises): é
+            # registrada antes de a gravação ser pedida, com o limite e o prazo que valem depois da volta. O mesmo
+            # envio de novo não registra outra (a chave é a mesma).
+            if prazo_de_vez is None and erp["prazo"] not in lista["prazos"]:
+                raise ValueError("o prazo de hoje do cliente não está mais na lista de prazos do ERP: registre a reanálise "
+                                 "com um prazo da lista antes de liberar o prazo temporariamente")
+            id_reanalise = reanalises.registrar(usuario, {
+                "chave": chave, "cliente": cliente, "pedido": dados.get("pedido"),
+                "liberado": limite_de_vez if limite_de_vez is not None else erp["limite"],
+                "prazo": prazo_de_vez if prazo_de_vez is not None else erp["prazo"],
+                "justificativa": justificativa, "dados_ate": dados.get("dados_ate"),
+                "passar_bloqueio": dados.get("passar_bloqueio")})["id"]
+        try:
+            with self.banco.conexao() as con:
+                con.execute("SELECT pg_advisory_xact_lock(%s::int, %s::int)", [TRAVA, cliente])
+                if con.execute("SELECT 1 FROM credito_liberacoes WHERE id_cliente = %s AND situacao = ANY(%s)",
+                               [cliente, list(ABERTAS)]).fetchone():
+                    raise ValueError("este cliente já está com uma liberação temporária em aberto")
+                id_ = con.execute(
+                    "INSERT INTO credito_liberacoes (chave, id_cliente, cliente, regiao, limite_normal, limite_temporario, "
+                    "id_prazo_normal, prazo_normal, id_prazo_temporario, prazo_temporario, justificativa, feita_em, "
+                    "feita_por, feita_por_nome, volta_em) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                    "(SELECT id FROM usuarios WHERE id = %s), %s, %s) RETURNING id",
+                    [chave, cliente, nome, regiao, limite_normal, limite_temp, id_prazo_normal, prazo_normal, id_prazo_temp,
+                     prazo_temp, justificativa, agora, usuario["id"], usuario["nome"], volta]).fetchone()[0]
+                # uma gravação só leva o temporário e o que fica de vez
+                self.gravacoes.inserir(con, cliente, nome, "liberacao", id_, erp, novo, usuario["id"], usuario["nome"])
+        except ValueError as e:
+            if id_reanalise is None:
+                raise
+            raise ValueError(f"a reanálise foi registrada, mas a liberação temporária não: {e}. Para pôr a reanálise no "
+                             "ERP, use “Gravar no ERP”, em “Reanálises deste cliente”") from None
+        log.info("%s fez a liberação temporária %s: cliente %s, limite %s -> %s, prazo %s -> %s, volta em %s%s",
+                 usuario["login"], id_, cliente, limite_normal, limite_temp, prazo_normal, prazo_temp, hora(volta),
+                 "" if id_reanalise is None else f"; de vez, pela reanálise {id_reanalise}: "
+                 f"{'limite ' + format(limite_de_vez, '.2f') if limite_de_vez is not None else 'prazo ' + str(prazo_de_vez)}")
+        return {"id": id_, "ja_existia": False, "reanalise": id_reanalise, **reanalises.listar(cliente, usuario)}
 
     # --- voltar antes da hora, e o que precisa de alguém -----------------------------------------------------------------
     def _uma(self, con, id_, permitidos) -> dict:

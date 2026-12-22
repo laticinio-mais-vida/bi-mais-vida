@@ -1112,8 +1112,9 @@ depois (veja o README, "Liberação temporária").
 - **Migração 055:** cria a tabela `credito_liberacoes` e passa a aceitar, em `credito_gravacoes`, as origens
   `liberacao` e `volta` (troca a regra `credito_gravacoes_origem_check`). Nenhuma linha que já existe muda.
 - **Ordem:** só o site. O coletor não muda: a ida e a volta são as mesmas ordens de limite e prazo que ele já atende.
-- **Depois de publicar:** nada a configurar. Quem já está marcado em "Quem pode gravar no ERP" vê o botão **Liberar
-  temporariamente** no formulário de registro da reanálise, ao lado de "Registrar reanálise e gravar no ERP". As voltas saem no sinal do coletor (a cada 20 segundos); com o site
+- **Depois de publicar:** nada a configurar. Quem já está marcado em "Quem pode gravar no ERP" vê os três botões de
+  **liberar temporariamente** (apenas limite, apenas prazo, limite e prazo) no formulário de registro da reanálise,
+  junto de "Registrar reanálise e gravar no ERP". As voltas saem no sinal do coletor (a cada 20 segundos); com o site
   reiniciado, a primeira sai em até 20 segundos depois de o coletor dar sinal de novo.
 - **Para voltar atrás:** antes de voltar ao código anterior, confira que não há liberação em aberto (`SELECT id,
   id_cliente, situacao, volta_em FROM credito_liberacoes WHERE situacao IN ('gravando', 'em_vigor', 'voltando',

@@ -1607,6 +1607,8 @@ table.dados.cr-titulos tr.cr-parcela.fim td { border-bottom: 1px solid var(--lin
 .cr-registro-form textarea:focus { outline: none; border-color: var(--acento); box-shadow: 0 0 0 4px var(--acento-suave); }
 .cr-registro-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cr-registro-aviso { flex: 1 1 100%; color: var(--tinta-3); font-size: 12.5px; }
+/* os três botões de liberar temporariamente, numa linha própria embaixo dos de registrar */
+.cr-registro-temp { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px; }
 .cr-registro-resumo { margin: 0; color: var(--tinta-2); font-size: 13px; }
 .cr-registro-resumo b { color: var(--tinta); font-variant-numeric: tabular-nums; }
 .cr-registro-resumo small { display: block; margin-top: 3px; color: var(--tinta-3); font-size: 12px; }
