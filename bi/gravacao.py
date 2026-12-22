@@ -4,12 +4,14 @@ Para que serve: antes, a pessoa registrava a decisão de crédito no painel e de
 Agora, quem tem a permissão manda gravar pelo painel. É a única coisa que o painel muda no ERP: o limite de crédito e o
 prazo do cadastro de um cliente.
 
-Os dois botões: no formulário da reanálise, ao lado de "Registrar reanálise", há "Registrar reanálise e gravar no ERP",
-que registra e já pede a gravação do que foi liberado. Se a gravação não puder ser pedida (coletor sem sinal, prazo
-sem número no ERP, o cadastro mudou enquanto a pessoa conferia), a reanálise fica registrada do mesmo jeito e a página
-diz o motivo. Na parte "Reanálises deste cliente", o botão "Gravar no ERP" grava a decisão mais recente quando ela
-ainda não está no cadastro: serve para a capa de análise, para a reanálise registrada sem gravar (ou por quem não pode
-gravar) e para pedir de novo depois de uma gravação que não deu.
+Os botões: no formulário da reanálise, quem pode gravar tem "Registrar reanálise e gravar no ERP", que registra e já
+pede a gravação do que foi liberado; para essas pessoas não há botão que só registra. Quem não pode gravar tem só o
+"Registrar reanálise". Com o coletor sem sinal ou a gravação desligada nele, o botão de registrar e gravar fica
+desligado, com o motivo embaixo. Se a gravação não puder ser pedida depois do clique (prazo sem número no ERP, o
+cadastro mudou enquanto a pessoa conferia), a reanálise fica registrada do mesmo jeito e a página diz o motivo. Na
+parte "Reanálises deste cliente", o botão "Gravar no ERP" grava a decisão mais recente quando ela ainda não está no
+cadastro: serve para a capa de análise, para a reanálise registrada por quem não pode gravar e para pedir de novo
+depois de uma gravação que não deu.
 
 Quem pode: as pessoas que o administrador marcar em Configurar (regras do crédito, "Quem pode gravar no ERP"), entre
 as que têm a página Reavaliação de Crédito. Ninguém vem marcado, nem o administrador (ele pode marcar a si mesmo). Quem

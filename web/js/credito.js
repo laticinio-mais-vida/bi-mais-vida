@@ -1114,7 +1114,8 @@ function ligarAnalise() {
   resultado.addEventListener("submit", (e) => {
     if (e.target.id !== "cr-registro-form") return;
     e.preventDefault();
-    // qual dos botões: só registrar, registrar e gravar no ERP, ou um dos três de liberar temporariamente
+    // qual dos botões: registrar e gravar no ERP (só registrar, para quem não pode gravar), ou um dos três de liberar
+    // temporariamente
     const acao = e.submitter?.value;
     if (TEMPORARIA[acao]) liberarTemporaria(e.target, TEMPORARIA[acao]);
     else registrar(e.target, acao === "gravar");
@@ -1738,7 +1739,7 @@ function desenharRegistro() {
     <form class="cr-registro-form" id="cr-registro-form" novalidate>
       <div class="cr-registro-cab"><h4>${icone("caderneta")}Registrar reanálise</h4>
         <p>Grava a decisão com os números do cliente de agora (dados até ${fmt.dataHora(r.dados_ate)}). ${r.gravacao?.pode
-          ? "“Registrar reanálise e gravar no ERP” também põe o limite e o prazo liberados no cadastro do ERP; “Registrar reanálise” só registra, e dá para gravar depois, em “Reanálises deste cliente”."
+          ? "“Registrar reanálise e gravar no ERP” registra a decisão e já põe o limite e o prazo liberados no cadastro do ERP."
           : "O painel não muda o ERP: depois de registrar, mude o limite e o prazo lá."}${r.liberacoes?.pode
           ? ` Os três botões de <b>liberar temporariamente</b> são para uma venda só: o que for temporário vai para o ERP agora e volta sozinho ao de hoje no dia útil seguinte (${soODia(r.liberacoes.volta_prevista)}), na mesma hora. Em “apenas limite” e “apenas prazo”, o outro campo, se estiver diferente do cadastro, fica de vez e é registrado como reanálise.`
           : ""}</p></div>
@@ -1754,14 +1755,16 @@ function desenharRegistro() {
       <p class="cr-registro-resumo" id="cr-registro-resumo" aria-live="polite"></p>
       <div id="cr-registro-bloqueio" aria-live="polite"></div>
       <div class="cr-registro-botoes">
-        ${r.gravacao?.pode ? `<button class="btn primario" type="submit" name="acao" value="gravar"${r.gravacao.indisponivel ? ' data-indisponivel="1"' : ""}>${icone("disco")}Registrar reanálise e gravar no ERP</button>` : ""}
-        <button class="btn${r.gravacao?.pode ? "" : " primario"}" type="submit" name="acao" value="registrar">${icone("certo")}Registrar reanálise</button>
-        ${r.gravacao?.pode && r.gravacao.indisponivel ? `<small class="cr-registro-aviso">Não dá para gravar no ERP agora: ${esc(r.gravacao.indisponivel)}. Dá para registrar e gravar depois, em “Reanálises deste cliente”.</small>` : ""}
+        ${r.gravacao?.pode
+          // quem pode gravar no ERP registra e grava num botão só (não há o que só registra); quem não pode, só registra
+          ? `<button class="btn primario" type="submit" name="acao" value="gravar"${r.gravacao.indisponivel ? ' data-indisponivel="1"' : ""}>${icone("disco")}Registrar reanálise e gravar no ERP</button>`
+          : `<button class="btn primario" type="submit" name="acao" value="registrar">${icone("certo")}Registrar reanálise</button>`}
+        ${r.gravacao?.pode && r.gravacao.indisponivel ? `<small class="cr-registro-aviso">Não dá para gravar no ERP agora: ${esc(r.gravacao.indisponivel)}.</small>` : ""}
         ${r.liberacoes?.pode ? `
         <div class="cr-registro-temp" role="group" aria-label="Liberar temporariamente, só para uma venda">
-          <button class="btn" type="submit" name="acao" value="temp_limite" title="Só o limite é temporário e volta ao de hoje um dia útil depois; o prazo do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas limite temporariamente</button>
-          <button class="btn" type="submit" name="acao" value="temp_prazo" title="Só o prazo é temporário e volta ao de hoje um dia útil depois; o limite do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas prazo temporariamente</button>
-          <button class="btn" type="submit" name="acao" value="temp_ambos" title="O limite e o prazo do formulário são temporários: os dois voltam ao de hoje um dia útil depois">${icone("ampulheta")}Liberar limite e prazo temporariamente</button>
+          <button class="btn primario" type="submit" name="acao" value="temp_limite" title="Só o limite é temporário e volta ao de hoje um dia útil depois; o prazo do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas limite temporariamente</button>
+          <button class="btn primario" type="submit" name="acao" value="temp_prazo" title="Só o prazo é temporário e volta ao de hoje um dia útil depois; o limite do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas prazo temporariamente</button>
+          <button class="btn primario" type="submit" name="acao" value="temp_ambos" title="O limite e o prazo do formulário são temporários: os dois voltam ao de hoje um dia útil depois">${icone("ampulheta")}Liberar limite e prazo temporariamente</button>
         </div>
         <small class="cr-registro-aviso" id="cr-temp-aviso" hidden></small>` : ""}
       </div>
@@ -1961,13 +1964,14 @@ function comoCalcula(d, i) {
           <li><b>Reanálise</b> (com um cliente escolhido, depois do parecer): quem tem a página registra o limite e o
             prazo liberados e a justificativa, e o painel guarda junto os números do cliente naquele momento (compras,
             pontualidade, o que está em aberto, os 12 meses da regra, o mês a mês, o bloqueio no ERP e o parecer), para
-            comparar decisões depois e para o Assistente. O registro não muda o ERP e fica só no site. Não dá para editar: quem registrou ou
+            comparar decisões depois e para o Assistente. O registro fica só no site; quem pode gravar no ERP registra e
+            grava no mesmo botão, e os outros registram e mudam o limite e o prazo no ERP. Não dá para editar: quem registrou ou
             um administrador exclui e registra de novo.</li>
           <li><b>Gravar no ERP:</b> quem o administrador marcou em Configurar vê, ao registrar, o botão “Registrar
             reanálise e gravar no ERP”, que registra e já manda o limite e o prazo liberados para o cadastro do ERP. Em
             “Reanálises deste cliente”, a página compara a decisão mais recente (a reanálise ou a capa de análise) com o
             cadastro do ERP e, quando são diferentes, mostra o botão “Gravar no ERP” (para a capa, para o que foi
-            registrado sem gravar e para pedir de novo). Nos dois, o painel manda o limite e o prazo ao coletor, que relê
+            registrado por quem não pode gravar e para pedir de novo). Nos dois, o painel manda o limite e o prazo ao coletor, que relê
             o cadastro, só grava se ele ainda está como a página mostrava e confirma em até 20 segundos. Se alguém mudou o cadastro no
             ERP nesse meio tempo, nada é gravado e a página mostra como ele está. O painel muda só o limite e o prazo;
             bloqueio, vendedor e o resto do cadastro continuam sendo mudados no ERP. Fica registrado quem pediu cada

@@ -1773,15 +1773,15 @@ no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gra
 - **Quem pode:** em **Configurar** (na página de crédito), o administrador marca as pessoas em "Quem pode gravar no
   ERP", entre as que têm a página Reavaliação de Crédito. Ninguém vem marcado, nem ele. Não há teto de valor nem de
   quantidade.
-- **Ao registrar:** no formulário da reanálise, ao lado de **Registrar reanálise**, quem pode vê **Registrar reanálise
-  e gravar no ERP**. A página mostra como o cadastro está e como vai ficar, pede confirmação, registra e já pede a
-  gravação. Se o cadastro já está com o que foi liberado, só registra e avisa que não havia o que gravar. Se a gravação
-  não puder ser pedida (a página mostrava outro cadastro, o prazo não tem número no ERP), a reanálise fica registrada
-  e a página diz o motivo. Com o coletor sem sinal ou a gravação desligada nele, o botão fica desligado, com o motivo
-  embaixo, e o **Registrar reanálise** continua valendo.
+- **Ao registrar:** no formulário da reanálise, quem pode gravar tem **Registrar reanálise e gravar no ERP** (e não tem
+  botão que só registra); quem não pode gravar tem só o **Registrar reanálise**. A página mostra como o cadastro está
+  e como vai ficar, pede confirmação, registra e já pede a gravação. Se o cadastro já está com o que foi liberado, só
+  registra e avisa que não havia o que gravar. Se a gravação não puder ser pedida (a página mostrava outro cadastro, o
+  prazo não tem número no ERP), a reanálise fica registrada e a página diz o motivo. Com o coletor sem sinal ou a
+  gravação desligada nele, o botão fica desligado, com o motivo embaixo, até o coletor voltar.
 - **Depois:** no cartão **Reanálises deste cliente**, quando o cadastro do ERP está diferente da decisão mais recente,
-  quem pode vê o botão **Gravar no ERP**: é por ele que se grava a capa de análise, o que foi registrado sem gravar (ou
-  por quem não pode gravar) e o pedido que não deu. Quem não pode vê só a situação.
+  quem pode vê o botão **Gravar no ERP**: é por ele que se grava a capa de análise, o que foi registrado por quem não
+  pode gravar e o pedido que não deu. Quem não pode vê só a situação.
 - **O caminho:** o site guarda o pedido e o entrega ao coletor na resposta do sinal dele (até 20 segundos). O coletor
   relê o cadastro, só grava se ele ainda está como a página mostrava, relê depois de gravar e devolve o resultado. A
   página acompanha sozinha e avisa: gravado, já estava com esses valores, ou por que não gravou.
