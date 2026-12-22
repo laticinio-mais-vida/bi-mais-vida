@@ -1757,14 +1757,15 @@ function desenharRegistro() {
       <div class="cr-registro-botoes">
         ${r.gravacao?.pode
           // quem pode gravar no ERP registra e grava num botão só (não há o que só registra); quem não pode, só registra
-          ? `<button class="btn primario" type="submit" name="acao" value="gravar"${r.gravacao.indisponivel ? ' data-indisponivel="1"' : ""}>${icone("disco")}Registrar reanálise e gravar no ERP</button>`
-          : `<button class="btn primario" type="submit" name="acao" value="registrar">${icone("certo")}Registrar reanálise</button>`}
+          // (todos os botões do formulário na cor neutra, a pedido: nenhum em laranja)
+          ? `<button class="btn" type="submit" name="acao" value="gravar"${r.gravacao.indisponivel ? ' data-indisponivel="1"' : ""}>${icone("disco")}Registrar reanálise e gravar no ERP</button>`
+          : `<button class="btn" type="submit" name="acao" value="registrar">${icone("certo")}Registrar reanálise</button>`}
         ${r.gravacao?.pode && r.gravacao.indisponivel ? `<small class="cr-registro-aviso">Não dá para gravar no ERP agora: ${esc(r.gravacao.indisponivel)}.</small>` : ""}
         ${r.liberacoes?.pode ? `
         <div class="cr-registro-temp" role="group" aria-label="Liberar temporariamente, só para uma venda">
-          <button class="btn primario" type="submit" name="acao" value="temp_limite" title="Só o limite é temporário e volta ao de hoje um dia útil depois; o prazo do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas limite temporariamente</button>
-          <button class="btn primario" type="submit" name="acao" value="temp_prazo" title="Só o prazo é temporário e volta ao de hoje um dia útil depois; o limite do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas prazo temporariamente</button>
-          <button class="btn primario" type="submit" name="acao" value="temp_ambos" title="O limite e o prazo do formulário são temporários: os dois voltam ao de hoje um dia útil depois">${icone("ampulheta")}Liberar limite e prazo temporariamente</button>
+          <button class="btn" type="submit" name="acao" value="temp_limite" title="Só o limite é temporário e volta ao de hoje um dia útil depois; o prazo do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas limite temporariamente</button>
+          <button class="btn" type="submit" name="acao" value="temp_prazo" title="Só o prazo é temporário e volta ao de hoje um dia útil depois; o limite do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas prazo temporariamente</button>
+          <button class="btn" type="submit" name="acao" value="temp_ambos" title="O limite e o prazo do formulário são temporários: os dois voltam ao de hoje um dia útil depois">${icone("ampulheta")}Liberar limite e prazo temporariamente</button>
         </div>
         <small class="cr-registro-aviso" id="cr-temp-aviso" hidden></small>` : ""}
       </div>
