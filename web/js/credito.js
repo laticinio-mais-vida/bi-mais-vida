@@ -1507,8 +1507,8 @@ function desenharHistorico() {
 }
 
 // ---------- liberação temporária de limite e prazo (bi/liberacao.py) ----------
-// Só para uma venda: quem pode gravar no ERP libera o limite, o prazo ou os dois, e o painel devolve o valor de antes um
-// dia útil depois. O pedido são os três botões de liberar temporariamente do formulário de registro da reanálise (apenas
+// Só para uma venda: quem pode gravar no ERP libera o limite, o prazo ou os dois, e o painel devolve o valor de antes
+// dois dias úteis depois. O pedido são os três botões de liberar temporariamente do formulário de registro da reanálise (apenas
 // limite, apenas prazo, limite e prazo), junto de "Registrar reanálise e gravar no ERP"; em "apenas limite" e "apenas
 // prazo", o outro campo, se mudar, fica de vez. A que está em aberto e as anteriores aparecem em "Reanálises deste cliente".
 // As regras (quem pode, quando volta, o que a volta desfaz) são do servidor: aqui só se mostra e pede.
@@ -1533,7 +1533,7 @@ function soODia(iso) {
   return `${DIAS_SEMANA[new Date(a, m - 1, d).getDay()]}, ${fmt.data(iso.slice(0, 10))}`;
 }
 
-// A volta de uma liberação feita agora: o dia que o servidor calculou (o próximo dia útil do estado do cliente), na hora
+// A volta de uma liberação feita agora: o dia que o servidor calculou (dois dias úteis depois, pelo estado do cliente), na hora
 // deste instante. O servidor refaz a conta ao receber o pedido.
 function voltaSeLiberarAgora(l) {
   const agora = new Date(), dois = (n) => String(n).padStart(2, "0");
@@ -1741,7 +1741,7 @@ function desenharRegistro() {
         <p>Grava a decisão com os números do cliente de agora (dados até ${fmt.dataHora(r.dados_ate)}). ${r.gravacao?.pode
           ? "“Registrar reanálise e gravar no ERP” registra a decisão e já põe o limite e o prazo liberados no cadastro do ERP."
           : "O painel não muda o ERP: depois de registrar, mude o limite e o prazo lá."}${r.liberacoes?.pode
-          ? ` Os três botões de <b>liberar temporariamente</b> são para uma venda só: o que for temporário vai para o ERP agora e volta sozinho ao de hoje no dia útil seguinte (${soODia(r.liberacoes.volta_prevista)}), na mesma hora. Em “apenas limite” e “apenas prazo”, o outro campo, se estiver diferente do cadastro, fica de vez e é registrado como reanálise.`
+          ? ` Os três botões de <b>liberar temporariamente</b> são para uma venda só: o que for temporário vai para o ERP agora e volta sozinho ao de hoje dois dias úteis depois (${soODia(r.liberacoes.volta_prevista)}), na mesma hora. Em “apenas limite” e “apenas prazo”, o outro campo, se estiver diferente do cadastro, fica de vez e é registrado como reanálise.`
           : ""}</p></div>
       <div class="cr-registro-campos">
         <label class="campo-form"><span>Limite liberado (R$)</span>
@@ -1763,9 +1763,9 @@ function desenharRegistro() {
         ${r.gravacao?.pode && r.gravacao.indisponivel ? `<small class="cr-registro-aviso">Não dá para gravar no ERP agora: ${esc(r.gravacao.indisponivel)}.</small>` : ""}
         ${r.liberacoes?.pode ? `
         <div class="cr-registro-temp" role="group" aria-label="Liberar temporariamente, só para uma venda">
-          <button class="btn" type="submit" name="acao" value="temp_limite" title="Só o limite é temporário e volta ao de hoje um dia útil depois; o prazo do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas limite temporariamente</button>
-          <button class="btn" type="submit" name="acao" value="temp_prazo" title="Só o prazo é temporário e volta ao de hoje um dia útil depois; o limite do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas prazo temporariamente</button>
-          <button class="btn" type="submit" name="acao" value="temp_ambos" title="O limite e o prazo do formulário são temporários: os dois voltam ao de hoje um dia útil depois">${icone("ampulheta")}Liberar limite e prazo temporariamente</button>
+          <button class="btn" type="submit" name="acao" value="temp_limite" title="Só o limite é temporário e volta ao de hoje dois dias úteis depois; o prazo do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas limite temporariamente</button>
+          <button class="btn" type="submit" name="acao" value="temp_prazo" title="Só o prazo é temporário e volta ao de hoje dois dias úteis depois; o limite do formulário, se for diferente do cadastro, fica de vez">${icone("ampulheta")}Liberar apenas prazo temporariamente</button>
+          <button class="btn" type="submit" name="acao" value="temp_ambos" title="O limite e o prazo do formulário são temporários: os dois voltam ao de hoje dois dias úteis depois">${icone("ampulheta")}Liberar limite e prazo temporariamente</button>
         </div>
         <small class="cr-registro-aviso" id="cr-temp-aviso" hidden></small>` : ""}
       </div>
@@ -1983,9 +1983,9 @@ function comoCalcula(d, i) {
             <b>apenas limite</b>, <b>apenas prazo</b> ou <b>limite e prazo</b>. Em “apenas limite” e “apenas prazo”, o
             outro campo, se estiver diferente do cadastro, fica de vez e é registrado como reanálise (com 5.000 e 28
             DIAS no cadastro e 8.000 e 07 DIAS no formulário, “apenas prazo” deixa o limite em 8.000 de vez e o prazo
-            em 07 DIAS só até a volta). Tudo vai ao ERP numa gravação só; o painel grava o valor temporário no cadastro do ERP e, <b>um dia útil
-            depois, na mesma hora</b>, devolve sozinho o valor que estava antes (liberada na sexta às 16h, volta na
-            segunda às 16h; feriado e fim de semana não contam, pelo calendário do estado do cliente). A volta só
+            em 07 DIAS só até a volta). Tudo vai ao ERP numa gravação só; o painel grava o valor temporário no cadastro do ERP e, <b>dois dias úteis
+            depois, na mesma hora</b>, devolve sozinho o valor que estava antes (liberada na terça às 10h, volta na
+            quinta às 10h; na sexta às 16h, volta na terça às 16h; feriado e fim de semana não contam, pelo calendário do estado do cliente). A volta só
             desfaz o que ainda está com o valor temporário: se alguém mudou o limite ou o prazo no ERP nesse meio
             tempo, o que a pessoa mudou fica. Dá para voltar antes, no botão “Voltar ao normal agora”. A parte
             temporária não é reanálise e não conta no prazo mínimo entre reanálises. Uma por cliente de cada

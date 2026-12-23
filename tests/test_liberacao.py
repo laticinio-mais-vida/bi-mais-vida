@@ -1,7 +1,7 @@
-"""Liberação temporária de limite e prazo (bi/liberacao.py): quando volta (um dia útil depois, na mesma hora), o que a
-volta desfaz (só o campo que ainda está com o valor temporário), a ida, a volta na hora marcada, o cadastro mudado no ERP
-no meio, o coletor parado, a volta que não dá, voltar antes da hora, a gravação definitiva por cima, as conferências do
-pedido, as rotas e o caminho inteiro com o coletor de verdade e um ERP falso.
+"""Liberação temporária de limite e prazo (bi/liberacao.py): quando volta (dois dias úteis depois, na mesma hora), o
+que a volta desfaz (só o campo que ainda está com o valor temporário), a ida, a volta na hora marcada, o cadastro mudado
+no ERP no meio, o coletor parado, a volta que não dá, voltar antes da hora, a gravação definitiva por cima, as
+conferências do pedido, as rotas e o caminho inteiro com o coletor de verdade e um ERP falso.
 
 Usa o cache sintético de tests/apoio.py (cliente 1, do ES: R$ 5.000 e 28 DIAS, prazo número 7; cliente 2, da BA:
 R$ 2.000 e A VISTA) e o banco de teste (BI_TESTE_POSTGRES). O relógio dos testes começa numa quinta, 01/10/2026 09:00.
@@ -24,8 +24,8 @@ from bi import coletor, fb, fb_gravacao
 from bi.calendario import Calendario
 from bi.conversas import NaoEncontrada, novo_id
 from bi.gravacao import EXPIRA, MUDOU
-from bi.liberacao import (NOVA_TENTATIVA, LiberacoesTemporarias, alvo_da_volta, proximo_dia_util, regiao_do_estado,
-                          volta_em)
+from bi.liberacao import (DIAS_UTEIS, NOVA_TENTATIVA, LiberacoesTemporarias, alvo_da_volta, proximo_dia_util,
+                          regiao_do_estado, volta_em)
 from bi.reanalise import PADRAO_REGRAS
 from tests.apoio import ES
 from tests.test_fb_gravacao import BancoFalso
@@ -40,27 +40,34 @@ class TestDiaUtil(unittest.TestCase):
         feita = dt.datetime(ano, mes, dia, hora, minuto).astimezone()
         return volta_em(feita, cal or Calendario(), regiao).replace(tzinfo=None)
 
-    def test_um_dia_util_depois_na_mesma_hora(self):
-        self.assertEqual(self.quando(2026, 12, 22), dt.datetime(2026, 12, 23, 10, 30))  # terça -> quarta
-        self.assertEqual(self.quando(2026, 12, 18, 16, 0), dt.datetime(2026, 12, 21, 16, 0))  # sexta -> segunda
-        self.assertEqual(self.quando(2026, 12, 19), dt.datetime(2026, 12, 21, 10, 30))  # sábado -> segunda
-        self.assertEqual(self.quando(2026, 12, 20), dt.datetime(2026, 12, 21, 10, 30))  # domingo -> segunda
+    def test_dois_dias_uteis_depois_na_mesma_hora(self):
+        self.assertEqual(DIAS_UTEIS, 2)
+        self.assertEqual(self.quando(2026, 12, 15), dt.datetime(2026, 12, 17, 10, 30))  # terça -> quinta
+        self.assertEqual(self.quando(2026, 12, 17), dt.datetime(2026, 12, 21, 10, 30))  # quinta -> segunda
+        self.assertEqual(self.quando(2026, 12, 18, 16, 0), dt.datetime(2026, 12, 22, 16, 0))  # sexta -> terça
+        self.assertEqual(self.quando(2026, 12, 19), dt.datetime(2026, 12, 22, 10, 30))  # sábado -> terça
+        self.assertEqual(self.quando(2026, 12, 20), dt.datetime(2026, 12, 22, 10, 30))  # domingo -> terça
+        # com outro número de dias (a função aceita), a conta é a mesma
+        sexta = dt.datetime(2026, 12, 18, 16, 0).astimezone()
+        self.assertEqual(volta_em(sexta, Calendario(), "ES", dias=1).replace(tzinfo=None), dt.datetime(2026, 12, 21, 16, 0))
 
     def test_feriado_nao_conta(self):
-        self.assertEqual(self.quando(2026, 12, 24), dt.datetime(2026, 12, 28, 10, 30))  # quinta, véspera do Natal -> segunda
-        self.assertEqual(self.quando(2026, 10, 9), dt.datetime(2026, 10, 13, 10, 30))   # sexta, com a segunda 12/10 feriado
+        self.assertEqual(self.quando(2026, 12, 23), dt.datetime(2026, 12, 28, 10, 30))  # quarta: quinta 24, Natal não, segunda 28
+        self.assertEqual(self.quando(2026, 12, 24), dt.datetime(2026, 12, 29, 10, 30))  # quinta, véspera do Natal -> terça
+        self.assertEqual(self.quando(2026, 10, 9), dt.datetime(2026, 10, 14, 10, 30))   # sexta, com a segunda 12/10 feriado -> quarta
 
     def test_o_calendario_e_o_do_estado_do_cliente(self):
         # 2 de Julho: só a Bahia para
-        self.assertEqual(self.quando(2026, 7, 1, regiao="ES"), dt.datetime(2026, 7, 2, 10, 30))
-        self.assertEqual(self.quando(2026, 7, 1, regiao="BA"), dt.datetime(2026, 7, 3, 10, 30))
+        self.assertEqual(self.quando(2026, 7, 1, regiao="ES"), dt.datetime(2026, 7, 3, 10, 30))  # quarta -> sexta
+        self.assertEqual(self.quando(2026, 7, 1, regiao="BA"), dt.datetime(2026, 7, 6, 10, 30))  # quinta 2 parada: sexta, segunda
         self.assertEqual([regiao_do_estado(uf) for uf in ("BA", " ba ", "ES", "MG", None, "")], ["BA", "BA", "ES", "ES", "ES", "ES"])
 
     def test_dias_sem_expediente_e_sabado_das_configuracoes(self):
         cal = Calendario([{"data": "2026-12-23", "regiao": "TODAS", "peso": 0, "descricao": "recesso"},
                           {"data": "2026-12-24", "regiao": "ES", "peso": 0.5, "descricao": "meio expediente"}],
                          {"ES": 0, "BA": 1})
-        self.assertEqual(self.quando(2026, 12, 22, cal=cal), dt.datetime(2026, 12, 24, 10, 30))  # o meio expediente conta
+        # terça 22: a quarta 23 é recesso; a quinta 24, de meio expediente, conta; depois, a segunda 28
+        self.assertEqual(self.quando(2026, 12, 22, cal=cal), dt.datetime(2026, 12, 28, 10, 30))
         self.assertEqual(proximo_dia_util(cal, D(2026, 12, 18), "BA"), D(2026, 12, 19))  # na BA configurada, o sábado conta
         self.assertEqual(proximo_dia_util(cal, D(2026, 12, 18), "ES"), D(2026, 12, 21))
 
@@ -137,12 +144,12 @@ class TestLiberar(Base):
         self.sinal()
         previsto = self.reanalises.listar(1, self.ana)["liberacoes"]
         self.assertEqual((previsto["pode"], previsto["ativa"], previsto["historico"], previsto["volta_prevista"]),
-                         (True, None, [], "2026-10-02T09:00:00"))  # quinta 09:00 -> sexta 09:00
+                         (True, None, [], "2026-10-05T09:00:00"))  # quinta 09:00 -> segunda 09:00 (dois dias úteis)
         r = self.liberar(limite=6000)
         a = r["liberacoes"]["ativa"]
         self.assertEqual((r["ja_existia"], a["situacao"], a["limite_normal"], a["limite_temporario"], a["prazo_normal"],
                           a["prazo_temporario"], a["feita_por"], a["volta_em"], a["atrasada"]),
-                         (False, "gravando", 5000.0, 6000.0, None, None, "Ana", "2026-10-02T09:00:00", False))
+                         (False, "gravando", 5000.0, 6000.0, None, None, "Ana", "2026-10-05T09:00:00", False))
         self.assertEqual(self.lib(r["id"])["regiao"], "ES")
         # a ordem leva o limite temporário e o mesmo prazo que já estava
         ordem, = self.sinal()
@@ -252,10 +259,12 @@ class TestLiberar(Base):
 
 
 class TestVolta(Base):
-    def test_volta_sozinha_um_dia_util_depois(self):
+    def test_volta_sozinha_dois_dias_uteis_depois(self):
         id_ = self.em_vigor(limite=6000, prazo="07 DIAS")
-        self.assertEqual(self.lib(id_)["volta_em"], (INICIO + DIA))
-        self.agora = INICIO + DIA - dt.timedelta(seconds=30)
+        self.assertEqual(self.lib(id_)["volta_em"], INICIO + 4 * DIA)  # quinta 01/10 09:00 -> segunda 05/10 09:00
+        self.agora = INICIO + DIA + dt.timedelta(seconds=30)
+        self.assertEqual(self.sinal(), [])  # um dia útil depois ainda não é a hora
+        self.agora = INICIO + 4 * DIA - dt.timedelta(seconds=30)
         self.assertEqual(self.sinal(), [])  # ainda não é a hora
         self.assertFalse(self.ativa()["atrasada"])
         self.vencer(id_)

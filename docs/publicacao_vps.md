@@ -1106,8 +1106,8 @@ o limite e o prazo da decisão mais recente (veja o README, "Gravar no ERP").
 
 #### Liberação temporária de limite e prazo (migração 055)
 
-Quem pode gravar no ERP libera um limite ou um prazo só para uma venda, e o painel devolve o valor de antes um dia útil
-depois (veja o README, "Liberação temporária").
+Quem pode gravar no ERP libera um limite ou um prazo só para uma venda, e o painel devolve o valor de antes dois dias
+úteis depois (veja o README, "Liberação temporária").
 
 - **Migração 055:** cria a tabela `credito_liberacoes` e passa a aceitar, em `credito_gravacoes`, as origens
   `liberacao` e `volta` (troca a regra `credito_gravacoes_origem_check`). Nenhuma linha que já existe muda.

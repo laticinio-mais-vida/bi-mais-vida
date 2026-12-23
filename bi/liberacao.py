@@ -2,7 +2,7 @@
 
 Para que serve: às vezes o crédito libera um limite maior ou um prazo diferente só para uma venda, e depois o cadastro
 volta ao que era. Antes isso era feito à mão no ERP, duas vezes. Agora quem pode gravar no ERP registra a liberação
-temporária no painel: ele grava o valor temporário no cadastro e, um dia útil depois, devolve o valor de antes sozinho.
+temporária no painel: ele grava o valor temporário no cadastro e, dois dias úteis depois, devolve o valor de antes sozinho.
 
 Onde se pede: no formulário de registro da reanálise (depois do parecer), junto de "Registrar reanálise e gravar no
 ERP", três botões: "Liberar apenas limite temporariamente", "Liberar apenas prazo temporariamente" e "Liberar limite e
@@ -10,10 +10,10 @@ prazo temporariamente". Eles usam o limite, o prazo e a justificativa do própri
 para qual venda, quem pediu).
 
 O que é temporário e o que fica de vez: em "limite e prazo", o que estiver diferente do cadastro vai para o ERP e volta
-um dia útil depois. Em "apenas limite", só o limite é temporário; o prazo do formulário, se for diferente do cadastro,
+dois dias úteis depois. Em "apenas limite", só o limite é temporário; o prazo do formulário, se for diferente do cadastro,
 fica de vez. Em "apenas prazo", só o prazo é temporário; o limite do formulário, se for diferente do cadastro, fica de
 vez. Exemplo: cadastro com R$ 5.000 e 28 DIAS, formulário com R$ 8.000 e 07 DIAS, botão "apenas prazo": o ERP fica com
-R$ 8.000 e 07 DIAS agora; um dia útil depois, o prazo volta para 28 DIAS e o limite continua R$ 8.000. O que estiver
+R$ 8.000 e 07 DIAS agora; dois dias úteis depois, o prazo volta para 28 DIAS e o limite continua R$ 8.000. O que estiver
 igual ao cadastro não é mexido. Tudo vai ao ERP numa gravação só.
 
 O que é reanálise: a parte que fica de vez é registrada como reanálise, igual às outras (com o parecer e os números do
@@ -23,8 +23,8 @@ não é reanálise: não muda a decisão mais recente do cliente nem conta nesse
 Quem pode: as mesmas pessoas que podem gravar no ERP (Reavaliação de Crédito › Configurar, "Quem pode gravar no ERP").
 Quem só tem a página vê as liberações do cliente, sem poder criar.
 
-Quando volta: um dia útil depois, na mesma hora. Liberada na terça às 10:30, volta na quarta às 10:30; na sexta às
-16:00, volta na segunda às 16:00. Os dias úteis são os do calendário do painel (Metas › Configurar): sábado e domingo
+Quando volta: dois dias úteis depois, na mesma hora. Liberada na terça às 10:30, volta na quinta às 10:30; na sexta
+às 16:00, volta na terça às 16:00. Os dias úteis são os do calendário do painel (Metas › Configurar): sábado e domingo
 não contam (o sábado conta se a região estiver configurada assim), nem os feriados, nem os dias sem expediente
 lançados lá. Vale o calendário do estado do cliente: o da Bahia para cliente da BA e o do Espírito Santo para os
 outros. A página mostra o dia e a hora da volta antes de confirmar. Quem pode gravar também pode mandar voltar antes,
@@ -82,7 +82,7 @@ from .reanalise import MAX_JUSTIFICATIVA, MIN_JUSTIFICATIVA, _reais
 
 log = logging.getLogger("bi.liberacao")
 
-DIAS_UTEIS = 1                 # depois de quantos dias úteis o cadastro volta ao normal
+DIAS_UTEIS = 2                 # depois de quantos dias úteis o cadastro volta ao normal (era 1 até 23/12/2026)
 ABERTAS = ("gravando", "em_vigor", "voltando", "problema")  # uma por cliente (o índice único do banco)
 NOVA_TENTATIVA = 5 * 60        # segundos até pedir de novo uma volta que o coletor não conseguiu fazer
 MAX_VOLTAS = 40                # pedidos de volta de uma liberação antes de ela ficar esperando alguém

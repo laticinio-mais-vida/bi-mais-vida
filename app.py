@@ -198,7 +198,7 @@ class Aplicacao:
                                         ini.get("publicacao", "chave", fallback="").strip(), self.vps)
         self.gravacoes.reanalises = self.reanalises
         self.reanalises.gravacoes = self.gravacoes
-        # As liberações temporárias (limite ou prazo só para uma venda, que voltam ao normal um dia útil depois): a ida e
+        # As liberações temporárias (limite ou prazo só para uma venda, que voltam ao normal dois dias úteis depois): a ida e
         # a volta vão pelos pedidos de gravação, e o dia útil sai do calendário das regras das Metas.
         self.liberacoes = LiberacoesTemporarias(self.banco, self.credito, self.gravacoes, self.configuracao, self.vps)
         self.gravacoes.liberacoes = self.liberacoes
