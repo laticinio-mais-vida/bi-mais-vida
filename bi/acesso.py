@@ -94,8 +94,12 @@ PAPEIS = ("admin", "visualizador")
 PAGINAS = {"metas": "Metas", "projecoes": "Projeções", "sugestao": "Sugestão de Metas", "premiacoes": "Premiações",
            "devolucoes": "Devoluções", "assistente": "Assistente", "gestao": "Gestão", "credito": "Reavaliação de Crédito",
            "manejo": "Manejo da Base", "crm": "CRM", "inadimplencia": "Inadimplência",
-           "sincronizacao": "Sincronização"}
+           "custo_pessoal": "Custo Pessoal", "sincronizacao": "Sincronização"}
 PAGINAS_PADRAO = ["metas"]  # quem foi cadastrado antes de existir a escolha de páginas
+# O setor do visualizador (bi/migracoes/056_usuarios_setor.sql): decide o que a Gestão mostra a ele. No Comercial, a
+# equipe de vendedores; no RH, a agenda e os prazos das entregas da folha. O administrador vê todos os setores.
+SETORES = {"comercial": "Comercial", "rh": "RH"}
+SETOR_PADRAO = "comercial"
 # Os vendedores do acesso (bi/migracoes/040_acesso_vendedores.sql): todos / os das equipes marcadas / só alguns.
 MODOS_ESCOPO = ("todos", "equipes", "alguns")
 EQUIPES = tuple(g for g in GRUPOS_VENDEDOR if g != "OCULTO")  # as que dá para marcar (OCULTO só em "todos")
@@ -106,8 +110,8 @@ ITERACOES = 600_000
 SENHA_MINIMA = 6
 TRAVA_CADASTRO = 7_240_102  # pg_advisory_xact_lock: duas gravações no cadastro não se misturam
 _LOGIN_VALIDO = re.compile(r"^[a-z0-9._-]{3,40}$")
-_COLUNAS = ("id, login, nome, papel, ativo, senha, sessao, paginas, visoes, escopo, premiacoes, manejo, criado_em, "
-            "ultimo_acesso")
+_COLUNAS = ("id, login, nome, papel, ativo, senha, sessao, paginas, visoes, escopo, premiacoes, manejo, setor, "
+            "criado_em, ultimo_acesso")
 _COLUNAS_U = ", ".join("u." + c.strip() for c in _COLUNAS.split(","))  # as mesmas, numa consulta com outra tabela
 _N_COLUNAS = len(_COLUNAS.split(","))
 # API pública: "bimv_" + secrets.token_urlsafe(32) (43 caracteres). O formato é conferido antes de ir ao banco.
@@ -172,10 +176,11 @@ def _de_b64(texto: str) -> bytes:
 # --- usuários -------------------------------------------------------------------------------
 def _usuario(linha) -> dict:
     """Linha da tabela usuarios -> o dicionário que o resto do código usa (com a senha; para a página, publico())."""
-    id_, login, nome, papel, ativo, senha, sessao, paginas, visoes, escopo, premiacoes, manejo, criado, ultimo = linha
+    (id_, login, nome, papel, ativo, senha, sessao, paginas, visoes, escopo, premiacoes, manejo, setor, criado,
+     ultimo) = linha
     return {"id": id_, "login": login, "nome": nome, "papel": papel, "ativo": ativo, "senha": senha, "sessao": sessao,
             "paginas": paginas, "visoes": visoes, "escopo": escopo, "premiacoes": premiacoes, "manejo": manejo,
-            "criado_em": hora(criado), "ultimo_acesso": hora(ultimo)}
+            "setor": setor, "criado_em": hora(criado), "ultimo_acesso": hora(ultimo)}
 
 
 def _valida_escopo(escopo, nome: str) -> dict:
@@ -225,7 +230,8 @@ def publico(u: dict) -> dict:
     (None: administrador, ou visualizador ainda sem vendedores escolhidos). premiacoes: as abas, os supervisores e os
     quadros da Comissão ("comissao"; sem a chave, os três) da página Premiações (None: administrador, ou visualizador
     ainda sem nada escolhido). manejo: se a pessoa pode
-    justificar no Manejo da Base (None: administrador, ou visualizador que só consulta)."""
+    justificar no Manejo da Base (None: administrador, ou visualizador que só consulta). setor: o do visualizador
+    (None: administrador, que vê todos)."""
     admin = u["papel"] == "admin"
     return {
         "id": u["id"], "login": u["login"], "nome": u["nome"], "papel": u["papel"], "ativo": u["ativo"],
@@ -234,6 +240,7 @@ def publico(u: dict) -> dict:
         "escopo": None if admin else u.get("escopo"),
         "premiacoes": None if admin else u.get("premiacoes"),
         "manejo": None if admin else u.get("manejo"),
+        "setor": None if admin else (u.get("setor") or SETOR_PADRAO),
         "criado_em": u.get("criado_em"), "ultimo_acesso": u.get("ultimo_acesso"),
     }
 
@@ -428,6 +435,9 @@ class Usuarios:
         ativo = bool(dados.get("ativo", True))
         paginas = None
         escopo = _MANTEM
+        setor = dados.get("setor") or None  # sem a chave, fica o que estava (quem é novo: o Comercial)
+        if setor is not None and setor not in SETORES:
+            raise ValueError("setor inválido")
         if papel != "admin":
             paginas = [p for p in PAGINAS if p in (dados.get("paginas") or [])]
             if not paginas:
@@ -457,7 +467,9 @@ class Usuarios:
                 escopo = None  # o administrador vê tudo
             elif escopo is _MANTEM:
                 escopo = u["escopo"] if u.get("papel") == "visualizador" else None  # quem era administrador: escolher
-            novo = {**u, "login": login, "nome": nome, "papel": papel, "ativo": ativo, "paginas": paginas}
+            setor = setor or u.get("setor") or SETOR_PADRAO
+            novo = {**u, "login": login, "nome": nome, "papel": papel, "ativo": ativo, "paginas": paginas,
+                    "setor": setor}
             if hash_senha:
                 novo["senha"] = hash_senha
             if login_original and (senha or (u["ativo"] and not ativo)):
@@ -469,15 +481,15 @@ class Usuarios:
             if login_original:
                 linha = con.execute(
                     f"UPDATE usuarios SET login = %s, nome = %s, papel = %s, ativo = %s, paginas = %s::text[], "
-                    f"escopo = %s::jsonb, senha = %s, sessao = %s WHERE id = %s RETURNING {_COLUNAS}",
-                    [login, nome, papel, ativo, paginas, escopo_json, novo["senha"], novo["sessao"],
+                    f"escopo = %s::jsonb, setor = %s, senha = %s, sessao = %s WHERE id = %s RETURNING {_COLUNAS}",
+                    [login, nome, papel, ativo, paginas, escopo_json, setor, novo["senha"], novo["sessao"],
                      u["id"]]).fetchone()
             else:
                 # Sem abas de Metas até o administrador escolher em Metas › Configurar.
                 linha = con.execute(
-                    f"INSERT INTO usuarios (login, nome, papel, ativo, senha, paginas, visoes, escopo) "
-                    f"VALUES (%s, %s, %s, %s, %s, %s::text[], '{{}}', %s::jsonb) RETURNING {_COLUNAS}",
-                    [login, nome, papel, ativo, novo["senha"], paginas, escopo_json]).fetchone()
+                    f"INSERT INTO usuarios (login, nome, papel, ativo, senha, paginas, visoes, escopo, setor) "
+                    f"VALUES (%s, %s, %s, %s, %s, %s::text[], '{{}}', %s::jsonb, %s) RETURNING {_COLUNAS}",
+                    [login, nome, papel, ativo, novo["senha"], paginas, escopo_json, setor]).fetchone()
         return publico(_usuario(linha))
 
     def definir_metas(self, mudancas: dict, con=None) -> None:
@@ -613,6 +625,12 @@ def eh_admin(usuario: dict | None) -> bool:
 
 def paginas_permitidas(usuario: dict) -> list[str]:
     return list(PAGINAS) if eh_admin(usuario) else list(usuario["paginas"])
+
+
+def ve_equipe_comercial(usuario: dict) -> bool:
+    """Se a Gestão da pessoa é a do Comercial (a equipe de vendedores): o administrador e o visualizador do Comercial.
+    A do RH mostra só a agenda: os dados da equipe de vendas não são dela."""
+    return eh_admin(usuario) or (usuario.get("setor") or SETOR_PADRAO) == "comercial"
 
 
 def escopo_vendedores(usuario: dict) -> tuple[set[int] | None, set[str] | None]:

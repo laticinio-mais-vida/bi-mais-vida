@@ -297,6 +297,15 @@ body.com-lateral.lateral-pronta { transition: padding-left .35s var(--suave), ba
 .lateral-item.ativa::before { content: ""; position: absolute; left: -14px; top: 11px; bottom: 11px; width: 4px; border-radius: 0 4px 4px 0; background: var(--laranja); }
 [data-theme="dark"] .lateral-item.ativa { background: var(--surface-3); color: #fff; }
 .lateral-item .rotulo { transition: opacity .2s .08s; }
+/* pastas por setor (administrador): o cabeçalho é um botão com a cara de um item; as páginas ficam recuadas dentro */
+.lateral-pasta { --pasta-recuo: 29px; display: flex; flex-direction: column; gap: 4px; }
+.lateral-pasta-cab { width: 100%; border: 0; background: transparent; font-family: inherit; text-align: left; cursor: pointer; }
+.lateral-pasta-cab .rotulo { flex: 1; }
+.lateral-pasta-cab .pasta-seta .ic { width: 16px; height: 16px; transition: transform .25s var(--suave); transform: rotate(-90deg); }
+.lateral-pasta.aberta .pasta-seta .ic { transform: none; }
+.lateral-pasta:not(.aberta):has(.ativa) > .lateral-pasta-cab { background: var(--lateral-hover); color: #fff; } /* fechada com a página aberta dentro */
+.lateral-pasta-itens { display: flex; flex-direction: column; gap: 4px; margin-left: 22px; padding-left: 6px; border-left: 1px solid var(--lateral-linha); }
+.lateral-pasta-itens .lateral-item.ativa::before { left: calc(-14px - var(--pasta-recuo)); } /* a barra laranja fica na borda da barra lateral */
 .lateral-paginas { position: relative; display: flex; flex-direction: column; gap: 4px; }
 .lateral-pe { flex: none; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--lateral-linha); }
 .lateral-acao {
@@ -328,6 +337,9 @@ body.lateral-arrastando, body.lateral-arrastando * { cursor: grabbing !important
   body.com-lateral:not(.lateral-aberta) .lateral-secao > span { opacity: 0; pointer-events: none; }
   body.com-lateral:not(.lateral-aberta) .lateral-secao::before { opacity: 1; }
   body.com-lateral:not(.lateral-aberta) .lateral-item { justify-content: center; padding: 0; }
+  body.com-lateral:not(.lateral-aberta) .lateral-pasta-itens { margin-left: 0; padding-left: 0; border-left: 0; }
+  body.com-lateral:not(.lateral-aberta) .lateral-pasta-itens .lateral-item.ativa::before { left: -14px; }
+  body.com-lateral:not(.lateral-aberta) .pasta-seta { display: none; }
   /* fixa na tela, e não presa ao item: a lista que rola cortaria a etiqueta (a altura vem do lateral.js) */
   body.com-lateral:not(.lateral-aberta) .lateral-item .rotulo {
     position: fixed; left: calc(var(--lateral-w) + 2px); top: var(--rotulo-y, -100px); z-index: 1;
@@ -4169,4 +4181,68 @@ table.dados.sinc-tabela td.sinc-esq, table.dados.sinc-tabela th:nth-child(n+5) {
 @media (max-width: 860px) {
   .sinc-acao { justify-items: start; max-width: none; }
   .sinc-acao small { text-align: left; }
+}
+
+/* ==========================================================================
+   Custo Pessoal (RH): custopessoal.js
+   ========================================================================== */
+.cp-extratos { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cp-extratos li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--linha); border-radius: 14px; background: var(--surface-2); }
+.cp-extratos li > span { flex: 1 1 260px; min-width: 0; color: var(--tinta-3); font-size: 13px; }
+.cp-kpi-valor { margin-top: 10px; font-family: var(--f-titulo); font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.cp-kpi-sub { color: var(--tinta-3); font-size: 12.5px; }
+.cp-rolagem { max-height: 70vh; }
+.cp-tab td small, .cp-tab-pend td small { display: block; color: var(--tinta-3); font-size: 12px; font-weight: 400; }
+.cp-tab td:first-child { min-width: 260px; white-space: normal; }
+.cp-tab .cp-unidade td { background: var(--surface-3); font-weight: 800; }
+.cp-tab .cp-unidade td:first-child { display: flex; align-items: center; gap: 8px; }
+.cp-tab .cp-unidade td small { display: inline; margin-left: 4px; }
+.cp-tab .cp-grupo { cursor: pointer; }
+.cp-tab .cp-grupo td { font-weight: 700; }
+.cp-tab .cp-grupo td small { display: inline; margin-left: 4px; }
+.cp-tab .cp-grupo.n2 td:first-child { padding-left: 26px; }
+.cp-tab .cp-pessoa td:first-child { padding-left: 46px; }
+.cp-seta { display: inline-flex; margin-right: 6px; transition: transform .2s; color: var(--tinta-3); }
+.cp-seta .ic { width: 14px; height: 14px; }
+.cp-grupo.aberto .cp-seta { transform: rotate(90deg); }
+.cp-tab .cp-total { font-weight: 800; color: var(--acento-tinta); }
+.cp-tab .cp-fora { color: var(--tinta-3); }
+.cp-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.cp-tab-pend td { text-align: left; }
+.cp-sel { height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--linha); background: var(--surface); font-weight: 600; min-width: 240px; }
+.cp-botoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.cp-editor { margin-top: 14px; }
+.cp-prolabore { margin-top: 14px; }
+.aviso ul { margin: 6px 0 0; padding-left: 18px; }
+.cp-acoes { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cp-camada { position: fixed; inset: 0; z-index: 95; padding: 14px; background: color-mix(in srgb, var(--fundo, #000) 55%, transparent); backdrop-filter: blur(4px); }
+.cp-camada .cp-expandida { height: 100%; margin: 0; display: flex; flex-direction: column; box-shadow: var(--sombra-2); }
+.cp-camada .cp-rolagem { flex: 1; min-height: 0; max-height: none; }
+.cp-info { display: inline-flex; color: var(--tinta-3); cursor: help; }
+.cp-info .ic { width: 17px; height: 17px; }
+.cp-info:hover, .cp-info:focus { color: var(--acento); outline: none; }
+body.cp-sem-rolagem { overflow: hidden; }
+.cp-extratos li.cp-confirmar { border-color: color-mix(in srgb, var(--ruim) 55%, transparent); background: color-mix(in srgb, var(--ruim) 10%, var(--surface-2)); animation: subir .3s var(--suave); }
+.cp-extratos li.cp-confirmar > .ic { color: var(--ruim); flex: none; }
+.cp-extratos li.cp-confirmar > span { color: var(--tinta-2); }
+.cp-extratos li.cp-confirmar > span b { color: var(--tinta); }
+.btn.cp-btn-excluir { background: color-mix(in srgb, var(--ruim) 72%, #000); color: #fff; border: 0; }
+.btn.cp-btn-excluir:hover { background: color-mix(in srgb, var(--ruim) 85%, #000); }
+.cp-extratos li:not(.cp-confirmar) { flex-wrap: nowrap; }
+.cp-extratos li:not(.cp-confirmar) > span { flex-basis: auto; }
+/* Redesenhos da página (abrir um setor, confirmar a exclusão, gravar): sem a animação de entrada, nada some e volta. */
+.cp-quieto .entra, .cp-quieto table.dados tbody tr, .cp-quieto .cp-extratos li.cp-confirmar { animation: none; opacity: 1; }
+/* Transições curtas só no que acabou de mudar (custopessoal.js "recente"). */
+@keyframes cp-descer { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes cp-girar { from { transform: rotate(0deg); } to { transform: rotate(90deg); } }
+@keyframes cp-crescer { from { opacity: 0; transform: scale(.975); } to { opacity: 1; transform: none; } }
+@keyframes cp-esmaecer { from { opacity: 0; } to { opacity: 1; } }
+.cp-quieto table.dados tbody tr.cp-novo { animation: cp-descer .28s var(--suave) both; animation-delay: calc(var(--i, 0) * 22ms); }
+.cp-grupo.cp-girou .cp-seta { animation: cp-girar .25s var(--suave) both; }
+.cp-quieto .cp-extratos li.cp-confirmar.cp-novo { animation: cp-descer .24s var(--suave) both; }
+.cp-camada:has(.cp-novo) { animation: cp-esmaecer .2s ease-out both; }
+.cp-camada .cp-expandida.cp-novo { animation: cp-crescer .28s var(--suave) both; }
+@media (prefers-reduced-motion: reduce) {
+  .cp-quieto table.dados tbody tr.cp-novo, .cp-grupo.cp-girou .cp-seta, .cp-quieto .cp-extratos li.cp-confirmar.cp-novo,
+  .cp-camada:has(.cp-novo), .cp-camada .cp-expandida.cp-novo { animation: none; }
 }

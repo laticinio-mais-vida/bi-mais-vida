@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 from bi.acesso import (ApiOcupada, LimiteApi, Usuarios, escopo_vendedores, pode_justificar, premiacoes_permitidas,
-                       quadros_comissao_permitidos)
+                       quadros_comissao_permitidos, ve_equipe_comercial)
 from bi.banco import Banco
 from tests.apoio import BaseBanco
 
@@ -225,7 +225,8 @@ class TestMigracao041(BaseBanco):
                                                "047_limites_assistente", "048_agenda_atividade_pessoas",
                                                "049_credito_capas_edicao",
                                                "050_credito_avalistas", "052_remove_areas_faturamento", "053_sincronizacoes",
-                                               "054_credito_gravacoes", "055_credito_liberacoes"])
+                                               "054_credito_gravacoes", "055_credito_liberacoes",
+                                               "056_usuarios_setor", "057_rh_custo_pessoal"])
         with self.banco.conexao() as con:
             acessos = dict(con.execute("SELECT login, premiacoes FROM usuarios").fetchall())
         tudo = {"abas": ["vendedores", "supervisores", "comissao"], "supervisores": ["marcos", "ronaldo", "valdirene"]}
@@ -274,6 +275,39 @@ class TestManejoDaPessoa(Base):
         self.u.salvar({"login": "ana", "nome": "Ana", "papel": "visualizador", "paginas": ["manejo"]}, "ana")
         with self.assertRaises(ValueError):  # é a única página: não dá para tirar
             self.u.definir_manejo({"ana": {"ve": False}})
+
+
+class TestSetorDaPessoa(Base):
+    """O setor (migração 056): decide o que a Gestão mostra. Quem já existia é do Comercial."""
+
+    def salvar_ana(self, **mudancas):
+        return self.u.salvar({"login": "ana", "nome": "Ana", "papel": "visualizador",
+                              "paginas": ["gestao", "assistente"], **mudancas}, "ana")
+
+    def test_grava_e_mantem(self):
+        self.assertEqual(self.ana()["setor"], "comercial")
+        self.assertTrue(ve_equipe_comercial(self.ana()))
+        self.assertEqual(self.salvar_ana(setor="rh")["setor"], "rh")
+        self.assertFalse(ve_equipe_comercial(self.ana()))
+        self.assertEqual(self.salvar_ana()["setor"], "rh")  # sem a chave, fica o que estava
+        with self.assertRaises(ValueError):
+            self.salvar_ana(setor="financeiro")
+        self.assertEqual(self.ana()["setor"], "rh")
+        # o administrador vê todos os setores
+        chefe = self.u.obter("chefe")
+        self.assertIsNone(chefe["setor"])
+        self.assertTrue(ve_equipe_comercial(chefe))
+
+    def test_novo_ja_no_setor(self):
+        u = self.u.salvar({"login": "rita", "nome": "Rita", "papel": "visualizador", "senha": "segredo1",
+                           "paginas": ["gestao"], "setor": "rh"})
+        self.assertEqual(u["setor"], "rh")
+
+    def test_o_banco_recusa(self):
+        import psycopg  # só aqui: sem o psycopg, a classe inteira é pulada
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            with self.banco.conexao() as con:
+                con.execute("UPDATE usuarios SET setor = 'financeiro' WHERE login = 'ana'")
 
 
 class TestMigracao044(BaseBanco):

@@ -210,11 +210,12 @@ class TestRota(Base):
         nulo = logging.NullHandler()
         logging.getLogger("bi").addHandler(nulo)
         self.addCleanup(logging.getLogger("bi").removeHandler, nulo)
-        pessoa = lambda id_, paginas, escopo: {"id": id_, "login": f"p{id_}", "nome": f"P{id_}",  # noqa: E731
-                                              "papel": "visualizador", "paginas": paginas, "visoes": [],
-                                              "escopo": escopo}
+        pessoa = lambda id_, paginas, escopo, setor="comercial": {  # noqa: E731
+            "id": id_, "login": f"p{id_}", "nome": f"P{id_}", "papel": "visualizador", "paginas": paginas,
+            "visoes": [], "escopo": escopo, "setor": setor}
         pessoas = {"chefe": self.chefe, "ba": pessoa(2, ["gestao"], {"modo": "equipes", "equipes": ["BA"]}),
-                   "metas": pessoa(3, ["metas"], {"modo": "todos"})}
+                   "metas": pessoa(3, ["metas"], {"modo": "todos"}),
+                   "rh": pessoa(4, ["gestao"], {"modo": "todos"}, "rh")}
         self.app = SimpleNamespace(usuarios=UsuariosFalsos(pessoas), gestao=self.gestao, vps=False)
         manipulador = type("ManipuladorDoTeste", (app.Manipulador,), {"app": self.app})
         servidor = ThreadingHTTPServer(("127.0.0.1", 0), manipulador)
@@ -238,6 +239,7 @@ class TestRota(Base):
         self.assertEqual((status, d["vendedor"]), (200, BA))
         self.assertEqual(pedir(f"{rota}?lista=positivacao&regiao=ES", "ba")[0], 403)    # região fora do acesso
         self.assertEqual(pedir(f"{rota}?lista=positivacao&regiao=BA", "metas")[0], 403)  # sem a página Gestão
+        self.assertEqual(pedir(f"{rota}?lista=positivacao&regiao=BA", "rh")[0], 403)     # a Gestão do RH não tem equipe
         self.assertEqual(pedir(f"{rota}?lista=nada&regiao=BA", "ba")[0], 400)
         self.assertEqual(pedir(f"{rota}?lista=positivacao&regiao=BA", "ninguem")[0], 401)
 
@@ -257,6 +259,7 @@ class TestRota(Base):
             self.assertEqual((status, tipo, conteudo[:4]), (200, "application/pdf", b"%PDF"))
             self.assertEqual(baixar(corpo, "ba")[0], 403)                          # região fora do acesso
             self.assertEqual(baixar({**corpo, "regiao": "BA"}, "metas")[0], 403)   # sem a página Gestão
+            self.assertEqual(baixar({**corpo, "regiao": "BA"}, "rh")[0], 403)      # a Gestão do RH não tem equipe
             self.assertEqual(baixar({**corpo, "formato": "csv"}, "chefe")[0], 400)
             self.assertEqual(baixar(corpo, "ninguem")[0], 401)
 

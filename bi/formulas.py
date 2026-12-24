@@ -57,6 +57,7 @@ TEXTOS = (
     ("serasa", ("credito",), PAGINAS["credito"], "Dados do Serasa"),
     ("manejo", ("manejo",), PAGINAS["manejo"], "Manejo da Base"),
     ("crm", ("crm",), PAGINAS["crm"], "CRM"),
+    ("custo_pessoal", ("custo_pessoal",), PAGINAS["custo_pessoal"], "Custo pessoal"),
     ("sincronizacao", ("sincronizacao",), PAGINAS["sincronizacao"], "Sincronização"),
 )
 # Nas Premiações, a aba de cada bloco pelo começo do rótulo (as chaves de ABAS em bi/premiacoes.py; None = todas).

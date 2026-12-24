@@ -14,7 +14,11 @@ que foi feito, e tarefas com prazo divididas em subtarefas para outras pessoas, 
 uma tarefa precisa ser justificado, e o **sino** no topo avisa o que acontece nas tarefas. A página **CRM** dá a cada
 cliente uma nota de 0 a 100: aderência à frequência, pontualidade de pagamento, mix ideal do segmento e rentabilidade. A
 página **Inadimplência** mostra as parcelas vencidas há mais de 7 dias: quanto é, a evolução, a lista de cobrança, por
-vendedor e como os clientes pagam.
+vendedor e como os clientes pagam. Cada pessoa tem um **setor** (Comercial ou RH, na tela Usuários), e a **Gestão**
+muda com ele: no Comercial, a equipe de vendedores, as campanhas e o desempenho; no RH, por enquanto, só a agenda (com
+as tarefas, o kanban, o sino e o bloqueio por atraso), e o servidor recusa a quem é do RH os dados da equipe de vendas.
+O administrador vê a Gestão do Comercial na Gestão e a do RH na pasta RH do menu; a agenda é uma só e vai para a página
+aberta.
 
 As páginas ficam na **barra lateral** à esquerda. O botão no topo dela recolhe a barra (só os ícones; o nome
 aparece ao passar o mouse) ou expande, e o painel lembra a escolha neste navegador. No celular, a barra vira
@@ -22,7 +26,13 @@ uma gaveta que abre pelo botão de menu do topo. O painel abre na **Gestão** (q
 primeira página da própria barra). Quando as páginas não cabem na altura da tela, a lista rola por dentro da barra.
 Cada pessoa pode mudar a ordem das páginas, só pelo botão **Organizar o menu**, no pé da barra: nele, arrasta
 com o mouse (no celular, pela alça de cada página; no teclado, com as setas) e pode voltar à ordem padrão; fora dele,
-as páginas não se arrastam. A ordem fica guardada no navegador, por login. **Usuários** e **Sincronização** ficam embaixo,
+as páginas não se arrastam. A ordem fica guardada no navegador, por login. O administrador, que vê todos os setores, tem
+as páginas em **pastas por setor** (Comercial e RH): clicar na pasta abre ou fecha, a escolha fica neste
+navegador e a pasta da página aberta abre sozinha. A pasta fica no lugar da primeira página do setor na ordem da pessoa,
+com as páginas dele nessa ordem; no Organizar o menu as pastas se desfazem para arrastar e voltam no Concluir. As páginas
+comuns a vários setores (Gestão e Assistente) ficam soltas, fora das pastas. Quem não é administrador vê a lista simples.
+Para pôr uma página num setor, marque-a com `data-setor` em `web/index.html`; um setor novo entra em `SETORES`, em
+`web/js/lateral.js`. **Usuários** e **Sincronização** ficam embaixo,
 na seção Administração, fora dessa ordem: Usuários só para o administrador, e a Sincronização para quem tem a página
 (sem nenhum dos dois, a seção não aparece). Cada página tem a sua configuração, no botão **Configurar** da barra de filtros dela (só para
 administradores): em Metas abre as Configurações das metas; em Projeções, as Configurações das projeções; no

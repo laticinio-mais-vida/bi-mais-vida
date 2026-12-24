@@ -1,5 +1,5 @@
-// Avisos do painel, para quem tem a página Gestão (app.js liga): a cada minuto, e ao voltar para a aba, o painel
-// pergunta /api/avisos.
+// Avisos do painel, para quem tem a agenda, na página Gestão ou no RH (app.js liga): a cada minuto, e ao voltar para a
+// aba, o painel pergunta /api/avisos.
 // - Justificar o atraso: se há tarefa ou subtarefa vencida sem justificativa (bi/tarefas.py, pendencias), abre por cima
 //   de qualquer página a janela que bloqueia o painel até tudo estar justificado; 24 horas depois de justificar, se
 //   continuar atrasada, ela volta. A janela não fecha: o Esc não faz nada e, se o navegador fechar mesmo assim (o
@@ -7,9 +7,9 @@
 //   já terminou), e o aviso de pedir a prorrogação a quem criou a tarefa. O que estava sendo escrito na página de trás
 //   fica como estava.
 // - O sino (no topo, à esquerda do nome): o número de notificações não lidas (bi/notificacoes.py) e, clicando, o painel
-//   com as mais recentes. Clicar numa abre a tarefa na Gestão (#/gestao?tarefa=…), ou a agenda no dia da atividade
-//   (#/gestao?dia=…), e marca como lida; a lixeira (ao passar o mouse) tira ela do sino, e Excluir todas, depois de
-//   confirmar, tira todas.
+//   com as mais recentes. Clicar numa abre a tarefa na agenda (#/gestao?tarefa=…, ou #/rh?tarefa=… no RH e para quem
+//   tem só o RH), ou a agenda no dia da atividade (?dia=…), e marca como lida; a lixeira (ao passar o mouse) tira ela
+//   do sino, e Excluir todas, depois de confirmar, tira todas.
 import { abrirNaAgenda, abrirTarefaNaAgenda, atualizarTarefaAberta, recarregarAgenda } from "./agenda.js";
 import { api, esc, fmt, icone, toast } from "./util.js";
 
@@ -18,21 +18,23 @@ const INTERVALO = 60000; // um minuto
 const ICONE_AVISO = { incluido: "pessoas", subtarefa_nova: "tarefa", prazo_mudou: "calendario", vence_em_breve: "relogio",
                       venceu: "alerta", concluida: "certo", justificativa: "conversa" };
 // pendencias: o que falta justificar, como a última conferência trouxe; pedindo: uma conferência de cada vez; parado:
-// sem a página Gestão (403), não confere mais.
+// sem a agenda (403), não confere mais.
 const avisos = { pendencias: [], pedindo: false, parado: false };
+let paginaAgenda = "gestao"; // onde os links do sino abrem a agenda quando a página aberta não tem ela
 let dlg = null, sino = null, painel = null;
 
 const chave = (p) => `${p.tarefa}:${p.subtarefa || ""}`;
 const dataCurta = (iso) => (iso.slice(0, 4) === String(new Date().getFullYear()) ? fmt.dataCurta(iso) : fmt.data(iso));
 
-export function ligarAvisos() {
+export function ligarAvisos(pagina) {
+  paginaAgenda = pagina;
   ligarSino();
   conferir();
   setInterval(conferir, INTERVALO);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) conferir(); });
 }
 
-// Fora do ar (503) ou sem rede, fica quieto e tenta no próximo minuto; sem a Gestão (403), para.
+// Fora do ar (503) ou sem rede, fica quieto e tenta no próximo minuto; sem a agenda (403), para.
 async function conferir() {
   if (avisos.pedindo || avisos.parado) return;
   avisos.pedindo = true;
@@ -172,16 +174,19 @@ async function mudar(acao, json) {
   }
 }
 
-// A tarefa abre na Gestão (o link muda e ela abre a janela da tarefa); se o link já é esse, abre direto.
+// A página da agenda: a aberta, se é a Gestão ou o RH; senão, a que a pessoa tem.
+const ondeAgenda = () => (/^#\/(gestao|rh)(\?|$)/.exec(location.hash) || [, paginaAgenda])[1];
+
+// A tarefa abre na agenda (o link muda e ela abre a janela da tarefa); se o link já é esse, abre direto.
 function irParaTarefa(id) {
-  const destino = `#/gestao?tarefa=${id}`;
+  const destino = `#/${ondeAgenda()}?tarefa=${id}`;
   if (location.hash === destino) abrirTarefaNaAgenda(id);
   else location.hash = destino;
 }
 
 // A atividade: a agenda abre no dia do aviso (o link é o das propostas do Assistente); se o link já é esse, abre direto.
 function irParaDia(dia) {
-  const destino = `#/gestao?dia=${dia}`;
+  const destino = `#/${ondeAgenda()}?dia=${dia}`;
   if (location.hash === destino) abrirNaAgenda(dia);
   else location.hash = destino;
 }
