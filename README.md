@@ -1783,15 +1783,15 @@ no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gra
 - **Quem pode:** em **Configurar** (na página de crédito), o administrador marca as pessoas em "Quem pode gravar no
   ERP", entre as que têm a página Reavaliação de Crédito. Ninguém vem marcado, nem ele. Não há teto de valor nem de
   quantidade.
-- **Ao registrar:** no formulário da reanálise, ao lado de **Registrar reanálise**, quem pode vê **Registrar reanálise
-  e gravar no ERP**. A página mostra como o cadastro está e como vai ficar, pede confirmação, registra e já pede a
-  gravação. Se o cadastro já está com o que foi liberado, só registra e avisa que não havia o que gravar. Se a gravação
-  não puder ser pedida (a página mostrava outro cadastro, o prazo não tem número no ERP), a reanálise fica registrada
-  e a página diz o motivo. Com o coletor sem sinal ou a gravação desligada nele, o botão fica desligado, com o motivo
-  embaixo, e o **Registrar reanálise** continua valendo.
+- **Ao registrar:** no formulário da reanálise, quem pode gravar tem **Registrar reanálise e gravar no ERP** (e não tem
+  botão que só registra); quem não pode gravar tem só o **Registrar reanálise**. A página mostra como o cadastro está
+  e como vai ficar, pede confirmação, registra e já pede a gravação. Se o cadastro já está com o que foi liberado, só
+  registra e avisa que não havia o que gravar. Se a gravação não puder ser pedida (a página mostrava outro cadastro, o
+  prazo não tem número no ERP), a reanálise fica registrada e a página diz o motivo. Com o coletor sem sinal ou a
+  gravação desligada nele, o botão fica desligado, com o motivo embaixo, até o coletor voltar.
 - **Depois:** no cartão **Reanálises deste cliente**, quando o cadastro do ERP está diferente da decisão mais recente,
-  quem pode vê o botão **Gravar no ERP**: é por ele que se grava a capa de análise, o que foi registrado sem gravar (ou
-  por quem não pode gravar) e o pedido que não deu. Quem não pode vê só a situação.
+  quem pode vê o botão **Gravar no ERP**: é por ele que se grava a capa de análise, o que foi registrado por quem não
+  pode gravar e o pedido que não deu. Quem não pode vê só a situação.
 - **O caminho:** o site guarda o pedido e o entrega ao coletor na resposta do sinal dele (até 20 segundos). O coletor
   relê o cadastro, só grava se ele ainda está como a página mostrava, relê depois de gravar e devolve o resultado. A
   página acompanha sozinha e avisa: gravado, já estava com esses valores, ou por que não gravou.
@@ -1813,15 +1813,21 @@ no ERP. As regras estão em `bi/gravacao.py`; o que o coletor faz, em `bi/fb_gra
 ### Liberação temporária
 
 Para liberar um limite ou um prazo só para uma venda. Quem pode gravar no ERP registra a liberação no painel: ele grava
-o valor temporário no cadastro do ERP e, um dia útil depois, devolve sozinho o valor de antes. As regras estão em
+o valor temporário no cadastro do ERP e, dois dias úteis depois, devolve sozinho o valor de antes. As regras estão em
 `bi/liberacao.py`; a ida e a volta usam o mesmo caminho de [Gravar no ERP](#gravar-no-erp), sem nada novo no coletor.
 
-- **Onde:** no formulário de registro da reanálise (depois do parecer), o botão **Liberar temporariamente**, ao lado de
-  **Registrar reanálise e gravar no ERP** (para quem pode gravar no ERP). Ele usa o limite, o prazo e a justificativa
-  do formulário: vai para o ERP o que estiver diferente do cadastro (só o limite, só o prazo ou os dois), e o que
-  estiver igual não é mexido. A justificativa diz para qual venda é.
-- **Quando volta:** um dia útil depois, na mesma hora (liberada na terça às 10:30, volta na quarta às 10:30; na sexta
-  às 16:00, na segunda às 16:00). Valem os dias úteis do calendário do painel (Metas › Configurar), pelo estado do
+- **Onde:** no formulário de registro da reanálise (depois do parecer), junto de **Registrar reanálise e gravar no
+  ERP**, três botões (para quem pode gravar no ERP): **Liberar apenas limite temporariamente**, **Liberar apenas prazo
+  temporariamente** e **Liberar limite e prazo temporariamente**. Eles usam o limite, o prazo e a justificativa do
+  formulário; a justificativa diz para qual venda é.
+- **O que é temporário e o que fica de vez:** em "limite e prazo", o que estiver diferente do cadastro é temporário. Em
+  "apenas limite", só o limite é temporário, e o prazo do formulário, se for diferente do cadastro, fica de vez. Em
+  "apenas prazo", só o prazo é temporário, e o limite do formulário, se for diferente, fica de vez. Com R$ 5.000 e 28
+  DIAS no cadastro e R$ 8.000 e 07 DIAS no formulário, "apenas prazo" deixa o ERP com R$ 8.000 e 07 DIAS agora; dois
+  dias úteis depois o prazo volta para 28 DIAS e o limite continua R$ 8.000. O que estiver igual ao cadastro não é mexido, e
+  tudo vai ao ERP numa gravação só.
+- **Quando volta:** dois dias úteis depois, na mesma hora (liberada na terça às 10:30, volta na quinta às 10:30; na
+  sexta às 16:00, na terça às 16:00). Valem os dias úteis do calendário do painel (Metas › Configurar), pelo estado do
   cliente: o da Bahia para cliente da BA, o do Espírito Santo para os outros. A página mostra o dia e a hora antes de
   confirmar, e o botão **Voltar ao normal agora** adianta a volta.
 - **O valor normal:** o que estava no cadastro do ERP na hora da liberação. É para ele que o cadastro volta.
@@ -1835,8 +1841,9 @@ o valor temporário no cadastro do ERP e, um dia útil depois, devolve sozinho o
 - **Com uma reanálise por cima:** uma reanálise gravada no ERP enquanto a liberação está em vigor encerra a liberação,
   e nada volta sozinho (a página avisa antes de confirmar). Se a gravação da reanálise não for feita, a liberação
   continua e volta na hora.
-- **O que não é:** não fica registrada como reanálise. Não muda a decisão mais recente do cliente, não conta no prazo
-  mínimo entre reanálises, e esse prazo não a impede.
+- **O que é reanálise:** a parte que fica de vez é registrada como reanálise, igual às outras (com o parecer; conta no
+  prazo mínimo entre reanálises, que impede o aumento de limite de vez dentro dele). A parte temporária não é
+  reanálise: não muda a decisão mais recente do cliente, não conta nesse prazo, e ele não a impede.
 - **Limites:** uma liberação em aberto por cliente; o cliente sem prazo no cadastro do ERP não pode ter (primeiro se
   define o prazo por uma reanálise).
 - **Onde aparece:** na página do cliente, a liberação em aberto e as anteriores, com o desfecho de cada uma.
