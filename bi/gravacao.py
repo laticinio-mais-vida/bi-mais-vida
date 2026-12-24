@@ -67,7 +67,7 @@ import threading
 from .acesso import paginas_permitidas
 from .banco import hora
 from .credito import SEM_NUMERO_DOS_PRAZOS
-from .ordem_gravacao import MAX_POR_VEZ, OrdemInvalida, montar, nome_prazo
+from .ordem_gravacao import MAX_POR_VEZ, TIPOS, OrdemInvalida, montar, nome_prazo
 
 log = logging.getLogger("bi.gravacao")
 
@@ -92,8 +92,10 @@ def _texto(valor, tamanho: int) -> str | None:
 
 
 def validar_do_sinal(g) -> dict | None:
-    """O que o sinal do coletor conta da gravação, com cada valor conferido: {"ligada", "resultados"}. None: um coletor
-    que não grava (com o código anterior). Nada daqui vira comando: são só o resultado de pedidos que o site fez."""
+    """O que o sinal do coletor conta da gravação, com cada valor conferido: {"ligada", "tipos", "resultados"}. None: um
+    coletor que não grava (com o código anterior). tipos: os tipos de ordem que ele sabe atender (o coletor de antes da
+    troca de setor não conta: só o limite e o prazo). O resultado de uma ordem de setor (bi/gravacao_setor.py) traz
+    também setor_lido e setor_lido_nome. Nada daqui vira comando: são só o resultado de pedidos que o site fez."""
     if not isinstance(g, dict):
         return None
     resultados = []
@@ -111,11 +113,17 @@ def validar_do_sinal(g) -> dict | None:
             limite = None
         if isinstance(prazo, bool) or not isinstance(prazo, int) or prazo < 0:
             prazo = None
+        setor = r.get("setor_lido")
+        if isinstance(setor, bool) or not isinstance(setor, int) or setor < 0:
+            setor = None
         resultados.append({"id": id_, "pedida_em": pedida, "resultado": r["resultado"], "em": em,
                            "codigo": _texto(r.get("codigo"), 20), "motivo": _texto(r.get("motivo"), 400),
                            "limite_lido": limite, "prazo_lido": prazo,
-                           "prazo_lido_nome": _texto(r.get("prazo_lido_nome"), 100)})
-    return {"ligada": g.get("ligada") is True, "resultados": resultados}
+                           "prazo_lido_nome": _texto(r.get("prazo_lido_nome"), 100), "setor_lido": setor,
+                           "setor_lido_nome": _texto(r.get("setor_lido_nome"), 100)})
+    tipos = g.get("tipos") if isinstance(g.get("tipos"), list) else ["limite_prazo"]
+    return {"ligada": g.get("ligada") is True, "resultados": resultados,
+            "tipos": sorted({x for x in tipos[:10] if isinstance(x, str) and x in TIPOS})}
 
 
 def _linha(r) -> dict:

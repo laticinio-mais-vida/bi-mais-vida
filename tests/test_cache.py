@@ -447,6 +447,7 @@ class _ErpFalso:
     falhar_cnpj = False
     falhar_detalhes = False
     falhar_prazos = False
+    falhar_funcionarios = False
     chamadas: list = []
 
     def __init__(self, *a, **k):
@@ -508,6 +509,14 @@ class _ErpFalso:
             if type(self).falhar_prazos:
                 raise RuntimeError("Column unknown INATIVO")
             return [(21, "14 DIAS", 0), (225, " 14  E 21 DIAS ", None), (51, "7 DIAS", 0), (27, "90 DIAS", 1), (9, None, 0)]
+        if sql.startswith("SELECT ID_FUNCIONARIO, CPF, ID_EMPRESA, ID_SETOR FROM FUNCIONARIOS"):
+            assert "COALESCE(INATIVO, 0) = 0" in sql  # o ERP só devolve os ativos
+            return [(900, "123.456.789-01", 1, 5), (901, b"11122233344", 5, None), (902, "", 1, 5),
+                    (903, "1234", 0, 3)]  # sem CPF ou com CPF pela metade fica de fora
+        if sql.startswith("SELECT ID_SETOR, NOME FROM SETORES"):
+            if type(self).falhar_funcionarios:
+                raise RuntimeError("Table unknown SETORES")
+            return [(5, " MANUTENCAO "), (7, b"ALMOXARIFADO"), (9, None)]
         if sql.startswith("SELECT p.ID_PARCELA,"):
             # (parcela, título, número, vencimento, vencimento anterior, quitação, quitado, paga em parte, valor,
             #  recebido, juros, abatimento), como o ERP guarda
@@ -545,6 +554,7 @@ class TestPedidosUmAUm(unittest.TestCase):
         _ErpFalso.falhar_cnpj = False
         _ErpFalso.falhar_detalhes = False
         _ErpFalso.falhar_prazos = False
+        _ErpFalso.falhar_funcionarios = False
         _ErpFalso.chamadas = []
 
     def tearDown(self):
@@ -660,6 +670,26 @@ class TestPedidosUmAUm(unittest.TestCase):
         tabelas = {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")}
         self.assertFalse({"clientes_prazo", "prazos_erp"} & tabelas)
         self.assertIn("clientes_cnpj", tabelas)
+        self.assertFalse(c.desatualizado())  # espera a próxima cópia
+        c._con.close()
+
+    def test_funcionarios_e_setores(self):
+        c = self.atualizar()
+        self.assertFalse(c.sem_funcionarios)
+        self.assertEqual(sorted(c.consulta("SELECT * FROM funcionarios_erp")),
+                         [(900, "12345678901", 1, 5), (901, "11122233344", 5, 0)])
+        self.assertEqual(sorted(c.consulta("SELECT * FROM setores_erp")), [(5, "MANUTENCAO"), (7, "ALMOXARIFADO"), (9, "")])
+        self.assertNotIn("funcionarios_erro", c.info)
+        c._con.close()
+
+    def test_falha_nos_funcionarios_deixa_as_duas_tabelas_de_fora(self):
+        _ErpFalso.falhar_funcionarios = True
+        c = self.atualizar()
+        self.assertTrue(c.sem_funcionarios)
+        self.assertIn("SETORES", c.info["funcionarios_erro"])
+        tabelas = {r[0] for r in c.consulta("SELECT table_name FROM information_schema.tables")}
+        self.assertFalse({"funcionarios_erp", "setores_erp"} & tabelas)
+        self.assertIn("prazos_erp", tabelas)
         self.assertFalse(c.desatualizado())  # espera a próxima cópia
         c._con.close()
 

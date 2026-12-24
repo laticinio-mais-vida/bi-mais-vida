@@ -1,6 +1,8 @@
 // Página Custo Pessoal (RH): o RH envia os extratos mensais da folha em PDF (um por empregador) e a página monta o custo
 // de cada pessoa e de cada setor, no lugar da planilha preenchida à mão, com o Excel para baixar. A conta fica no
-// servidor (bi/custo_pessoal.py); aqui é a apresentação. Duas visões para comparar: "Por setor" (os setores do Magis,
+// servidor (bi/custo_pessoal.py); aqui é a apresentação. A troca de setor (bi/gravacao_setor.py): a aba da planilha e
+// o setor de quem não é da Laticínio mudam só no BI; o setor de quem é da Laticínio vai para o Magis pelo coletor, com
+// confirmação, e o BI muda quando ele confirma. Duas visões para comparar: "Por setor" (os setores do Magis,
 // com o total de cada empresa) e "Como a planilha" (as abas da planilha antiga). Quem está sem setor aparece no
 // quadro "Sem setor", para escolher ali; os setores à parte e o pró-labore ficam fora do total geral.
 import { api, esc, fmt, icone, toast, guardar, ler, irParaLogin, ligarTooltips } from "./util.js";
@@ -16,6 +18,10 @@ let expandida = false; // a tabela cobrindo a tela, numa camada no body (botão 
 let animar = true; // a entrada animada só ao abrir a página ou trocar o mês; redesenhos (abrir setor, excluir) não piscam
 let recente = null; // o que acabou de mudar e ganha uma transição curta: "abrir:<setor>", "excluir" ou "expandir"
 let excluindo = null; // o extrato com a confirmação de exclusão aberta na própria linha (id)
+let trocaAberta = false, busca = ""; // o quadro "Trocar o setor de alguém" e o que se digitou nele
+let confirmando = null; // as trocas esperando o "Confirmar" (a lista com o antes e o depois, na própria página)
+let quemAberto = false, quem = null; // "Quem pode gravar o setor no Magis" (só o administrador): aberto e a lista
+let acompanhando = null; // o temporizador que recarrega enquanto há troca gravando no Magis
 let metodoAberto = false; // o quadro "Como é calculado" aberto (fica aberto quando a página é redesenhada)
 const DICA_VERBAS = "Só muda as colunas à vista; os totais são os mesmos. Desmarcado: salário, gratificação/prêmio, horas extras 50% e comissão, mais a conta (total das verbas, provisões, INSS, FGTS, multa e total). Marcado: também salário-família, ajuda de custo, triênio, feriado, horas 100%/domingo, DSR, adicional noturno, insalubridade, periculosidade, outros proventos e, à parte, as férias e a rescisão pagas no mês.";
 const abertos = new Set(); // os setores abertos (as pessoas à vista)
@@ -59,7 +65,16 @@ export function montarCustoPessoal(container) {
   raiz.querySelector("#cp-arquivo-pdf").addEventListener("change", (ev) => enviarExtratos([...ev.target.files], ev.target));
   raiz.addEventListener("click", aoClicar);
   raiz.addEventListener("change", aoMudar);
-  raiz.addEventListener("toggle", (ev) => { if (ev.target.matches?.(".metodo details")) metodoAberto = ev.target.open; }, true);
+  raiz.addEventListener("toggle", (ev) => {
+    if (ev.target.matches?.(".metodo details")) metodoAberto = ev.target.open;
+    if (ev.target.matches?.(".cp-troca > details")) {
+      trocaAberta = ev.target.open;
+      ev.target.parentElement.classList.toggle("cp-abrindo", trocaAberta);
+      if (trocaAberta) raiz.querySelector("#cp-busca")?.focus();
+    }
+    if (ev.target.matches?.(".cp-quem")) { quemAberto = ev.target.open; if (quemAberto && !quem) abrirQuem(); }
+  }, true);
+  raiz.addEventListener("input", (ev) => { if (ev.target.id === "cp-busca") { busca = ev.target.value; filtrarTroca(); } });
   document.removeEventListener("keydown", aoTeclar);
   document.addEventListener("keydown", aoTeclar);
   window.removeEventListener("hashchange", aoSair);
@@ -98,7 +113,10 @@ function desenhar() {
     ? `${mesExtenso(dados.competencia)} · ${dados.extratos.length} extrato(s) · ${dados.total.pessoas} pessoa(s) no total`
     : "Os extratos da folha viram o custo por setor";
   corpo.innerHTML = [cartaoExtratos(), dados.linhas.length ? resumo() : "", cartaoPendentes(), expandida ? "" : tabela(),
-    aParte(), cartaoAvisos(), metodo()].join("");
+    aParte(), cartaoTroca(), cartaoAvisos(), metodo()].join("");
+  filtrarTroca();
+  reporEscolhas();
+  acompanhar();
   corpo.classList.toggle("cp-quieto", !animar);
   animar = false;
   ligarTooltips(corpo);
@@ -172,10 +190,11 @@ function cartaoPendentes() {
     <div class="cartao-cab"><div><h3>${icone("alerta")}Sem ${campo === "grupo" ? "aba da planilha" : "setor"} (${faltam.length})</h3>
       <p class="sub">Pessoas dos extratos que ainda não têm ${campo === "grupo" ? "a aba da planilha" : "setor"}: admissões novas,
       ou quem ainda não tem ${campo === "grupo" ? "aba" : "setor"} cadastrado. Escolha e grave; a escolha vale para os próximos meses (pelo CPF).</p></div>
-      <button type="button" class="btn primario" data-gravar-pendentes="${campo}">${icone("disco")}<span>Gravar</span></button></div>
+      <button type="button" class="btn primario" data-gravar="pendentes">${icone("disco")}<span>Gravar</span></button></div>
     <div class="tabela-rolagem"><table class="dados cp-tab-pend"><thead><tr><th>Pessoa</th><th>Função</th><th>Empresa</th><th>${campo === "grupo" ? "Aba da planilha" : "Setor"}</th></tr></thead>
     <tbody>${faltam.map((x) => `<tr data-cpf="${esc(x.cpf)}" data-nome="${esc(x.nome)}"><td>${esc(x.nome)}</td><td>${esc(x.cargo)}</td><td>${esc(x.unidade)}</td>
-      <td><select class="cp-sel" data-campo="${campo}">${opcoes(lista, "")}</select></td></tr>`).join("")}</tbody></table></div>
+      <td>${campo === "setor" ? seletorSetor(x) : `<select class="cp-sel" data-campo="grupo" data-atual="">${opcoes(lista, "")}</select>`}</td></tr>`).join("")}</tbody></table></div>
+    ${confirmacao("pendentes")}
   </section>`;
 }
 
@@ -247,9 +266,131 @@ function aParte() {
     ${a.length ? `<div class="tabela-rolagem"><table class="dados cp-tab"><thead><tr><th>Pessoa</th>${cols.map((c) => `<th>${esc(c.titulo)}</th>`).join("")}</tr></thead>
       <tbody>${a.map((x) => `<tr class="cp-pessoa"><td><b>${esc(x.nome)}</b><small>${esc(x.setor)} · ${esc(x.cargo)}</small></td>${cols.map((c) => celula(c, x[c.id])).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr><td>Total à parte</td>${cols.map((c) => celula(c, somar(a)[c.id])).join("")}</tr></tfoot></table></div>` : ""}
-    ${p.length ? `<table class="dados cp-prolabore"><thead><tr><th>Pró-labore</th><th>Empresa</th><th>Valor</th><th>INSS da empresa (20%)</th></tr></thead>
-      <tbody>${p.map((x) => `<tr><td>${esc(x.nome)}</td><td>${esc(x.unidade)}</td><td>${r$(x.valor)}</td><td>${r$(x.inss)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${p.length ? `<div class="tabela-rolagem cp-prolabore"><table class="dados"><thead><tr><th>Pró-labore</th><th>Empresa</th><th>Valor</th><th>INSS da empresa (20%)</th></tr></thead>
+      <tbody>${p.map((x) => `<tr><td>${esc(x.nome)}</td><td>${esc(x.unidade)}</td><td>${r$(x.valor)}</td><td>${r$(x.inss)}</td></tr>`).join("")}</tbody></table></div>` : ""}
   </section>`;
+}
+
+// --- a troca de setor -------------------------------------------------------------------------------------------
+const troca = () => dados.troca || { pessoas: {}, setores_erp: [] };
+const doErp = (cpf) => troca().pessoas[cpf] || { destino: "bi" };
+const vaiAoMagis = (cpf) => doErp(cpf).destino === "erp";
+const gravando = (cpf) => doErp(cpf).ultimas?.setor?.situacao === "aguardando";
+const dia = (iso) => (iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+
+// Por que o setor desta pessoa não pode ser trocado agora (vazio = pode). Só quem vai ao Magis tem motivo.
+function travaDoSetor(cpf) {
+  const p = doErp(cpf);
+  if (p.destino !== "erp") return "";
+  if (p.indisponivel || troca().indisponivel) return `Agora não dá para trocar no Magis: ${p.indisponivel || troca().indisponivel}.`;
+  if (!troca().pode_erp) return "O setor desta pessoa fica no Magis. Só quem o administrador marcou pode trocá-lo (em “Quem pode gravar o setor no Magis”).";
+  if (gravando(cpf)) return "Há uma troca deste setor gravando no Magis.";
+  return "";
+}
+
+// O seletor do setor: para quem é da Laticínio, só os setores do Magis (sem "Outro"); para os outros, os do BI.
+function seletorSetor(x) {
+  const atual = x.setor || "";
+  if (!vaiAoMagis(x.cpf)) {
+    return `<select class="cp-sel" data-campo="setor" data-atual="${esc(atual)}" aria-label="Setor de ${esc(x.nome)}">${opcoes(dados.setores, atual)}</select>`;
+  }
+  const lista = troca().setores_erp || [];
+  const trava = travaDoSetor(x.cpf);
+  const fora = atual && !lista.includes(atual) ? `<option selected>${esc(atual)}</option>` : "";
+  return `<span class="cp-sel-magis"><select class="cp-sel" data-campo="setor" data-atual="${esc(atual)}" data-magis aria-label="Setor de ${esc(x.nome)} no Magis"${trava ? " disabled" : ""}>
+      <option value="">Escolha…</option>${fora}${lista.map((s) => `<option${s === atual ? " selected" : ""}>${esc(s)}</option>`).join("")}</select>
+    <span class="cp-tag-magis" tabindex="0" data-tt="${esc(trava || "Este setor vai também para o cadastro do funcionário no Magis.")}">${icone(trava ? "cadeado" : "disco")}Magis</span></span>`;
+}
+
+// A última troca de cada campo, embaixo do nome: quem trocou e quando, ou a situação da troca no Magis.
+function situacao(cpf) {
+  const u = doErp(cpf).ultimas || {};
+  const partes = [];
+  const s = u.setor;
+  if (s?.situacao === "aguardando") partes.push(`<span class="cp-sit gravando">${icone("relogio")}Gravando no Magis: ${esc(s.antes || "sem setor")} → ${esc(s.novo)}${s.tentativas ? " (o cadastro estava em uso; tentando de novo)" : ""}</span>`);
+  else if (s && ["recusado", "falhou", "expirado"].includes(s.situacao)) partes.push(`<span class="cp-sit erro">${icone("alerta")}Não gravou no Magis (${esc(s.novo)}): ${esc(s.erro || "sem motivo")}${s.setor_lido_nome ? `. No Magis está ${esc(s.setor_lido_nome)}` : ""}</span>`);
+  else if (s) partes.push(`<span class="cp-sit">Setor trocado por ${esc(s.pedido_por_nome || "usuário excluído")} em ${esc(dia(s.pedido_em))}${s.destino === "erp" ? " (no Magis)" : ""}</span>`);
+  if (u.grupo) partes.push(`<span class="cp-sit">Aba trocada por ${esc(u.grupo.pedido_por_nome || "usuário excluído")} em ${esc(dia(u.grupo.pedido_em))}</span>`);
+  if (doErp(cpf).motivo) partes.push(`<span class="cp-sit">${esc(doErp(cpf).motivo)}</span>`);
+  return partes.join("");
+}
+
+// Trocar o setor ou a aba de qualquer pessoa (vale pelo CPF, para os próximos meses também).
+function cartaoTroca() {
+  const pessoas = [...dados.linhas, ...(dados.a_parte || [])].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  if (!pessoas.length) return "";
+  const linhas = pessoas.map((x) => `<tr data-cpf="${esc(x.cpf)}" data-nome="${esc(x.nome)}" data-busca="${esc(normal(`${x.nome} ${x.cargo} ${x.setor || ""} ${x.grupo || ""}`))}" hidden>
+      <td><b>${esc(x.nome)}</b><small>${esc(x.cargo)} · ${esc(x.unidade)}</small>${situacao(x.cpf)}</td>
+      <td>${seletorSetor(x)}</td>
+      <td><select class="cp-sel" data-campo="grupo" data-atual="${esc(x.grupo || "")}" aria-label="Aba da planilha de ${esc(x.nome)}">${opcoes(dados.grupos, x.grupo || "")}</select></td></tr>`).join("");
+  const t = troca();
+  return `<section class="cartao secao entra cp-troca" style="--i:6">
+    <details${trocaAberta ? " open" : ""}>
+      <summary><div class="cp-troca-cab"><h3>${icone("lapis")}Trocar o setor de alguém</h3>
+        <p class="sub">Procure a pessoa pelo nome, a função ou o setor, troque o setor ou a aba da planilha e grave. A troca vale
+        pelo CPF, neste mês e nos próximos. O setor de quem é da Laticínio (marcado <b>Magis</b>) vai também para o
+        cadastro do funcionário no Magis; o das outras empresas e a aba da planilha ficam só no BI.</p></div></summary>
+      <div class="cp-troca-corpo">
+        <div class="cp-troca-barra">
+          <label class="cp-busca">${icone("busca")}<input type="search" id="cp-busca" placeholder="Digite ao menos 2 letras…" value="${esc(busca)}" autocomplete="off"></label>
+          <button type="button" class="btn primario" data-gravar="troca">${icone("disco")}<span>Gravar trocas</span></button>
+        </div>
+        ${t.indisponivel && t.pode_erp ? `<p class="cp-troca-aviso">${icone("info")}<span>O setor no Magis não pode ser trocado agora: ${esc(t.indisponivel)}. A aba da planilha e as outras empresas seguem.</span></p>` : ""}
+        ${confirmacao("troca")}
+        <p class="sub cp-troca-vazio" id="cp-troca-vazio"></p>
+        <div class="tabela-rolagem"><table class="dados cp-tab-pend cp-tab-troca"><thead><tr><th>Pessoa</th><th>Setor</th><th>Aba da planilha</th></tr></thead>
+          <tbody>${linhas}</tbody></table></div>
+        ${t.admin ? quemPode() : ""}
+      </div>
+    </details>
+  </section>`;
+}
+
+// A confirmação na própria página, com o antes e o depois de cada troca e para onde ela vai.
+function confirmacao(onde) {
+  if (!confirmando || confirmando.onde !== onde) return "";
+  const magis = confirmando.itens.filter((i) => i.magis).length;
+  return `<div class="cp-confirma-troca${recente === "confirmar" ? " cp-novo" : ""}" role="alertdialog" aria-label="Confirmar as trocas">
+    <b>${icone("alerta")}Confira antes de gravar</b>
+    <ul>${confirmando.itens.map((i) => `<li><span class="quem">${esc(i.nome)}</span>
+      <span class="de">${i.campo === "grupo" ? "aba " : ""}${esc(i.antes || (i.campo === "grupo" ? "sem aba" : "sem setor"))}</span>${icone("proximo")}<b>${esc(i.novo)}</b>
+      <em class="${i.magis ? "magis" : ""}">${i.magis ? "vai para o Magis" : "fica no BI"}</em></li>`).join("")}</ul>
+    ${magis ? `<p class="sub">${magis === 1 ? "O setor marcado “vai para o Magis” muda" : `Os ${magis} setores marcados “vai para o Magis” mudam`} no cadastro do funcionário no Magis, pelo coletor, em até um minuto; o BI muda quando ele confirmar. Se o setor no Magis tiver mudado nesse meio-tempo, nada é gravado e a página avisa.</p>` : ""}
+    <div class="cp-confirma-botoes"><button type="button" class="btn" data-cancelar-troca>Cancelar</button>
+      <button type="button" class="btn primario" data-confirmar-troca>${icone("disco")}<span>Confirmar ${confirmando.itens.length === 1 ? "a troca" : `as ${confirmando.itens.length} trocas`}</span></button></div>
+  </div>`;
+}
+
+// Só o administrador: quem pode gravar o setor no Magis (as pessoas que têm a página).
+function quemPode() {
+  const lista = quem ? (quem.pessoas.length ? `<div class="cc-pessoas">${quem.pessoas.map((p) => `<label class="cc-pessoa"><input type="checkbox" data-quem="${p.id}"${quem.config.gravar_erp.includes(p.id) ? " checked" : ""}>
+      <span><b>${esc(p.nome)}</b><small>${esc(p.login)}${p.admin ? " · administrador" : ""}</small></span></label>`).join("")}</div>
+      <div class="cp-confirma-botoes"><button type="button" class="btn primario" data-salvar-quem>${icone("disco")}<span>Salvar</span></button></div>`
+    : `<p class="sub">Ninguém tem a página Custo Pessoal ainda.</p>`) : `<div class="esqueleto" style="height:80px"></div>`;
+  return `<details class="cp-quem"${quemAberto ? " open" : ""}><summary>${icone("cadeado")}Quem pode gravar o setor no Magis</summary>
+    <p class="sub">Só as pessoas marcadas trocam o setor de quem é da Laticínio, que vai para o cadastro do funcionário no
+      Magis. Aparecem aqui as que têm a página Custo Pessoal (em <a href="#/usuarios">Usuários</a>). Ninguém vem marcado, nem você.
+      A gravação também precisa estar ligada no coletor.</p>${lista}</details>`;
+}
+
+const normal = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// Mostra só quem bate com a busca (sem redesenhar a página, para não perder o que já foi escolhido nos outros).
+function filtrarTroca() {
+  if (confirmando?.onde === "troca") return; // na confirmação, as linhas ficam como estão
+  const caixa = raiz.querySelector(".cp-troca");
+  if (!caixa) return;
+  const termos = normal(busca).split(/\s+/).filter(Boolean);
+  let n = 0;
+  caixa.querySelectorAll("tbody tr").forEach((tr) => {
+    const mudou = [...tr.querySelectorAll(".cp-sel")].some((s) => s.value !== (s.dataset.atual || ""));
+    const bate = normal(busca).trim().length >= 2 && termos.every((t) => tr.dataset.busca.includes(t));
+    tr.hidden = !(bate || mudou);
+    if (!tr.hidden) n += 1;
+  });
+  const vazio = caixa.querySelector("#cp-troca-vazio");
+  vazio.textContent = normal(busca).trim().length < 2 ? "Digite o nome de quem você quer trocar." : n ? "" : "Ninguém com esse nome, função ou setor.";
+  caixa.querySelector("table").hidden = !n;
 }
 
 function cartaoAvisos() {
@@ -294,6 +435,10 @@ function metodo() {
             pelas abas da planilha antiga. Quem não tem setor ou aba aparece no quadro do alto para escolher.</li>
           <li><b>Extratos:</b> o mês sai do próprio PDF. Mandar de novo o extrato da mesma empresa e mês troca o anterior;
             excluir um extrato não apaga o setor das pessoas (ele fica guardado pelo CPF).</li>
+          <li><b>Troca de setor:</b> vale pelo CPF. A aba da planilha e o setor de quem é de outra empresa mudam só no BI.
+            O setor de quem é da Laticínio vai também para o cadastro do funcionário no Magis, só entre os setores que
+            existem lá, e só por quem o administrador marcou; o BI muda quando o Magis confirma. Cada troca fica guardada,
+            com quem trocou, quando, o antes e o depois.</li>
         </ol>
       </div>
     </details>
@@ -313,7 +458,7 @@ function somar(lista) {
 
 function aoClicar(ev) {
   if (ev.target.closest("[data-expandir]")) { expandir(!expandida); return; }
-  const alvo = ev.target.closest("[data-abrir],#cp-enviar,[data-excluir],[data-cancelar-exclusao],[data-confirmar-exclusao],[data-gravar-pendentes]");
+  const alvo = ev.target.closest("[data-abrir],#cp-enviar,[data-excluir],[data-cancelar-exclusao],[data-confirmar-exclusao],[data-gravar],[data-cancelar-troca],[data-confirmar-troca],[data-salvar-quem]");
   if (!alvo) return;
   if (alvo.dataset.abrir) {
     const k = alvo.dataset.abrir;
@@ -332,8 +477,15 @@ function aoClicar(ev) {
     desenhar();
   } else if (alvo.dataset.confirmarExclusao) {
     excluir(alvo.dataset.confirmarExclusao, alvo);
-  } else if (alvo.dataset.gravarPendentes) {
-    gravar(alvo.closest("section"), alvo.dataset.gravarPendentes, alvo);
+  } else if (alvo.dataset.gravar) {
+    pedirConfirmacao(alvo.closest("section"), alvo.dataset.gravar);
+  } else if (alvo.hasAttribute("data-cancelar-troca")) {
+    confirmando = null;
+    desenhar();
+  } else if (alvo.hasAttribute("data-confirmar-troca")) {
+    gravar(alvo);
+  } else if (alvo.hasAttribute("data-salvar-quem")) {
+    salvarQuem(alvo);
   }
 }
 
@@ -348,6 +500,7 @@ function aoTeclar(ev) {
   if (ev.key !== "Escape" || !raiz?.isConnected) return;
   if (expandida) expandir(false);
   else if (excluindo != null) { excluindo = null; desenhar(); }
+  else if (confirmando) { confirmando = null; desenhar(); }
 }
 
 // Saindo da página com a tabela expandida: a rolagem da tela volta (a página guarda o estado para a volta).
@@ -376,19 +529,84 @@ function aoMudar(ev) {
   }
 }
 
-async function gravar(caixa, campo, botao) {
-  const itens = [...caixa.querySelectorAll("tr[data-cpf]")].map((tr) => {
-    const v = tr.querySelector(".cp-sel").value;
-    return v && v !== "__novo" && v !== (tr.dataset.atual || "") ? { cpf: tr.dataset.cpf, nome: tr.dataset.nome, [campo]: v } : null;
-  }).filter(Boolean);
+// O que mudou nos seletores (cada troca com o antes que a página mostrava), para a confirmação. Os seletores ficam
+// guardados para voltar como estavam se a pessoa cancelar (o redesenho os refaz).
+function pedirConfirmacao(caixa, onde) {
+  const itens = [];
+  caixa.querySelectorAll("tr[data-cpf]").forEach((tr) => tr.querySelectorAll(".cp-sel").forEach((s) => {
+    if (s.value && s.value !== "__novo" && s.value !== (s.dataset.atual || "")) {
+      itens.push({ cpf: tr.dataset.cpf, nome: tr.dataset.nome, campo: s.dataset.campo, antes: s.dataset.atual || "",
+        novo: s.value, magis: s.dataset.campo === "setor" && s.hasAttribute("data-magis") });
+    }
+  }));
   if (!itens.length) { toast("Nada mudou para gravar.", "aviso"); return; }
+  confirmando = { onde, itens };
+  recente = "confirmar";
+  desenhar();
+  raiz.querySelector("[data-confirmar-troca]")?.focus();
+}
+
+// Depois de redesenhar com a confirmação aberta, os seletores voltam a mostrar o que a pessoa escolheu.
+function reporEscolhas() {
+  if (!confirmando) return;
+  for (const i of confirmando.itens) {
+    const tr = raiz.querySelector(`.cp-${confirmando.onde === "troca" ? "troca" : "pendentes"} tr[data-cpf="${i.cpf}"]`);
+    const s = tr?.querySelector(`.cp-sel[data-campo="${i.campo}"]`);
+    if (!s) continue;
+    if (![...s.options].some((o) => o.value === i.novo)) s.insertAdjacentHTML("beforeend", `<option>${esc(i.novo)}</option>`);
+    s.value = i.novo;
+    tr.hidden = false;
+  }
+}
+
+async function gravar(botao) {
+  const itens = confirmando.itens.map(({ cpf, campo, antes, novo }) => ({ cpf, campo, antes, novo }));
   botao.disabled = true;
   try {
-    const r = await api("/api/rh/custo/cadastro", { json: { itens } });
-    toast(`${r.gravados} pessoa(s) gravada(s).`);
+    const r = await api("/api/rh/custo/troca", { json: { itens } });
+    confirmando = null;
+    const partes = [r.feitos ? `${r.feitos} troca(s) feita(s) no BI` : "", r.no_erp ? `${r.no_erp} pedida(s) ao Magis` : ""].filter(Boolean);
+    toast(partes.length ? `${partes.join(" e ")}.` : "Nada mudou.");
     await carregar(competencia);
   } catch (err) {
     toast(`Não gravou: ${err.message}`, "erro");
+    botao.disabled = false;
+  }
+}
+
+// Enquanto houver troca gravando no Magis, a página se atualiza sozinha (sem atrapalhar quem está escolhendo).
+function acompanhar() {
+  clearTimeout(acompanhando);
+  const algum = Object.values(troca().pessoas).some((p) => p.ultimas?.setor?.situacao === "aguardando");
+  if (!algum) return;
+  acompanhando = setTimeout(() => {
+    const escolhendo = confirmando || [...raiz.querySelectorAll(".cp-sel")].some((s) => s.value !== (s.dataset.atual || ""));
+    if (!raiz.isConnected) return;
+    if (escolhendo) acompanhar();
+    else carregar(competencia);
+  }, 5000);
+}
+
+async function abrirQuem() {
+  try {
+    quem = await api("/api/rh/custo/config");
+  } catch (err) {
+    toast(`Não abriu a lista: ${err.message}`, "erro");
+    quem = null;
+    quemAberto = false;
+  }
+  desenhar();
+}
+
+async function salvarQuem(botao) {
+  const ids = [...raiz.querySelectorAll("[data-quem]")].filter((c) => c.checked).map((c) => Number(c.dataset.quem));
+  botao.disabled = true;
+  try {
+    quem = await api("/api/rh/custo/config", { json: { config: { gravar_erp: ids } } });
+    toast("Quem pode gravar o setor no Magis foi salvo.");
+    await carregar(competencia);
+  } catch (err) {
+    toast(`Não salvou: ${err.message}`, "erro");
     botao.disabled = false;
   }
 }

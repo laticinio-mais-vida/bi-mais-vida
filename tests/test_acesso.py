@@ -226,7 +226,7 @@ class TestMigracao041(BaseBanco):
                                                "049_credito_capas_edicao",
                                                "050_credito_avalistas", "052_remove_areas_faturamento", "053_sincronizacoes",
                                                "054_credito_gravacoes", "055_credito_liberacoes",
-                                               "056_usuarios_setor", "057_rh_custo_pessoal"])
+                                               "056_usuarios_setor", "057_rh_custo_pessoal", "058_rh_trocas_setor"])
         with self.banco.conexao() as con:
             acessos = dict(con.execute("SELECT login, premiacoes FROM usuarios").fetchall())
         tudo = {"abas": ["vendedores", "supervisores", "comissao"], "supervisores": ["marcos", "ronaldo", "valdirene"]}

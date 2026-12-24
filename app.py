@@ -77,6 +77,7 @@ from bi.projecoes import NOME_EQUIPE, ConfigProjecoes, Projetor, SemVendedores  
 from bi.publicacao import (ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, conferir_assinatura,  # noqa: E402
                            gerar_chave)
 from bi.gravacao import GravacoesNoERP  # noqa: E402
+from bi.gravacao_setor import ConfigCustoPessoal, TrocasDeSetor  # noqa: E402
 from bi.liberacao import LiberacoesTemporarias  # noqa: E402
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
@@ -126,6 +127,7 @@ ROTAS_ADMIN = {"/api/config", "/api/config/padrao", "/api/calendario", "/api/atu
                "/api/usuarios", "/api/usuarios/excluir", "/api/projecoes/config", "/api/sugestao/config",
                "/api/sugestao/aprovacao", "/api/sugestao/ajustes", "/api/premiacoes/config", "/api/assistente/config",
                "/api/gestao/config", "/api/gestao/catalogo", "/api/credito/config", "/api/manejo/config",
+               "/api/rh/custo/config",
                "/api/manejo/veredito", "/api/crm/config", "/api/crm/custos/importar", "/api/sincronizacao/pedir",
                *ROTAS_GESTAO_MUDAR}
 # API pública da Gestão (docs/api_publica.md): só leitura, para o servidor de outro aplicativo. Entra só com a chave que
@@ -233,6 +235,11 @@ class Aplicacao:
         # Custo Pessoal do RH: os extratos mensais da folha e o setor de cada pessoa, só no banco do site (no PC, a
         # página avisa e não grava).
         self.custo_pessoal = CustoPessoal(self.banco, self.vps)
+        # A troca de setor do Custo Pessoal: no BI e, para quem é da Laticínio, no cadastro do ERP pelo coletor (como o
+        # limite e o prazo do crédito). Quem pode gravar no ERP é marcado pelo administrador (ConfigCustoPessoal).
+        self.config_custo = ConfigCustoPessoal(self.banco)
+        self.trocas_setor = TrocasDeSetor(self.banco, self.cache, self.config_custo,
+                                          ini.get("publicacao", "chave", fallback="").strip(), self.vps)
         # Manejo da Base: as listas do mês, as justificativas e os vereditos ficam só no banco do site (no PC, a página
         # avisa e nada é montado). As regras (a campanha ligada, os dias, o prazo e a central) são do administrador.
         self.config_manejo = ConfigManejo(self.banco)
@@ -270,6 +277,7 @@ class Aplicacao:
         # Página Sincronização: o sinal do coletor, o pedido de uma leitura na hora e o histórico (só no site).
         self.sincronizacao = Sincronizacao(self.banco, self.cache, self.vps)
         self.sincronizacao.gravacoes = self.gravacoes  # as ordens de gravação vão na resposta do sinal
+        self.sincronizacao.trocas_setor = self.trocas_setor  # e as da troca de setor, depois das do crédito
         self._ultima_verificacao = 0.0
 
     def vigiar_em_segundo_plano(self) -> None:
@@ -861,10 +869,16 @@ class Manipulador(BaseHTTPRequestHandler):
             custo.excluir(corpo.get("id"))
             log.info("%s excluiu o extrato %s do custo pessoal", usuario["login"], corpo.get("id"))
             return self._json({"ok": True})
-        if caminho == "/api/rh/custo/cadastro":  # itens: [{cpf, nome, setor?, grupo?}]
-            n = custo.salvar_cadastro(usuario, corpo.get("itens"))
-            log.info("%s gravou o setor de %s pessoa(s) no custo pessoal", usuario["login"], n)
-            return self._json({"ok": True, "gravados": n})
+        if caminho == "/api/rh/custo/troca":  # itens: [{cpf, campo, antes, novo}] (bi/gravacao_setor.py)
+            try:
+                r = self.app.trocas_setor.pedir(usuario, corpo.get("itens"))
+            except PermissionError as e:
+                return self._erro(str(e), HTTPStatus.FORBIDDEN)
+            return self._json({"ok": True, **r})
+        if caminho == "/api/rh/custo/config":  # quem pode gravar o setor no ERP (só o administrador: ROTAS_ADMIN)
+            cfg = self.app.config_custo.salvar(corpo.get("config") or {}, usuario)
+            log.info("%s salvou quem pode gravar o setor no ERP: %s", usuario["login"], cfg)
+            return self._json({"ok": True, **self.app.trocas_setor.configuracao(self.app.usuarios.listar(), cfg)})
         if caminho == "/api/rh/custo/exportar":  # competencia e visao (setor ou grupo)
             visao = "grupo" if corpo.get("visao") == "grupo" else "setor"
             d = custo.tabela(corpo.get("competencia"))
@@ -1546,8 +1560,13 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json(self.app.sincronizacao.situacao(usuario))
             if url.path == "/api/rh/custo":  # competencia=AAAA-MM (vazia = a mais recente)
                 if self._pode_custo(usuario):
-                    return self._json(self.app.custo_pessoal.tabela(q.get("competencia")))
+                    d = self.app.custo_pessoal.tabela(q.get("competencia"))
+                    if d.get("ativo"):
+                        d["troca"] = self.app.trocas_setor.para_a_pagina(usuario)
+                    return self._json(d)
                 return
+            if url.path == "/api/rh/custo/config":  # quem pode gravar o setor no ERP (só o administrador)
+                return self._json(self.app.trocas_setor.configuracao(self.app.usuarios.listar()))
             if url.path == "/api/inadimplencia":
                 if "inadimplencia" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)

@@ -1,8 +1,14 @@
-"""A ordem de gravação no ERP: o que o site entrega ao coletor para ele mudar o limite e o prazo de um cliente.
+"""A ordem de gravação no ERP: o que o site entrega ao coletor para ele mudar uma coisa no cadastro do ERP.
 
-O site nunca manda comando nem SQL ao coletor. Manda uma ordem com campos fixos: o número dela, o cliente, o limite e o
-prazo que a pessoa viu no cadastro (antes), o limite e o prazo novos e a hora do pedido. O que o coletor faz com ela
-está escrito no código dele (bi/fb_gravacao.py): uma instrução só, sempre a mesma.
+Há dois tipos de ordem, cada um com os seus campos fixos:
+- limite_prazo (página Reavaliação de Crédito, bi/gravacao.py): o número dela, o cliente, o limite e o prazo que a
+  pessoa viu no cadastro (antes), o limite e o prazo novos e a hora do pedido;
+- setor_funcionario (página Custo Pessoal, bi/gravacao_setor.py): o número dela, o funcionário (ID_FUNCIONARIO), os
+  11 dígitos do CPF dele, o setor que a pessoa viu (antes), o setor novo (o número e o nome em SETORES) e a hora.
+
+O site nunca manda comando nem SQL ao coletor. O que o coletor faz com cada tipo está escrito no código dele
+(bi/fb_gravacao.py): uma instrução por tipo, sempre a mesma. Os números das ordens dos dois tipos vêm da mesma
+sequência no site (a de credito_gravacoes): nunca há duas ordens com o mesmo número.
 
 A ordem vai assinada com a chave do envio dos dados ([publicacao] chave, a mesma nos dois lados; HMAC-SHA256 de todos os
 campos). O coletor confere a assinatura e o formato de cada campo antes de abrir o banco, e de novo no processo que
@@ -20,6 +26,8 @@ import time
 
 VERSAO = 1
 TIPO = "limite_prazo"
+TIPO_SETOR = "setor_funcionario"
+TIPOS = (TIPO, TIPO_SETOR)  # os que este código conhece (o coletor conta ao site no sinal)
 VALIDADE = 15 * 60  # segundos: a mesma folga de relógio do envio dos dados (bi/publicacao.py)
 MAX_NOME = 100
 MAX_POR_VEZ = 20  # ordens numa resposta do site
@@ -46,12 +54,27 @@ def _reais(valor, nome: str) -> float:
     return round(float(valor), 2)
 
 
+def _cpf(valor) -> str:
+    if not isinstance(valor, str) or len(valor) != 11 or not valor.isdigit():
+        raise OrdemInvalida("o CPF da ordem não tem os 11 dígitos")
+    return valor
+
+
 def _limpa(ordem) -> dict:
     """Só os campos conhecidos, cada um no tipo certo. OrdemInvalida para o resto."""
     if not isinstance(ordem, dict):
         raise OrdemInvalida("ordem em formato desconhecido")
-    if ordem.get("v") != VERSAO or ordem.get("tipo") != TIPO:
+    if ordem.get("v") != VERSAO or ordem.get("tipo") not in TIPOS:
         raise OrdemInvalida("ordem de um tipo que este coletor não conhece")
+    if ordem["tipo"] == TIPO_SETOR:
+        nome = ordem.get("setor_nome")
+        if not isinstance(nome, str) or not nome_prazo(nome) or len(nome) > MAX_NOME:
+            raise OrdemInvalida("o nome do setor da ordem não é um texto válido")
+        return {"v": VERSAO, "tipo": TIPO_SETOR, "id": _inteiro(ordem.get("id"), "o número", 1),
+                "funcionario": _inteiro(ordem.get("funcionario"), "o funcionário", 1), "cpf": _cpf(ordem.get("cpf")),
+                "setor_antes": _inteiro(ordem.get("setor_antes"), "o setor de antes", 0),  # 0 = estava sem setor
+                "setor": _inteiro(ordem.get("setor"), "o setor novo", 1), "setor_nome": nome_prazo(nome),
+                "pedida_em": _inteiro(ordem.get("pedida_em"), "a hora", 1)}
     nome = ordem.get("prazo_nome")
     if not isinstance(nome, str) or not nome_prazo(nome) or len(nome) > MAX_NOME:
         raise OrdemInvalida("o nome do prazo da ordem não é um texto válido")
@@ -66,6 +89,9 @@ def _limpa(ordem) -> dict:
 
 
 def _texto(o: dict) -> str:
+    if o["tipo"] == TIPO_SETOR:
+        return "\n".join(["gravacao-erp", str(o["v"]), o["tipo"], str(o["id"]), str(o["funcionario"]), o["cpf"],
+                          str(o["setor_antes"]), str(o["setor"]), o["setor_nome"], str(o["pedida_em"])])
     return "\n".join(["gravacao-erp", str(o["v"]), o["tipo"], str(o["id"]), str(o["cliente"]),
                       f"{o['limite_antes']:.2f}", str(o["prazo_antes"]), f"{o['limite']:.2f}", str(o["prazo"]),
                       o["prazo_nome"], str(o["pedida_em"])])
@@ -82,6 +108,17 @@ def montar(chave: str, id_: int, cliente: int, limite_antes: float, prazo_antes:
         raise OrdemInvalida("o site está sem a chave em [publicacao] no config.ini")
     o = _limpa({"v": VERSAO, "tipo": TIPO, "id": id_, "cliente": cliente, "limite_antes": limite_antes,
                 "prazo_antes": int(prazo_antes or 0), "limite": limite, "prazo": prazo, "prazo_nome": prazo_nome,
+                "pedida_em": int(time.time() if pedida_em is None else pedida_em)})
+    return {**o, "assinatura": _assinatura(chave, o)}
+
+
+def montar_setor(chave: str, id_: int, funcionario: int, cpf: str, setor_antes: int | None, setor: int,
+                 setor_nome: str, pedida_em: float | None = None) -> dict:
+    """No site: a ordem de troca do setor de um funcionário, pronta para ir na resposta do sinal, já assinada."""
+    if not chave:
+        raise OrdemInvalida("o site está sem a chave em [publicacao] no config.ini")
+    o = _limpa({"v": VERSAO, "tipo": TIPO_SETOR, "id": id_, "funcionario": funcionario, "cpf": cpf,
+                "setor_antes": int(setor_antes or 0), "setor": setor, "setor_nome": setor_nome,
                 "pedida_em": int(time.time() if pedida_em is None else pedida_em)})
     return {**o, "assinatura": _assinatura(chave, o)}
 

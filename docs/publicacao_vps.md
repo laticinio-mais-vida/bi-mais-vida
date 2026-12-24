@@ -173,10 +173,10 @@ O que muda no dia a dia:
    usuário. Conferido em 15/12/2026 numa cópia do banco: como `SYSDBA`, e pulando o item 2 de propósito, incluir,
    alterar, apagar, criar tabela e apagar tabela foram todos recusados pelo Firebird
    (`attempted update during read-only transaction`).
-2. **O programa só manda consultas (`SELECT`).** As 34 consultas da extração estão escritas no código, nada vem de
+2. **O programa só manda consultas (`SELECT`).** As 36 consultas da extração estão escritas no código, nada vem de
    fora, e os testes automáticos conferem uma a uma. Qualquer outro comando é recusado antes de chegar ao banco.
 3. **Usuário só de leitura (o mais seguro; hoje não está em uso).** Com um usuário que só tem permissão de ler as
-   23 tabelas do painel, o banco recusa a gravação também pela permissão. Em 15/12/2026 o TI e o responsável pelo BI
+   25 tabelas do painel, o banco recusa a gravação também pela permissão. Em 15/12/2026 o TI e o responsável pelo BI
    decidiram usar o `SYSDBA`, o administrador do banco: com ele valem os itens 1 e 2. Para trocar depois, veja
    [Usuário de leitura no Firebird](#usuário-de-leitura-no-firebird).
 
@@ -185,9 +185,10 @@ nenhuma na rede (só faz conexões de saída) e não fica conectado: conecta, l�
 
 ### Gravação do limite e do prazo no ERP
 
-Desde dez/2026 o coletor pode fazer **uma** gravação no ERP: o limite de crédito e o prazo do cadastro de um cliente,
-quando alguém com a permissão pede no site (página Reavaliação de Crédito, botão "Gravar no ERP"; veja o README,
-"Gravar no ERP"). Vem **desligada**: o coletor só passa a gravar quando alguém escreve `ligada = sim` em `[gravacao]`
+Desde dez/2026 o coletor pode fazer **duas** gravações no ERP, quando alguém com a permissão pede no site: o limite de
+crédito e o prazo do cadastro de um cliente (página Reavaliação de Crédito, botão "Gravar no ERP"; veja o README,
+"Gravar no ERP") e o setor do cadastro de um funcionário da Laticínio (página Custo Pessoal, "Trocar o setor de
+alguém"; veja "Troca de setor no ERP", abaixo). Vem **desligada**: o coletor só passa a gravar quando alguém escreve `ligada = sim` em `[gravacao]`
 no `config.ini` dele. O site não consegue ligar.
 
 O que o coletor faz com um pedido:
@@ -219,8 +220,34 @@ em 21/12/2026 numa cópia do banco, com o Firebird 2.1 (`logs/ensaio_gravacao_mo
 **Para desligar na hora:** `ligada = nao` no mesmo lugar (ou `docker stop bi_coletor`, que para tudo). Os pedidos que
 estiverem esperando expiram em 3 minutos, sem gravar.
 
-O usuário do Firebird precisa poder alterar essas três colunas de `CLIENTES`. O `SYSDBA`, em uso desde 15/12/2026, pode.
-Com um usuário só de leitura, a gravação é recusada pelo banco e a página mostra o erro.
+O usuário do Firebird precisa poder alterar essas três colunas de `CLIENTES` (e `ID_SETOR` de `FUNCIONARIOS`, para a
+troca de setor). O `SYSDBA`, em uso desde 15/12/2026, pode. Com um usuário só de leitura, a gravação é recusada pelo
+banco e a página mostra o erro.
+
+### Troca de setor no ERP
+
+Na página Custo Pessoal, em "Trocar o setor de alguém", o setor de quem é da Laticínio (matriz e filiais, CNPJ
+96.845.748) vai também para o cadastro do funcionário no ERP. Usa a mesma chave `[gravacao] ligada` do coletor e o
+mesmo caminho da gravação do crédito (ordem assinada na resposta do sinal, instrução fixa, registro no site, expira em
+3 minutos). O coletor precisa estar com o código que conhece a ordem de setor: o de antes não recebe essas ordens, e a
+página diz que falta atualizá-lo.
+
+1. O coletor relê o funcionário pelo número dele e só grava se o CPF confere com o da pessoa do extrato, se o cadastro
+   está ativo, se o setor ainda é o que a pessoa viu e se o setor novo existe em `SETORES` (e não é um dos
+   "NAO USAR"). Muda uma linha de `FUNCIONARIOS`, uma coluna: `ID_SETOR` (o gatilho do ERP carimba
+   `ULTIMAATUALIZACAO`).
+2. O BI muda o setor da pessoa quando o coletor confirma; a página mostra "gravando" até lá.
+3. Fica só no BI, sem ir ao ERP: a aba da planilha, o setor de quem é de outra empresa (Transportadora, Fazenda) e o de
+   quem é da Laticínio sem um cadastro ativo único com o CPF dele no ERP.
+
+**Quem pode:** no site, na própria página Custo Pessoal, o administrador marca em "Quem pode gravar o setor no Magis"
+as pessoas (entre as que têm a página). Ninguém vem marcado. Na primeira vez, troque o setor de alguém combinado com
+quem olha o cadastro no ERP.
+
+Ensaiado em 24/12/2026 (`logs/ensaio_gravacao_setor.py`). **Atenção:** a trava entre duas conexões (o ERP editando o
+mesmo funcionário) não pode ser ensaiada numa cópia do arquivo `.GDB` tirada com o banco em uso: nela o Firebird não
+percebe o conflito e para com "wrong record version", e o mesmo acontece com a gravação do crédito: é da cópia, não do
+código. Num banco novo, no mesmo Firebird 2.1, a gravação desistiu na hora, como deve. Nunca grave numa cópia assim.
 
 ### Conferir se o coletor está funcionando
 
@@ -1311,7 +1338,7 @@ PostgreSQL, fila), em outros projetos do Docker Compose. E o disco é lento e es
 
 Com o `SYSDBA` o coletor funciona, e o teste de conexão avisa: a permissão deixa de proteger, e ficam a conexão em modo
 somente leitura e o programa, que só manda `SELECT`. O risco que sobra é o da senha: ela fica no `config.ini` da máquina
-Linux, e quem a pegar pode tudo no banco. Com um usuário só de leitura, quem pegar a senha só consegue ler 23 tabelas.
+Linux, e quem a pegar pode tudo no banco. Com um usuário só de leitura, quem pegar a senha só consegue ler 25 tabelas.
 
 Para criar esse usuário, quem tem a senha do `SYSDBA` roda, no servidor do banco, na pasta `bin` do Firebird, de
 preferência fora do horário comercial (o Firebird 2.1 não tem `CREATE USER` em SQL: é pelo `gsec` mesmo):
@@ -1380,10 +1407,10 @@ testes (`tests/test_coletor.py`, `TestSoSelect`) falham se alguém escrever uma.
    de MB no disco (veja os cuidados acima). A montagem já confere que o driver do Firebird carrega; sem ele, a imagem
    nem chega a existir. (Feito em 15/12/2026: 2 min 19 s.)
 7. **Teste de conexão:** `sudo docker compose run --rm coletor python coletor.py --testar`. Ele abre o banco, pergunta
-   ao próprio banco se a conexão está em modo somente leitura, faz um `SELECT` em cada uma das 23 tabelas, confere as
+   ao próprio banco se a conexão está em modo somente leitura, faz um `SELECT` em cada uma das 25 tabelas, confere as
    permissões do usuário (com o `SYSDBA`, avisa), o histórico da carteira, a saída para o site e o relógio. Não manda
    nada. Só siga com `Tudo certo.` no fim. (Feito em 15/12/2026: 7 segundos, `Tudo certo.`, Firebird 2.1.7, conexão
-   somente leitura confirmada pelo banco, as 23 tabelas lidas.)
+   somente leitura confirmada pelo banco, as 25 tabelas lidas.)
 8. **Medir** (abaixo) e acertar os horários em `[coletor]`. (Feito em 15/12/2026.)
 9. **A virada.** (Feita em 15/12/2026, das 17h44 às 17h52.) Nesta ordem:
    - a semente: rode `montar_pacote.ps1 -ComSemente` no PC logo depois da última extração do painel e leve o

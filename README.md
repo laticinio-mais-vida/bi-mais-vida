@@ -2419,13 +2419,14 @@ O coletor faz o que o painel deste computador faz para o site, sem depender da c
 mesma rota). O site não muda e não sabe de onde veio o pacote.
 
 - **A leitura só lê.** A transação é somente leitura (o próprio Firebird recusa gravar nela, seja qual for o usuário)
-  e a conexão recusa o que não for `SELECT` (`bi/fb.py`); as 34 consultas da extração estão escritas no código e os
+  e a conexão recusa o que não for `SELECT` (`bi/fb.py`); as 36 consultas da extração estão escritas no código e os
   testes conferem uma a uma (`tests/test_coletor.py`, `TestSoSelect`). O mais seguro é um usuário do Firebird só com
-  `GRANT SELECT` nas 23 tabelas da extração (`--permissoes`); em 15/12/2026 decidiu-se usar o `SYSDBA`, e o teste de
+  `GRANT SELECT` nas 25 tabelas da extração (`--permissoes`); em 15/12/2026 decidiu-se usar o `SYSDBA`, e o teste de
   conexão avisa.
-- **Grava uma coisa só, e só se ligarem.** Com `[gravacao] ligada = sim` no `config.ini` dele (o padrão é `nao`, e o
-  site não consegue ligar), o coletor atende os pedidos de [Gravar no ERP](#gravar-no-erp): muda o limite e o prazo de
-  um cliente, por uma conexão à parte e uma instrução fixa (`bi/fb_gravacao.py`). O pedido chega na resposta do sinal,
+- **Grava duas coisas só, e só se ligarem.** Com `[gravacao] ligada = sim` no `config.ini` dele (o padrão é `nao`, e o
+  site não consegue ligar), o coletor atende os pedidos de [Gravar no ERP](#gravar-no-erp), que muda o limite e o prazo
+  de um cliente, e os da troca de setor do Custo Pessoal, que muda o setor (`ID_SETOR`) do cadastro de um funcionário
+  da Laticínio. Cada uma por uma conexão à parte e uma instrução fixa (`bi/fb_gravacao.py`). O pedido chega na resposta do sinal,
   como uma ordem assinada com a chave do envio, só com campos (`bi/ordem_gravacao.py`); os testes conferem que nada
   mais grava (`tests/test_fb_gravacao.py`).
 - **Não fica conectado.** Conecta, lê por uns 6 minutos (medido no banco de produção) e desconecta. Com o banco fora

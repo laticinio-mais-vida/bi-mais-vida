@@ -454,16 +454,22 @@ class TestResultados(Base):
     def test_o_que_o_sinal_conta_e_conferido(self):
         self.assertIsNone(validar_do_sinal(None))
         self.assertIsNone(validar_do_sinal("ligada"))
-        self.assertEqual(validar_do_sinal({"ligada": "sim"}), {"ligada": False, "resultados": []})
+        # o coletor de antes da troca de setor não conta os tipos: só o limite e o prazo
+        self.assertEqual(validar_do_sinal({"ligada": "sim"}), {"ligada": False, "resultados": [], "tipos": ["limite_prazo"]})
+        self.assertEqual(validar_do_sinal({"tipos": ["setor_funcionario", "apagar_tudo", 3, "limite_prazo"]})["tipos"],
+                         ["limite_prazo", "setor_funcionario"])
         boa = self.resultado(self.ordem, "recusado", codigo="mudou " * 20, motivo="x" * 900, limite_lido=1e400,
                              prazo_lido=-3, prazo_lido_nome="28   DIAS")
         ruins = [None, "x", {**boa, "id": "7"}, {**boa, "id": True}, {**boa, "pedida_em": None}, {**boa, "em": "ontem"},
                  {**boa, "resultado": "DROP TABLE"}]
         v = validar_do_sinal({"ligada": True, "resultados": [*ruins, boa], "comando": "x"})
-        self.assertEqual((v["ligada"], len(v["resultados"]), sorted(v)), (True, 1, ["ligada", "resultados"]))
+        self.assertEqual((v["ligada"], len(v["resultados"]), sorted(v)), (True, 1, ["ligada", "resultados", "tipos"]))
         r = v["resultados"][0]
         self.assertEqual((len(r["codigo"]), len(r["motivo"]), r["limite_lido"], r["prazo_lido"], r["prazo_lido_nome"]),
                          (20, 400, None, None, "28 DIAS"))
+        setor = validar_do_sinal({"resultados": [{**boa, "setor_lido": 7, "setor_lido_nome": " ALMOX  "},
+                                                 {**boa, "setor_lido": -1}, {**boa, "setor_lido": "7"}]})["resultados"]
+        self.assertEqual([(r["setor_lido"], r["setor_lido_nome"]) for r in setor], [(7, "ALMOX"), (None, None), (None, None)])
         self.assertEqual(len(validar_do_sinal({"resultados": [boa] * 80})["resultados"]), 50)
 
 

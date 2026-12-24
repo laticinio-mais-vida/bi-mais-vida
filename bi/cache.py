@@ -31,9 +31,9 @@ class SemSenhaDoBanco(RuntimeError):
 # acompanha o SQL da extração: consulta em tabela nova sem pôr o nome aqui faz o teste falhar.
 TABELAS_ERP = (
     "AREASCOMERCIAIS", "BRINDES", "CLIENTES", "CONFIGCOMISSAOVENDEDOR", "CONTASRECEBER", "DEVOLUCOESVENDA",
-    "LINHASPRODUCAO", "LISTABRINDE", "LISTADEVOLUCAOVENDA", "LISTAPEDIDOVENDA", "LISTAVENDA", "MOTIVODEVOLUCAO",
+    "FUNCIONARIOS", "LINHASPRODUCAO", "LISTABRINDE", "LISTADEVOLUCAOVENDA", "LISTAPEDIDOVENDA", "LISTAVENDA", "MOTIVODEVOLUCAO",
     "OPCAOPAGAMENTO", "PARCELASCONTASRECEBER", "PEDIDOVENDAS", "PRODUTOS", "PROMOTORES", "REDES", "SEGMENTO",
-    "STATUSPEDIDO", "SUPERVISOR", "VENDAS", "VENDEDORES",
+    "SETORES", "STATUSPEDIDO", "SUPERVISOR", "VENDAS", "VENDEDORES",
 )
 
 TABELAS = {
@@ -202,12 +202,23 @@ TABELAS_PRAZOS = {
     "clientes_prazo": "id INTEGER, id_prazo INTEGER",
     "prazos_erp": "id INTEGER, nome VARCHAR, inativo INTEGER",
 }
+# Os funcionários ativos do ERP (FUNCIONARIOS com INATIVO vazio ou 0) e os setores (SETORES), para a troca de setor da
+# página Custo Pessoal (bi/gravacao_setor.py): a pessoa dos extratos da folha é achada pelo CPF, e a troca vai para o
+# cadastro dela no ERP (ID_SETOR). Só o número, os 11 dígitos do CPF, a empresa (ID_EMPRESA, o estabelecimento:
+# matriz, filial…) e o setor: sem nome, cargo, salário, endereço ou contato. Os inativos ficam de fora: um CPF pode ter
+# um cadastro antigo, de quando a pessoa era de outra empresa, que não é mudado. Fora do recorte do Assistente (o CPF
+# não vai para a IA). Grupo à parte, para o site com o código anterior aceitar o pacote; opcional como os pedidos: sem
+# ele, a troca de setor fica só no BI.
+TABELAS_FUNCIONARIOS = {
+    "funcionarios_erp": "id INTEGER, cpf VARCHAR, id_empresa INTEGER, id_setor INTEGER",
+    "setores_erp": "id INTEGER, nome VARCHAR",
+}
 MAX_OBSERVACAO = 2000  # caracteres da observação do bloqueio (no ERP, a maior tem menos de 300)
 # Todas as tabelas do cache, com as colunas.
 TODAS = {**TABELAS, **TABELAS_DETALHE, **TABELAS_PEDIDOS, **TABELAS_PEDIDOS_DETALHE, **TABELAS_REDE, **TABELAS_CREDITO,
          **TABELAS_PARCELAS, **TABELAS_CARTEIRA, **TABELAS_BRINDES, **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_COMISSAO,
          **TABELAS_COMISSAO_PROMOTORES, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ, **TABELAS_PARCELAS_DETALHE,
-         **TABELAS_PRAZOS}
+         **TABELAS_PRAZOS, **TABELAS_FUNCIONARIOS}
 # As que ficam na memória até o fim da extração, porque o resto dela usa: o último dia com venda sai de vendas_itens, a
 # carteira sai do cadastro, e info só fica pronta no fim. As outras vão para o cache novo assim que são lidas: as
 # ~5 milhões de linhas da extração inteira, juntas na memória, passavam de 1,8 GB.
@@ -262,6 +273,14 @@ def cnpj_digitos(v) -> str | None:
         v = v.decode("cp1252", "replace")
     digitos = "".join(c for c in str(v) if c.isdigit())
     return digitos if len(digitos) == 14 and digitos != "0" * 14 else None
+
+
+def _texto_do_erp(v) -> str:
+    return v.decode("latin-1") if isinstance(v, bytes) else str(v or "")
+
+
+def _so_digitos(v) -> str:
+    return "".join(c for c in _texto_do_erp(v) if c.isdigit())
 
 
 def _observacao(v) -> str | None:
@@ -329,6 +348,7 @@ class Cache:
         self.sem_cnpj = False  # falta o CNPJ dos clientes: a análise de um cadastro novo não liga ao cliente
         self.sem_parcelas_detalhe = False  # faltam as parcelas uma a uma: a página Inadimplência conta por título
         self.sem_prazos = False  # faltam os números dos prazos: a página de crédito não oferece a gravação no ERP
+        self.sem_funcionarios = False  # faltam os funcionários e os setores do ERP: a troca de setor fica só no BI
         # O registro da carteira na extração (bi/carteira.py Carteira, que o painel do PC entrega depois de criar o
         # banco): (ativos, cadastro, data, tabelas do cache anterior) -> as tabelas para o cache novo. None: leva as do
         # cache anterior.
@@ -393,6 +413,7 @@ class Cache:
         sem_cnpj = _tabela_diferente(con, TABELAS_CNPJ) is not None
         sem_parcelas_detalhe = _tabela_diferente(con, TABELAS_PARCELAS_DETALHE) is not None
         sem_prazos = _tabela_diferente(con, TABELAS_PRAZOS) is not None
+        sem_funcionarios = _tabela_diferente(con, TABELAS_FUNCIONARIOS) is not None
         with self._trava:
             if self._con is not None:
                 self._con.close()
@@ -414,6 +435,7 @@ class Cache:
             self.sem_cnpj = sem_cnpj
             self.sem_parcelas_detalhe = sem_parcelas_detalhe
             self.sem_prazos = sem_prazos
+            self.sem_funcionarios = sem_funcionarios
 
     def data_ref(self) -> dt.date | None:
         v = self.info.get("data_ref")
@@ -452,7 +474,8 @@ class Cache:
                     or _tabela_diferente(con, TABELAS_BLOQUEIOS, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_CNPJ, faltar_pode=True)
                     or _tabela_diferente(con, TABELAS_PARCELAS_DETALHE, faltar_pode=True)
-                    or _tabela_diferente(con, TABELAS_PRAZOS, faltar_pode=True))
+                    or _tabela_diferente(con, TABELAS_PRAZOS, faltar_pode=True)
+                    or _tabela_diferente(con, TABELAS_FUNCIONARIOS, faltar_pode=True))
             if nome:
                 raise ValueError(f"a tabela {nome} do cache recebido não tem as colunas esperadas")
             info = dict(con.execute("SELECT chave, valor FROM info").fetchall())
@@ -476,7 +499,8 @@ class Cache:
         redes, crédito, parcelas, a carteira, os brindes, a comissão (das vendas e de promotor), as notas de devolução, o
         bloqueio, o CNPJ, as parcelas uma a uma ou os números dos prazos que não deu para ler ou registrar (pedidos_erro,
         pedidos_detalhe_erro, rede_erro, credito_erro, parcelas_erro, carteira_erro, brindes_erro, comissao_erro,
-        comissao_promotores_erro, devolucoes_notas_erro, bloqueio_erro, cnpj_erro, parcelas_detalhe_erro, prazos_erro)
+        comissao_promotores_erro, devolucoes_notas_erro, bloqueio_erro, cnpj_erro, parcelas_detalhe_erro, prazos_erro,
+        funcionarios_erro)
         esperam a próxima cópia, em vez de extrair tudo de novo a cada minuto."""
         try:
             mtime = self.banco.stat().st_mtime
@@ -497,6 +521,7 @@ class Cache:
                 or (self.sem_cnpj and not self.info.get("cnpj_erro"))
                 or (self.sem_parcelas_detalhe and not self.info.get("parcelas_detalhe_erro"))
                 or (self.sem_prazos and not self.info.get("prazos_erro"))
+                or (self.sem_funcionarios and not self.info.get("funcionarios_erro"))
                 or float(self.info.get("banco_mtime", 0)) < mtime - 1)
 
     # --- extração ------------------------------------------------------------------------
@@ -530,7 +555,8 @@ class Cache:
                                            **TABELAS_CREDITO, **TABELAS_PARCELAS, **TABELAS_CARTEIRA,
                                            **TABELAS_BRINDES, **TABELAS_COMISSAO, **TABELAS_COMISSAO_PROMOTORES,
                                            **TABELAS_DEVOLUCOES_NOTAS, **TABELAS_BLOQUEIOS, **TABELAS_CNPJ,
-                                           **TABELAS_PARCELAS_DETALHE, **TABELAS_PRAZOS}.items()
+                                           **TABELAS_PARCELAS_DETALHE, **TABELAS_PRAZOS,
+                                           **TABELAS_FUNCIONARIOS}.items()
                          if k in dados}
             pedidos = "pedidos_venda" in opcionais
             for nome in {**TABELAS, **TABELAS_DETALHE, **opcionais}:
@@ -984,6 +1010,21 @@ class Cache:
             except Exception as e:
                 log.warning("não deu para ler os números dos prazos (a página de crédito fica sem a gravação no ERP): %s", e)
                 prazos_erro = str(e)[:300]
+            # Os funcionários ativos e os setores (a troca de setor do Custo Pessoal), também à parte e juntos.
+            self.estado["etapa"] = "Lendo os funcionários e os setores"
+            funcionarios_erro = None
+            try:
+                funcionarios = [(i, c, int(e or 0), int(s or 0)) for i, c, e, s in (
+                    (i, _so_digitos(c), e, s) for i, c, e, s in bd.consulta(
+                        "SELECT ID_FUNCIONARIO, CPF, ID_EMPRESA, ID_SETOR FROM FUNCIONARIOS "
+                        "WHERE COALESCE(INATIVO, 0) = 0")) if len(c) == 11]
+                setores = [(i, " ".join(_texto_do_erp(n).split())) for i, n in bd.consulta(
+                    "SELECT ID_SETOR, NOME FROM SETORES")]
+                dados["funcionarios_erp"], dados["setores_erp"] = funcionarios, setores
+                del funcionarios, setores
+            except Exception as e:
+                log.warning("não deu para ler os funcionários e os setores (a troca de setor fica só no BI): %s", e)
+                funcionarios_erro = str(e)[:300]
         # Conectar regrava o cabeçalho do .GDB e muda a data do arquivo. Guardar a data de antes fazia cada
         # extração parecer uma cópia nova (e o painel extraía de novo a cada minuto); a de depois fica parada.
         banco_mtime = copia_mtime if self.ao_vivo else self.banco.stat().st_mtime
@@ -1008,5 +1049,6 @@ class Cache:
             *([("cnpj_erro", cnpj_erro)] if cnpj_erro else []),
             *([("parcelas_detalhe_erro", parcelas_detalhe_erro)] if parcelas_detalhe_erro else []),
             *([("prazos_erro", prazos_erro)] if prazos_erro else []),
+            *([("funcionarios_erro", funcionarios_erro)] if funcionarios_erro else []),
         ]
         return dados

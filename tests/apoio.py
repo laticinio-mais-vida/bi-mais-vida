@@ -27,7 +27,7 @@ from bi.banco import Banco, BancoForaDoAr
 from bi.cache import (TABELAS, TABELAS_BLOQUEIOS, TABELAS_BRINDES, TABELAS_CARTEIRA, TABELAS_CNPJ, TABELAS_COMISSAO,
                       TABELAS_COMISSAO_PROMOTORES, TABELAS_CREDITO, TABELAS_DETALHE, TABELAS_DEVOLUCOES_NOTAS, TABELAS_PARCELAS,
                       TABELAS_PARCELAS_DETALHE, TABELAS_PEDIDOS, TABELAS_PEDIDOS_DETALHE, TABELAS_PRAZOS, TABELAS_REDE,
-                      Cache)
+                      TABELAS_FUNCIONARIOS, Cache)
 from bi.configuracao import _valida, padrao
 from bi.conversas import DETALHES, id_valido, titulo_de
 from bi.metas import Calculadora
@@ -85,6 +85,10 @@ LIMITES = [(1, 5000.0, "28 DIAS"), (2, 2000.0, "A VISTA"), (3, 1000.0, "07 DIAS"
 PRAZOS_ERP = [(3, "A VISTA", 0), (2, "07 DIAS", 0), (51, "7 DIAS", 0), (7, "28 DIAS", 0), (21, "14 DIAS", 0),
               (225, "14 E 21 DIAS", 0), (27, "90 DIAS", 1), (42, "300 DIAS", 0), (82, "300 DIAS", 0)]
 CLIENTES_PRAZO = [(1, 7), (2, 3), (3, 2)]
+# Os funcionários ativos do ERP (número, CPF, empresa, setor) e os setores (número, nome), para a troca de setor do
+# Custo Pessoal. Vazios por padrão: os testes do custo pessoal põem os deles.
+FUNCIONARIOS_ERP: list = []
+SETORES_ERP = [(5, "MANUTENCAO"), (7, "ALMOXARIFADO"), (9, "NAO USAR SETOR PADRAO"), (11, "PRODUCAO")]
 # Parcelas (título, parcelas, pagas, já pago). Os títulos sem linha aqui são de uma parcela só, como os do ERP que
 # não têm nada pago em parte. O 102 foi pago em 2 parcelas; o 103 é um boleto em 2 com a 1ª paga; o 105 recebeu
 # R$ 100 numa parcela paga em parte.
@@ -120,7 +124,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                linhas_bloqueios=BLOQUEIOS, vendas_extras=(), titulos_extras=(), parcelas_extras=(),
                clientes_extras=(), vendedores_extras=(), cnpj: bool = True, linhas_cnpj=CNPJS,
                parcelas_detalhe: bool = True, linhas_parcelas=None, prazos_titulos: dict | None = None,
-               prazos: bool = True, prazos_erp=PRAZOS_ERP, clientes_prazo=CLIENTES_PRAZO) -> Calculadora:
+               prazos: bool = True, prazos_erp=PRAZOS_ERP, clientes_prazo=CLIENTES_PRAZO, funcionarios: bool = True,
+               funcionarios_erp=FUNCIONARIOS_ERP, setores_erp=SETORES_ERP) -> Calculadora:
     """extras: mais clientes (hotel, padaria, bloqueado, inativo, área sem dia), vendas de julho e pedidos de
     setembro, para os indicadores das campanhas. pedidos: False = cache sem a tabela de pedidos (versão anterior).
     redes: {cliente: nome da rede} (padrão: todos SEMANAL); rede: False = cache sem a tabela das redes.
@@ -146,7 +151,9 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
     parcelas dos títulos divididos (padrão: PARCELAS_UMA_A_UMA; os outros títulos ganham uma parcela igual a eles);
     prazos_titulos: {título: prazo combinado} (padrão: "28 DIAS" em todos).
     prazos: False = cache sem os números dos prazos (a gravação no ERP não é oferecida); prazos_erp: os prazos do ERP
-    (ver PRAZOS_ERP); clientes_prazo: (cliente, número do prazo)."""
+    (ver PRAZOS_ERP); clientes_prazo: (cliente, número do prazo).
+    funcionarios: False = cache sem os funcionários e os setores do ERP (a troca de setor fica só no BI);
+    funcionarios_erp: (número, CPF, empresa, setor); setores_erp: (número, nome)."""
     con = duckdb.connect(str(pasta / "cache.duckdb"))
     for nome, colunas in {**TABELAS, **TABELAS_DETALHE, **(TABELAS_PEDIDOS if pedidos else {}),
                           **(TABELAS_REDE if rede else {}), **(TABELAS_CREDITO if credito else {}),
@@ -157,7 +164,8 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
                           **(TABELAS_DEVOLUCOES_NOTAS if devolucoes_notas else {}),
                           **(TABELAS_BLOQUEIOS if bloqueios else {}), **(TABELAS_CNPJ if cnpj else {}),
                           **(TABELAS_PARCELAS_DETALHE if credito and parcelas_detalhe else {}),
-                          **(TABELAS_PRAZOS if prazos else {})}.items():
+                          **(TABELAS_PRAZOS if prazos else {}),
+                          **(TABELAS_FUNCIONARIOS if funcionarios else {})}.items():
         con.execute(f"CREATE TABLE {nome} ({colunas})")
     # (data, vendedor, cliente, tipo, produto, valor, quantidade)
     vendas = [
@@ -288,6 +296,10 @@ def criar_calc(pasta: Path, fora: tuple[int, ...] = (), extras: bool = False, pe
         con.executemany("INSERT INTO prazos_erp VALUES (?, ?, ?)", list(prazos_erp))
     if prazos and clientes_prazo:
         con.executemany("INSERT INTO clientes_prazo VALUES (?, ?)", list(clientes_prazo))
+    if funcionarios and funcionarios_erp:
+        con.executemany("INSERT INTO funcionarios_erp VALUES (?, ?, ?, ?)", list(funcionarios_erp))
+    if funcionarios and setores_erp:
+        con.executemany("INSERT INTO setores_erp VALUES (?, ?)", list(setores_erp))
     con.executemany("INSERT INTO info VALUES (?, ?)", [
         ("data_ref", "2026-09-30"), ("extraido_em", "2026-10-01T08:00:00"), ("banco_mtime", "0"),
         ("banco_copia", "2026-10-01T07:00"), ("inicio", "2026-01-01")])

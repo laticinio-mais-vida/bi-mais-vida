@@ -1,12 +1,13 @@
-"""A gravação do limite e do prazo no ERP, do lado do coletor: a ordem assinada (bi/ordem_gravacao.py) e a única
-instrução de gravação (bi/fb_gravacao.py).
+"""As gravações no ERP, do lado do coletor: a ordem assinada (bi/ordem_gravacao.py) e as duas instruções de gravação
+(bi/fb_gravacao.py): o limite e o prazo de um cliente, e o setor de um funcionário.
 
 Não precisa do Firebird: o banco é um falso no lugar de fdb.connect, com CLIENTES e OPCAOPAGAMENTO na memória e
 transações que confirmam ou desfazem. O comportamento do Firebird de verdade (as travas entre duas conexões, o gatilho
 do ERP) foi ensaiado numa cópia do banco: logs/ensaio_gravacao_limite_prazo.py.
 
 O que os testes de código conferem (como TestSoSelect de tests/test_coletor.py faz com a leitura): fb_gravacao.py só
-executa os três textos fixos dele, e o único que não é SELECT é o UPDATE das três colunas de um cliente.
+executa os seis textos fixos dele, e os únicos que não são SELECT são o UPDATE das três colunas de um cliente e o da
+coluna do setor de um funcionário.
 """
 from __future__ import annotations
 
@@ -21,8 +22,9 @@ import fdb
 from fdb import ibase
 
 from bi import fb, fb_gravacao, ordem_gravacao
-from bi.fb_gravacao import GRAVAR, LER_CLIENTE, LER_PRAZO, GravacaoNoERP, Ocupado
-from bi.ordem_gravacao import OrdemInvalida, conferir, montar
+from bi.fb_gravacao import (GRAVAR, GRAVAR_SETOR, LER_CLIENTE, LER_FUNCIONARIO, LER_PRAZO, LER_SETOR, GravacaoNoERP,
+                             Ocupado)
+from bi.ordem_gravacao import OrdemInvalida, conferir, montar, montar_setor
 
 CHAVE = "chave-de-teste"
 AGORA = 1_800_000_000
@@ -90,10 +92,12 @@ class TestOrdem(unittest.TestCase):
 
 
 class BancoFalso:
-    """No lugar da conexão do fdb: clientes {id: [limite, número do prazo]} e prazos {id: (nome, inativo)}."""
+    """No lugar da conexão do fdb: clientes {id: [limite, número do prazo]} e prazos {id: (nome, inativo)};
+    funcionarios {id: [setor, CPF, inativo]} e setores {id: nome}."""
 
-    def __init__(self, clientes: dict, prazos: dict):
+    def __init__(self, clientes: dict, prazos: dict, funcionarios: dict | None = None, setores: dict | None = None):
         self.clientes, self.prazos = clientes, prazos
+        self.funcionarios, self.setores = funcionarios or {}, setores or {}
         self.executados: list[tuple[str, tuple]] = []
         self.transacoes: list[TransacaoFalsa] = []
         self.em_uso = False            # outra transação está com a linha do cliente
@@ -118,7 +122,9 @@ class TransacaoFalsa:
         return CursorFalso(self)
 
     def commit(self):
-        self.banco.clientes.update(self.pendente)
+        for chave, v in self.pendente.items():
+            (self.banco.funcionarios if isinstance(chave, tuple) else self.banco.clientes).update(
+                {chave[1] if isinstance(chave, tuple) else chave: v})
         self.fim = "confirmada"
 
     def rollback(self):
@@ -144,8 +150,20 @@ class CursorFalso:
             limite, prazo, cliente = params
             self.t.pendente[cliente] = [limite + (1 if b.grava_outro_valor else 0), prazo]
             self.rowcount = 1 if b.linhas_alcancadas is None else b.linhas_alcancadas
+        elif sql is LER_FUNCIONARIO:
+            f = self.t.pendente.get(("f", params[0])) or b.funcionarios.get(params[0])
+            self.linhas = [] if f is None else [tuple(f)]
+        elif sql is LER_SETOR:
+            self.linhas = [(b.setores[params[0]],)] if params[0] in b.setores else []
+        elif sql is GRAVAR_SETOR:
+            if b.em_uso:
+                raise fdb.DatabaseError("lock conflict on no wait transaction", -901, 335544345)
+            setor, funcionario = params
+            atual = b.funcionarios[funcionario]
+            self.t.pendente[("f", funcionario)] = [setor + (1 if b.grava_outro_valor else 0), atual[1], atual[2]]
+            self.rowcount = 1 if b.linhas_alcancadas is None else b.linhas_alcancadas
         else:
-            raise AssertionError(f"SQL que não é um dos três textos fixos: {sql!r}")
+            raise AssertionError(f"SQL que não é um dos seis textos fixos: {sql!r}")
 
     def fetchall(self):
         return list(self.linhas)
@@ -154,9 +172,19 @@ class CursorFalso:
 PRAZOS = {21: ("14 DIAS", 0), 225: ("14 E 21 DIAS ", 0), 27: ("90 DIAS", 1), 3: (b"A VISTA", 0)}
 
 
+SETORES = {5: "MANUTENCAO", 7: b"ALMOXARIFADO", 9: "NAO USAR SETOR PADRAO", 11: "EXPEDIÇÃO "}
+
+
+def ordem_setor(id_=40, funcionario=900, cpf="12345678901", antes=5, setor=7, nome="ALMOXARIFADO", chave=CHAVE,
+                em=AGORA) -> dict:
+    return montar_setor(chave, id_, funcionario, cpf, antes, setor, nome, pedida_em=em)
+
+
 class Base(unittest.TestCase):
     def setUp(self):
-        self.banco = BancoFalso({101: [1500.0, 21], 102: [None, None], 103: [800.004, 3]}, dict(PRAZOS))
+        self.banco = BancoFalso({101: [1500.0, 21], 102: [None, None], 103: [800.004, 3]}, dict(PRAZOS),
+                                {900: [5, "123.456.789-01", 0], 901: [7, "11122233344", 0], 902: [5, "55566677788", 1],
+                                 903: [None, "99988877766", None]}, dict(SETORES))
         for troca in (mock.patch.object(fb, "_api_carregada", True),
                       mock.patch.object(fb_gravacao.fdb, "connect", return_value=self.banco)):
             self.conectar = troca.start()
@@ -299,42 +327,125 @@ class TestExecutar(Base):
         self.assertIn("não conseguiu conectar", r[0]["motivo"])
 
 
+class TestSetor(Base):
+    def atender(self, **campos) -> dict:
+        return self.erp.setor(conferir(CHAVE, ordem_setor(**campos), agora=AGORA))
+
+    def test_grava_uma_coluna_rele_e_confirma(self):
+        self.assertEqual(self.atender(), {"resultado": "gravado", "setor_lido": 5, "setor_lido_nome": "MANUTENCAO"})
+        self.assertEqual(self.banco.funcionarios[900], [7, "123.456.789-01", 0])
+        self.assertEqual([p for sql, p in self.banco.executados if sql is GRAVAR_SETOR], [(7, 900)])
+        self.assertEqual([sql for sql, _ in self.banco.executados],
+                         [LER_FUNCIONARIO, LER_SETOR, LER_SETOR, GRAVAR_SETOR, LER_FUNCIONARIO])
+        self.assertEqual([t.fim for t in self.banco.transacoes], ["confirmada"])
+        self.assertEqual(self.banco.transacoes[0].tpb.access_mode, ibase.isc_tpb_write)
+
+    def test_quem_estava_sem_setor(self):
+        r = self.atender(funcionario=903, cpf="99988877766", antes=0, setor=11, nome="EXPEDIÇÃO")
+        self.assertEqual((r["resultado"], r["setor_lido"]), ("gravado", 0))
+        self.assertEqual(self.banco.funcionarios[903][0], 11)
+
+    def test_ja_no_setor_novo_nao_grava(self):
+        r = self.atender(funcionario=901, cpf="11122233344", antes=5)
+        self.assertEqual(r, {"resultado": "ja_estava", "setor_lido": 7, "setor_lido_nome": "ALMOXARIFADO"})
+        self.assertNotIn(GRAVAR_SETOR, [sql for sql, _ in self.banco.executados])
+
+    def test_recusas_sem_gravar(self):
+        casos = {"sem_funcionario": {"funcionario": 999}, "outro_cpf": {"cpf": "12345678900"},
+                 "inativo": {"funcionario": 902, "cpf": "55566677788"}, "mudou": {"antes": 11},
+                 "setor": {"setor": 77, "nome": "LABORATORIO"}}
+        for codigo, campos in casos.items():
+            with self.subTest(codigo=codigo):
+                self.assertEqual(self.atender(**campos)["codigo"], codigo)
+        for campos in ({"setor": 7, "nome": "ALMOX"}, {"setor": 9, "nome": "NAO USAR SETOR PADRAO"}):
+            with self.subTest(**campos):
+                self.assertEqual(self.atender(**campos)["codigo"], "setor")
+        self.assertNotIn(GRAVAR_SETOR, [sql for sql, _ in self.banco.executados])
+        self.assertEqual(self.banco.funcionarios[900][0], 5)
+        self.assertTrue(all(t.fim == "desfeita" for t in self.banco.transacoes))
+
+    def test_em_uso_desiste_e_erro_desfaz(self):
+        self.banco.em_uso = True
+        with self.assertRaises(Ocupado):
+            self.atender()
+        self.banco.em_uso = False
+        for campo in ("linhas_alcancadas", "grava_outro_valor"):
+            setattr(self.banco, campo, 2 if campo == "linhas_alcancadas" else True)
+            with self.subTest(campo=campo), self.assertRaises(RuntimeError):
+                self.atender()
+            setattr(self.banco, campo, None if campo == "linhas_alcancadas" else False)
+        self.assertEqual(self.banco.funcionarios[900][0], 5)
+
+    def test_executar_atende_os_dois_tipos(self):
+        with mock.patch.object(fb_gravacao.fdb, "connect", return_value=self.banco):
+            r = fb_gravacao.executar({"arquivo": "x", "usuario": "u", "senha": "s"},
+                                     [conferir(CHAVE, ordem(), agora=AGORA), conferir(CHAVE, ordem_setor(), agora=AGORA)])
+        self.assertEqual([(x["id"], x["resultado"]) for x in r], [(7, "gravado"), (40, "gravado")])
+        self.assertEqual(self.banco.clientes[101][1], 225)
+        self.assertEqual(self.banco.funcionarios[900][0], 7)
+
+
+class TestOrdemSetor(unittest.TestCase):
+    def test_vai_e_volta_e_cada_campo_assinado(self):
+        self.assertEqual(conferir(CHAVE, ordem_setor(), agora=AGORA),
+                         {"v": 1, "tipo": "setor_funcionario", "id": 40, "funcionario": 900, "cpf": "12345678901",
+                          "setor_antes": 5, "setor": 7, "setor_nome": "ALMOXARIFADO", "pedida_em": AGORA})
+        for campo, valor in (("id", 41), ("funcionario", 901), ("cpf", "12345678902"), ("setor_antes", 6),
+                             ("setor", 8), ("setor_nome", "PORTARIA"), ("pedida_em", AGORA + 1)):
+            with self.subTest(campo=campo), self.assertRaises(OrdemInvalida):
+                conferir(CHAVE, {**ordem_setor(), campo: valor}, agora=AGORA)
+
+    def test_formato_errado(self):
+        for campos in ({"cpf": "123"}, {"cpf": 12345678901}, {"setor": 0}, {"setor_nome": "  "}, {"tipo": "outro"}):
+            with self.subTest(**{k: str(v) for k, v in campos.items()}), self.assertRaises(OrdemInvalida):
+                o = ordem_setor()
+                conferir(CHAVE, {**o, **campos}, agora=AGORA)
+        with self.assertRaises(OrdemInvalida):  # a de crédito com o tipo trocado não passa por de setor
+            conferir(CHAVE, {**ordem(), "tipo": "setor_funcionario"}, agora=AGORA)
+
+
 class TestOQueOCodigoGrava(unittest.TestCase):
     """Confere o arquivo que vai para a máquina do coletor, e não a intenção."""
 
     ARQUIVO = Path(fb_gravacao.__file__)
 
-    def test_a_unica_instrucao_que_nao_e_select(self):
+    def test_as_unicas_instrucoes_que_nao_sao_select(self):
         self.assertEqual(GRAVAR, "UPDATE CLIENTES SET LIMITECREDITO = ?, ID_OPCAOPAGAMENTO = ?, "
                                  "DATAULTIMAATUALIZACAO = CURRENT_TIMESTAMP WHERE ID_CLIENTE = ?")
-        for sql in (LER_CLIENTE, LER_PRAZO):
+        self.assertEqual(GRAVAR_SETOR, "UPDATE FUNCIONARIOS SET ID_SETOR = ? WHERE ID_FUNCIONARIO = ?")
+        for sql in (LER_CLIENTE, LER_PRAZO, LER_FUNCIONARIO, LER_SETOR):
             fb.conferir_select(sql)  # SomenteLeitura se não for um SELECT só
-        # uma linha só: a do cliente, pela chave
+        # uma linha só: a do cliente (ou do funcionário), pela chave
         self.assertRegex(GRAVAR, r"WHERE ID_CLIENTE = \?$")
         self.assertEqual(GRAVAR.count("?"), 3)
+        self.assertRegex(GRAVAR_SETOR, r"WHERE ID_FUNCIONARIO = \?$")
+        self.assertEqual(GRAVAR_SETOR.count("?"), 2)
 
-    def test_so_os_tres_textos_fixos_sao_executados(self):
+    def test_so_os_seis_textos_fixos_sao_executados(self):
         arvore = ast.parse(self.ARQUIVO.read_text(encoding="utf-8"))
+        nomes = ("LER_CLIENTE", "LER_PRAZO", "GRAVAR", "LER_FUNCIONARIO", "LER_SETOR", "GRAVAR_SETOR")
         fixos = {}
-        for no in arvore.body:  # os três textos estão escritos no arquivo, inteiros, sem nada montado
-            if isinstance(no, ast.Assign) and getattr(no.targets[0], "id", None) in ("LER_CLIENTE", "LER_PRAZO", "GRAVAR"):
+        for no in arvore.body:  # os seis textos estão escritos no arquivo, inteiros, sem nada montado
+            if isinstance(no, ast.Assign) and getattr(no.targets[0], "id", None) in nomes:
                 self.assertIsInstance(no.value, ast.Constant, no.targets[0].id)
                 fixos[no.targets[0].id] = no.value.value
-        self.assertEqual(fixos, {"LER_CLIENTE": LER_CLIENTE, "LER_PRAZO": LER_PRAZO, "GRAVAR": GRAVAR})
+        self.assertEqual(fixos, {nome: getattr(fb_gravacao, nome) for nome in nomes})
         execucoes = [no for no in ast.walk(arvore) if isinstance(no, ast.Call) and isinstance(no.func, ast.Attribute)
                      and no.func.attr in ("execute", "executemany", "callproc", "execute_immediate")]
         self.assertTrue(all(no.func.attr == "execute" for no in execucoes))
         # cada execução recebe um dos três textos pelo nome, e os valores só como parâmetros
         usados = [getattr(no.args[0], "id", None) for no in execucoes]
-        self.assertEqual(sorted(usados), ["GRAVAR", "LER_CLIENTE", "LER_CLIENTE", "LER_PRAZO"])
+        self.assertEqual(sorted(usados), ["GRAVAR", "GRAVAR_SETOR", "LER_CLIENTE", "LER_CLIENTE", "LER_FUNCIONARIO",
+                                          "LER_FUNCIONARIO", "LER_PRAZO", "LER_SETOR", "LER_SETOR"])
         for no in execucoes:
             self.assertEqual(len(no.args), 2, "o SQL e os parâmetros, nada mais")
         # nenhum outro texto do arquivo é uma instrução de gravação
         instrucao = (r"(?i)^\s*(insert\s+into|update\s+\w+\s+set|delete\s+from|drop\s+\w+|alter\s+\w+|create\s+\w+|"
                      r"grant\s+\w+|revoke\s+\w+|execute\s+(procedure|block)|set\s+generator)\b")
         self.assertRegex(GRAVAR, instrucao)  # a conferência enxerga uma gravação quando há
+        self.assertRegex(GRAVAR_SETOR, instrucao)
         for no in ast.walk(arvore):
-            if isinstance(no, ast.Constant) and isinstance(no.value, str) and no.value != GRAVAR:
+            if isinstance(no, ast.Constant) and isinstance(no.value, str) and no.value not in (GRAVAR, GRAVAR_SETOR):
                 self.assertNotRegex(no.value, instrucao, no.value[:60])
 
     def test_a_ordem_nao_carrega_o_firebird(self):

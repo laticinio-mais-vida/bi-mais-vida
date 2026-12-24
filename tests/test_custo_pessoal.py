@@ -324,6 +324,23 @@ class Banco(BaseBanco):
         with self.assertRaises(ValueError):
             cx.documento({**d, "linhas": []}, "setor")
 
+    def test_abas_do_excel(self):
+        """Na visão por setor, "FILIAL ES - LOGISTICA" e "FILIAL ES - ESTOQUE" ficam numa aba "FILIAL ES", com o resto
+        do nome na coluna SETOR; a empresa com poucos setores fica numa aba só."""
+        p = lambda nome, setor, unidade: {"nome": nome, "setor": setor, "unidade": unidade, "a_parte": False,
+                                          "grupo": None, "total": 1.0}
+        lat = [p(f"L{i}", s, "Laticinio · filial 2" if i % 2 else "Laticinio")
+               for i, s in enumerate(["FILIAL ES - LOGISTICA", "FILIAL ES - ESTOQUE", "CALDEIRA", "PORTARIA", "USINA",
+                                      "ENVASE", "LABORATORIO", "EMBALAGEM", "FILIAL ES - LOGISTICA"])]
+        transp = [p("T1", "MOTORISTA", "Transportadora"), p("T2", "MATRIZ", "Transportadora")]
+        abas = cx.abas({"linhas": lat + transp}, "setor")
+        nomes = [a["nome"] for a in abas]
+        self.assertEqual(nomes.count("FILIAL ES"), 1)
+        filial = next(a for a in abas if a["nome"] == "FILIAL ES")
+        self.assertEqual(sorted(x["setor_aba"] for x in filial["linhas"]), ["ESTOQUE", "LOGISTICA", "LOGISTICA"])
+        self.assertEqual(nomes[-1], "Transportadora")  # menos gente: depois da Laticínio, numa aba só
+        self.assertEqual(len(abas[-1]["linhas"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
