@@ -164,6 +164,7 @@ class Sincronizacao:
         self._sinal_em: dt.datetime | None = None
         self._vistas: dict = {}  # as últimas leituras do sinal que já estão no banco como vieram
         self.gravacoes = None  # a gravação do limite e do prazo no ERP (bi/gravacao.py), ligada depois de criar os dois
+        self.trocas_setor = None  # a troca de setor do Custo Pessoal no ERP (bi/gravacao_setor.py), idem
 
     # --- o sinal do coletor ------------------------------------------------------------------------------------------
     def sinal(self, corpo) -> dict:
@@ -184,6 +185,8 @@ class Sincronizacao:
                         pedido = r[0] if r else None
                     if self.gravacoes is not None:  # não espera a leitura terminar: é outra conexão, e leva milésimos
                         ordens = self.gravacoes.do_sinal(con, s["gravacao"])
+                    if self.trocas_setor is not None:
+                        ordens = [*ordens, *self.trocas_setor.do_sinal(con, s["gravacao"], len(ordens))]
             except BancoForaDoAr as e:
                 log.warning("sinal do coletor recebido com o banco fora do ar (%s)", e)
         return {"ok": True, "pedido": pedido, "gravacoes": ordens}

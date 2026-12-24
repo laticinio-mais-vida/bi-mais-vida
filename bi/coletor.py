@@ -43,12 +43,15 @@ pedido se a última leitura terminou há menos de intervalo_pedido_min (15 minut
 ocupa o servidor do ERP por uns 6 minutos. Pelo mesmo motivo, o horário da agenda que chega menos de
 intervalo_pedido_min depois do fim de uma leitura (ou no meio dela) é dado como atendido por ela, sem ler de novo.
 
-A gravação no ERP: uma coisa só, o limite e o prazo de um cliente, e só com [gravacao] ligada = sim no config.ini
-daqui (o padrão é desligada, e o site não consegue ligar). A resposta do sinal pode trazer ordens de gravação, pedidas
-no site por quem tem a permissão (bi/gravacao.py). Cada ordem vem assinada com a chave do envio e traz só campos (o
-cliente, o limite e o prazo de antes e os novos), nunca SQL (bi/ordem_gravacao.py). O laço confere a assinatura e chama
-um processo à parte (--gravar), que confere de novo e grava com a conexão e a única instrução de bi/fb_gravacao.py:
-ele relê o cadastro, recusa se já não está como a pessoa viu, grava, relê e só então confirma. O resultado volta no
+A gravação no ERP: duas coisas só, o limite e o prazo de um cliente (página de crédito, bi/gravacao.py) e o setor de
+um funcionário (página Custo Pessoal, bi/gravacao_setor.py), e só com [gravacao] ligada = sim no config.ini daqui (o
+padrão é desligada, e o site não consegue ligar; a mesma chave liga as duas). A resposta do sinal pode trazer ordens de
+gravação, pedidas no site por quem tem a permissão. Cada ordem vem assinada com a chave do envio e traz só campos (o
+cliente, o limite e o prazo de antes e os novos; ou o funcionário, o CPF e o setor de antes e o novo), nunca SQL
+(bi/ordem_gravacao.py). O laço confere a assinatura e chama um processo à parte (--gravar), que confere de novo e grava
+com a conexão e a instrução de cada tipo em bi/fb_gravacao.py: ele relê o cadastro, recusa se já não está como a pessoa
+viu, grava, relê e só então confirma. O sinal conta ao site os tipos de ordem que este coletor sabe atender: o site com
+o código anterior ao do setor não manda ordens dele. O resultado volta no
 sinal seguinte. Ordem já atendida não é atendida de novo. Se o cadastro do cliente está em uso no ERP naquele instante
 (ou o banco não respondeu), nada é gravado e a ordem é tentada de novo no sinal seguinte, até o site desistir dela.
 Cada gravação fica em logs/gravacoes.log.
@@ -676,11 +679,15 @@ def _resultado_limpo(r, ids: set[int]) -> dict | None:
     if r.get("resultado") not in ("gravado", "ja_estava", "recusado", "ocupado", "falhou"):
         return None
     numero = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # noqa: E731
-    return {"id": r["id"], "pedida_em": None, "em": str(r.get("em") or "")[:19], "resultado": r["resultado"],
-            "codigo": str(r["codigo"])[:20] if r.get("codigo") else None,
-            "motivo": limpo(r["motivo"]) if r.get("motivo") else None, "limite_lido": numero(r.get("limite_lido")),
-            "prazo_lido": numero(r.get("prazo_lido")),
-            "prazo_lido_nome": str(r["prazo_lido_nome"])[:100] if r.get("prazo_lido_nome") else None}
+    saida = {"id": r["id"], "pedida_em": None, "em": str(r.get("em") or "")[:19], "resultado": r["resultado"],
+             "codigo": str(r["codigo"])[:20] if r.get("codigo") else None,
+             "motivo": limpo(r["motivo"]) if r.get("motivo") else None, "limite_lido": numero(r.get("limite_lido")),
+             "prazo_lido": numero(r.get("prazo_lido")),
+             "prazo_lido_nome": str(r["prazo_lido_nome"])[:100] if r.get("prazo_lido_nome") else None}
+    if "setor_lido" in r:  # a ordem de setor: o setor que estava no cadastro do funcionário
+        saida.update({"setor_lido": numero(r.get("setor_lido")),
+                      "setor_lido_nome": str(r["setor_lido_nome"])[:100] if r.get("setor_lido_nome") else None})
+    return saida
 
 
 def gravar(ini: configparser.ConfigParser, entrada: str) -> dict:
@@ -733,9 +740,11 @@ class _Gravacoes:
                                        ][:MAX_RESULTADOS]
 
     def para_o_sinal(self, ini: configparser.ConfigParser) -> dict:
+        from .ordem_gravacao import TIPOS
+
         ligada = bool(self.comando) and gravacao_ligada(ini)
-        return {"ligada": ligada, "resultados": [{k: v for k, v in r.items() if k != "final"}
-                                                 for r in self.resultados[:RESULTADOS_NO_SINAL]]}
+        return {"ligada": ligada, "tipos": list(TIPOS),
+                "resultados": [{k: v for k, v in r.items() if k != "final"} for r in self.resultados[:RESULTADOS_NO_SINAL]]}
 
     def _guardar(self, novos: list[dict]) -> None:
         ids = {(r["id"], r.get("pedida_em")) for r in novos}

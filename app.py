@@ -44,9 +44,9 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 RAIZ = Path(__file__).resolve().parent
 WEB = RAIZ / "web"
 
-from bi.acesso import (COOKIE, EQUIPES, PAGINAS, ApiOcupada, LimiteApi, LimiteTentativas, Usuarios,  # noqa: E402
-                       eh_admin, escopo_vendedores, paginas_permitidas, premiacoes_permitidas,
-                       quadros_comissao_permitidos, visoes_permitidas)
+from bi.acesso import (COOKIE, EQUIPES, PAGINAS, SETORES, ApiOcupada, LimiteApi, LimiteTentativas,  # noqa: E402
+                       Usuarios, eh_admin, escopo_vendedores, paginas_permitidas, premiacoes_permitidas,
+                       quadros_comissao_permitidos, ve_equipe_comercial, visoes_permitidas)
 from bi.agenda import Agenda  # noqa: E402
 from bi.ajustes import AjustesVolume  # noqa: E402
 from bi.aprovacao import MetasAprovadas, MetasComAprovadas  # noqa: E402
@@ -77,9 +77,12 @@ from bi.projecoes import NOME_EQUIPE, ConfigProjecoes, Projetor, SemVendedores  
 from bi.publicacao import (ROTA as ROTA_RECEBER, Envio, Recebimento, Recusado, conferir_assinatura,  # noqa: E402
                            gerar_chave)
 from bi.gravacao import GravacoesNoERP  # noqa: E402
+from bi.gravacao_setor import ConfigCustoPessoal, TrocasDeSetor  # noqa: E402
 from bi.liberacao import LiberacoesTemporarias  # noqa: E402
 from bi.reanalise import ConfigCredito, Reanalises  # noqa: E402
 from bi.serasa import DadosSerasa  # noqa: E402
+from bi.custo_pessoal import MAX_BYTES as MAX_PDF_EXTRATO, MAX_PLANILHA, CustoPessoal  # noqa: E402
+from bi import custo_pessoal_excel  # noqa: E402
 from bi.sincronizacao import MAX_SINAL, ROTA_SINAL, Sincronizacao  # noqa: E402
 from bi.sugestao import ConfigSugestao, Sugestao  # noqa: E402
 from bi.tabelas_cache import TabelasDoCache  # noqa: E402
@@ -124,6 +127,7 @@ ROTAS_ADMIN = {"/api/config", "/api/config/padrao", "/api/calendario", "/api/atu
                "/api/usuarios", "/api/usuarios/excluir", "/api/projecoes/config", "/api/sugestao/config",
                "/api/sugestao/aprovacao", "/api/sugestao/ajustes", "/api/premiacoes/config", "/api/assistente/config",
                "/api/gestao/config", "/api/gestao/catalogo", "/api/credito/config", "/api/manejo/config",
+               "/api/rh/custo/config",
                "/api/manejo/veredito", "/api/crm/config", "/api/crm/custos/importar", "/api/sincronizacao/pedir",
                *ROTAS_GESTAO_MUDAR}
 # API pública da Gestão (docs/api_publica.md): só leitura, para o servidor de outro aplicativo. Entra só com a chave que
@@ -228,6 +232,14 @@ class Aplicacao:
         self.devolucoes = Devolucoes(self.calc, self.projetor._nomes_vendedores)
         # Página Inadimplência: as parcelas em atraso, parcela a parcela. Também só lê o cache.
         self.inadimplencia = Inadimplencia(self.calc, self.projetor._nomes_vendedores)
+        # Custo Pessoal do RH: os extratos mensais da folha e o setor de cada pessoa, só no banco do site (no PC, a
+        # página avisa e não grava).
+        self.custo_pessoal = CustoPessoal(self.banco, self.vps)
+        # A troca de setor do Custo Pessoal: no BI e, para quem é da Laticínio, no cadastro do ERP pelo coletor (como o
+        # limite e o prazo do crédito). Quem pode gravar no ERP é marcado pelo administrador (ConfigCustoPessoal).
+        self.config_custo = ConfigCustoPessoal(self.banco)
+        self.trocas_setor = TrocasDeSetor(self.banco, self.cache, self.config_custo,
+                                          ini.get("publicacao", "chave", fallback="").strip(), self.vps)
         # Manejo da Base: as listas do mês, as justificativas e os vereditos ficam só no banco do site (no PC, a página
         # avisa e nada é montado). As regras (a campanha ligada, os dias, o prazo e a central) são do administrador.
         self.config_manejo = ConfigManejo(self.banco)
@@ -265,6 +277,7 @@ class Aplicacao:
         # Página Sincronização: o sinal do coletor, o pedido de uma leitura na hora e o histórico (só no site).
         self.sincronizacao = Sincronizacao(self.banco, self.cache, self.vps)
         self.sincronizacao.gravacoes = self.gravacoes  # as ordens de gravação vão na resposta do sinal
+        self.sincronizacao.trocas_setor = self.trocas_setor  # e as da troca de setor, depois das do crédito
         self._ultima_verificacao = 0.0
 
     def vigiar_em_segundo_plano(self) -> None:
@@ -529,6 +542,7 @@ class Manipulador(BaseHTTPRequestHandler):
                         for s in self.app.config_premiacoes.atual()["supervisores"]["lista"]]
         return {"usuarios": self.app.usuarios.listar(),
                 "paginas": [{"id": k, "titulo": v} for k, v in PAGINAS.items()],
+                "setores": [{"id": k, "nome": v} for k, v in SETORES.items()],
                 "equipes": [{"id": e, "nome": NOME_EQUIPE.get(e, e)} for e in EQUIPES],
                 "visoes": [{"id": k, "titulo": v["titulo"], "grupos": v["grupos"]} for k, v in VISOES.items()],
                 "supervisores_premiacoes": supervisores,
@@ -601,8 +615,18 @@ class Manipulador(BaseHTTPRequestHandler):
         self._erro("seu acesso não inclui a página Gestão", HTTPStatus.FORBIDDEN)
         return False
 
-    def _ler_gestao(self, usuario: dict, caminho: str, q: dict):
+    def _pode_equipe(self, usuario: dict) -> bool:
+        """A Gestão do Comercial (a equipe de vendedores, as campanhas e o desempenho). A agenda, que é de todos os
+        setores, fica só com _pode_gestao."""
         if not self._pode_gestao(usuario):
+            return False
+        if ve_equipe_comercial(usuario):
+            return True
+        self._erro("a Gestão do seu setor não mostra a equipe de vendas", HTTPStatus.FORBIDDEN)
+        return False
+
+    def _ler_gestao(self, usuario: dict, caminho: str, q: dict):
+        if not self._pode_equipe(usuario):
             return
         gestao, escopo = self.app.gestao, escopo_vendedores(usuario)
         if caminho == "/api/gestao":  # o quadro de uma região (sem região: a primeira do acesso)
@@ -629,7 +653,7 @@ class Manipulador(BaseHTTPRequestHandler):
         return self._json({"rascunho": rascunho, "acao": lancada})
 
     def _mudar_gestao(self, usuario: dict, caminho: str, corpo: dict):
-        if not self._pode_gestao(usuario):
+        if not self._pode_equipe(usuario):
             return
         gestao = self.app.gestao
         if caminho in ("/api/gestao/acoes", "/api/gestao/objetivos"):
@@ -804,6 +828,67 @@ class Manipulador(BaseHTTPRequestHandler):
             log.info("%s %s o contrato de avalista %s (%s)", usuario["login"],
                      "editou" if corpo.get("id") not in (None, "") else "fez", r["id"], r["contrato"]["tipo"])
         return self._json({"ok": True, **r})
+
+    def _pode_custo(self, usuario: dict) -> bool:
+        if "custo_pessoal" in paginas_permitidas(usuario):
+            return True
+        self._erro("seu acesso não inclui a página Custo Pessoal", HTTPStatus.FORBIDDEN)
+        return False
+
+    def _corpo_arquivo(self, maximo: int) -> bytes:
+        tamanho = int(self.headers.get("Content-Length") or 0)
+        if tamanho > maximo:
+            raise ValueError(f"o arquivo passou de {maximo // (1024 * 1024)} MB")
+        return self.rfile.read(tamanho) if tamanho else b""
+
+    def _mudar_custo(self, usuario: dict, caminho: str, q: dict):
+        """Custo Pessoal (bi/custo_pessoal.py): enviar um extrato (o corpo é o PDF), excluir um, gravar o setor e o grupo
+        das pessoas, importar o relatório de funcionários do Magis ou a planilha antiga (o corpo é o .xlsx) e baixar a
+        competência em Excel."""
+        if not self._pode_custo(usuario):
+            return
+        custo = self.app.custo_pessoal
+        if caminho == "/api/rh/custo/extrato":
+            r = custo.enviar(usuario, self._corpo_arquivo(MAX_PDF_EXTRATO))
+            log.info("%s enviou o extrato da folha de %s (%s, %s pessoas)", usuario["login"], r["competencia"],
+                     r["unidade"], r["pessoas"])
+            return self._json({"ok": True, **r})
+        if caminho == "/api/rh/custo/importar":  # tipo=setores (relatório do Magis) ou grupos (a planilha antiga)
+            conteudo = self._corpo_arquivo(MAX_PLANILHA)
+            if q.get("tipo") == "grupos":
+                r = custo.importar_grupos(usuario, conteudo)
+            elif q.get("tipo") == "setores":
+                r = custo.importar_setores(usuario, conteudo)
+            else:
+                raise ValueError("tipo de planilha inválido")
+            log.info("%s importou %s do custo pessoal (%s de %s)", usuario["login"], q.get("tipo"), r["gravados"],
+                     r["lidos"])
+            return self._json({"ok": True, **r})
+        corpo = self._corpo_json()
+        if caminho == "/api/rh/custo/extrato/excluir":
+            custo.excluir(corpo.get("id"))
+            log.info("%s excluiu o extrato %s do custo pessoal", usuario["login"], corpo.get("id"))
+            return self._json({"ok": True})
+        if caminho == "/api/rh/custo/troca":  # itens: [{cpf, campo, antes, novo}] (bi/gravacao_setor.py)
+            try:
+                r = self.app.trocas_setor.pedir(usuario, corpo.get("itens"))
+            except PermissionError as e:
+                return self._erro(str(e), HTTPStatus.FORBIDDEN)
+            return self._json({"ok": True, **r})
+        if caminho == "/api/rh/custo/config":  # quem pode gravar o setor no ERP (só o administrador: ROTAS_ADMIN)
+            cfg = self.app.config_custo.salvar(corpo.get("config") or {}, usuario)
+            log.info("%s salvou quem pode gravar o setor no ERP: %s", usuario["login"], cfg)
+            return self._json({"ok": True, **self.app.trocas_setor.configuracao(self.app.usuarios.listar(), cfg)})
+        if caminho == "/api/rh/custo/exportar":  # competencia e visao (setor ou grupo)
+            visao = "grupo" if corpo.get("visao") == "grupo" else "setor"
+            d = custo.tabela(corpo.get("competencia"))
+            if not d.get("ativo"):
+                raise ValueError(d.get("aviso"))
+            conteudo = custo_pessoal_excel.documento(d, visao)
+            nome = custo_pessoal_excel.nome_arquivo(d["competencia"], visao)
+            log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
+            return self._baixavel(conteudo, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", nome)
+        return self._erro("rota desconhecida", HTTPStatus.NOT_FOUND)
 
     def _pode_manejo(self, usuario: dict) -> bool:
         if "manejo" in paginas_permitidas(usuario):
@@ -1473,6 +1558,15 @@ class Manipulador(BaseHTTPRequestHandler):
                 if "sincronizacao" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Sincronização", HTTPStatus.FORBIDDEN)
                 return self._json(self.app.sincronizacao.situacao(usuario))
+            if url.path == "/api/rh/custo":  # competencia=AAAA-MM (vazia = a mais recente)
+                if self._pode_custo(usuario):
+                    d = self.app.custo_pessoal.tabela(q.get("competencia"))
+                    if d.get("ativo"):
+                        d["troca"] = self.app.trocas_setor.para_a_pagina(usuario)
+                    return self._json(d)
+                return
+            if url.path == "/api/rh/custo/config":  # quem pode gravar o setor no ERP (só o administrador)
+                return self._json(self.app.trocas_setor.configuracao(self.app.usuarios.listar()))
             if url.path == "/api/inadimplencia":
                 if "inadimplencia" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)
@@ -1694,7 +1788,7 @@ class Manipulador(BaseHTTPRequestHandler):
                 log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                 return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
             if url.path == "/api/gestao/desempenho/clientes/exportar":  # a lista do painel de desempenho (só lê)
-                if not self._pode_gestao(usuario):
+                if not self._pode_equipe(usuario):
                     return
                 corpo = self._corpo_json()
                 d = self.app.gestao.desempenho_clientes(usuario, escopo_vendedores(usuario), corpo.get("regiao"),
@@ -1708,6 +1802,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 conteudo, nome, formato = self.app.manejo.exportar(usuario, self._ids(usuario), self._corpo_json())
                 log.info("%s baixou %s (%s KB)", usuario["login"], nome, len(conteudo) // 1024)
                 return self._baixavel(conteudo, TIPOS_ARQUIVO[formato][1], nome)
+            if url.path.startswith("/api/rh/custo/"):
+                return self._mudar_custo(usuario, url.path, {k: v[-1] for k, v in parse_qs(url.query).items()})
             if url.path == "/api/inadimplencia/exportar":  # a lista de cobrança como está na tela, em Excel ou PDF (só lê)
                 if "inadimplencia" not in paginas_permitidas(usuario):
                     return self._erro("seu acesso não inclui a página Inadimplência", HTTPStatus.FORBIDDEN)

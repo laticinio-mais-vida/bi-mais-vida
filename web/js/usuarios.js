@@ -7,6 +7,11 @@ import { api, esc, fmt, icone, toast } from "./util.js";
 import { PAPEL, iniciais } from "./conta.js";
 
 const ICONE_PAGINA = { metas: "alvo", projecoes: "tendencia", sugestao: "foguete", premiacoes: "trofeu", devolucoes: "devolucao", assistente: "conversa", gestao: "quadro", credito: "cartao", manejo: "loja", crm: "estrela", inadimplencia: "ampulheta" };
+// O setor decide o que a Gestão mostra à pessoa (bi/acesso.py SETORES).
+const SETOR = {
+  comercial: { icone: "quadro", texto: "Na Gestão, a equipe de vendedores, as campanhas e o desempenho." },
+  rh: { icone: "pessoas", texto: "Na Gestão, a agenda do mês, as tarefas e os prazos das entregas da folha." },
+};
 const DESCRICAO_PAGINA = {
   metas: "Metas do mês por vendedor e produto",
   projecoes: "Faturamento previsto para 6 meses",
@@ -55,9 +60,11 @@ export async function montarUsuarios(container, contexto) {
 
 // ---------- apoio ----------
 function rascunho(u) {
-  if (!u) return { login: "", nome: "", senha: "", papel: "visualizador", ativo: true, paginas: ["metas"], escopo: null };
+  if (!u) return { login: "", nome: "", senha: "", papel: "visualizador", ativo: true, paginas: ["metas"], escopo: null,
+                   setor: "comercial" };
   return { login: u.login, nome: u.nome, senha: "", papel: u.papel, ativo: u.ativo,
-           paginas: u.paginas ? [...u.paginas] : ["metas"], escopo: u.escopo ? clone(u.escopo) : null };
+           paginas: u.paginas ? [...u.paginas] : ["metas"], escopo: u.escopo ? clone(u.escopo) : null,
+           setor: u.setor || "comercial" };
 }
 
 function abrir(login) {
@@ -355,6 +362,13 @@ function desenharPermissoes() {
   if (form.papel === "admin") { alvo.innerHTML = ""; atualizarResumo(); return; }
   const idx = MODOS.findIndex((m) => m.id === form.escopo?.modo);
   alvo.innerHTML = `
+    <h3 class="usu-titulo">Setor</h3>
+    <div class="papeis">
+      ${(dados.setores || []).map((s) => `
+        <button type="button" class="papel-op setor-op ${form.setor === s.id ? "ativo" : ""}" data-setor="${s.id}" aria-pressed="${form.setor === s.id}">
+          <span class="papel-ic">${icone(SETOR[s.id]?.icone || "pasta")}</span><span><b>${esc(s.nome)}</b><small>${esc(SETOR[s.id]?.texto || "")}</small></span>
+        </button>`).join("")}
+    </div>
     <h3 class="usu-titulo">Páginas que pode ver</h3>
     <div class="visoes-escolha paginas-escolha">
       ${dados.paginas.map((p) => {
@@ -371,6 +385,11 @@ function desenharPermissoes() {
     </div>
     <div id="u-escopo"></div>
     <ul class="usu-dentro" id="u-dentro"></ul>`;
+  alvo.querySelectorAll(".setor-op").forEach((b) => b.addEventListener("click", () => {
+    form.setor = b.dataset.setor;
+    alvo.querySelectorAll(".setor-op").forEach((x) => { x.classList.toggle("ativo", x === b); x.setAttribute("aria-pressed", x === b); });
+    atualizarResumo();
+  }));
   alvo.querySelectorAll(".visao-op[data-pagina]").forEach((b) => b.addEventListener("click", () => {
     const marcadas = new Set(form.paginas);
     marcadas.has(b.dataset.pagina) ? marcadas.delete(b.dataset.pagina) : marcadas.add(b.dataset.pagina);

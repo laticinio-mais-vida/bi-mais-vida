@@ -8,10 +8,23 @@
 // com o dedo (pela alça) ou move com as setas do teclado. Fora dele, as páginas não se arrastam. A ordem fica guardada
 // neste navegador, por login; a ordem padrão é a do index.html. A parte de Administração (Usuários e Sincronização) fica
 // fora disso, sempre embaixo, e só aparece para quem vê algum item dela.
+//
+// Pastas por setor (só para o administrador, que vê todos os setores): cada página diz o seu setor em data-setor
+// (index.html) e vai para a pasta dele, que abre e fecha ao clicar. Página sem setor (Gestão, Assistente) é comum e fica
+// solta. Quem não é administrador vê a lista simples. As pastas são só um jeito de mostrar a ordem da pessoa: a pasta fica
+// no lugar da primeira página do setor, com as páginas dele na ordem dela. No modo Organizar as pastas se desfazem (a
+// lista fica simples, para arrastar) e no Concluir voltam.
 import { guardar, icone, ler } from "./util.js";
 
 const CHAVE = "mv-lateral";
 const CHAVE_ORDEM = "mv-lateral-ordem:"; // + login
+const CHAVE_PASTAS = "mv-lateral-pastas"; // { setor: aberta }
+// Os setores, na ordem em que são montados. Um setor novo entra aqui e nas páginas dele (data-setor); sem página, não
+// vira pasta.
+const SETORES = {
+  comercial: { rotulo: "Comercial", icone: "pasta" },
+  rh: { rotulo: "RH", icone: "pessoas" },
+};
 const LIMIAR = 6; // px que o ponteiro anda apertado antes de começar a arrastar (menos que isso é clique)
 const BORDA = 44; // px perto da borda de cima ou de baixo da lista em que ela rola sozinha enquanto se arrasta
 const celular = () => window.matchMedia("(max-width: 860px)").matches;
@@ -22,8 +35,11 @@ let ordemPadrao = []; // as rotas na ordem do index.html
 let chaveOrdem = null; // definida em aplicarOrdem, quando o login é conhecido
 let organizando = false;
 let voltarRecolhida = false; // Organizar abre a barra recolhida; Concluir a recolhe de novo
+let comPastas = false; // administrador: as páginas ficam em pastas por setor (montarPastas)
+let ordemSolta = []; // as rotas na ordem da pessoa, sem as pastas (agrupar guarda, desagrupar refaz)
 
-const itens = () => [...el.paginas.querySelectorAll(".lateral-item")];
+// as páginas, na ordem da tela (dentro das pastas também); o cabeçalho da pasta não é página
+const itens = () => [...el.paginas.querySelectorAll(".lateral-item[data-rota]")];
 const visiveis = () => itens().filter((a) => !a.hidden);
 const rotas = (lista) => lista.map((a) => a.dataset.rota);
 const padraoVisivel = () => { const v = new Set(rotas(visiveis())); return ordemPadrao.filter((r) => v.has(r)); };
@@ -65,7 +81,8 @@ export function ligarLateral() {
     corpo.classList.add("lateral-gaveta");
     el.fundo.hidden = false;
     el.menu.setAttribute("aria-expanded", "true");
-    document.querySelector(".lateral-item[data-rota]:not([hidden])")?.focus();
+    // o primeiro item à vista: não uma página de pasta fechada
+    [...el.lateral.querySelectorAll(".lateral-item:not([hidden])")].find((a) => a.offsetParent)?.focus();
   };
 
   // primeira visita: aberta em telas largas, recolhida nas menores
@@ -153,8 +170,10 @@ function mesclar(salva) {
 }
 
 function ordenar(ordem) {
+  desagrupar();
   const porRota = new Map(itens().map((a) => [a.dataset.rota, a]));
   ordem.forEach((r) => el.paginas.appendChild(porRota.get(r)));
+  agrupar();
 }
 
 // Guarda a ordem que a pessoa vê; voltando à padrão, apaga a guardada (e segue a padrão se ela mudar um dia).
@@ -194,6 +213,8 @@ function trocar(a, vizinho) {
 function organizar(ligar) {
   if (ligar === organizando) return;
   organizando = ligar;
+  if (ligar) desagrupar(); // arrasta na lista simples
+  else agrupar();
   if (ligar && !celular() && !document.body.classList.contains("lateral-aberta")) { voltarRecolhida = true; expandir(true); }
   else if (!ligar && voltarRecolhida) { voltarRecolhida = false; expandir(false); }
   document.body.classList.toggle("lateral-organizando", ligar);
@@ -300,17 +321,75 @@ function ligarArrastar() {
 }
 
 export function marcarPagina(rota) {
+  let ativa = null;
   document.querySelectorAll(".lateral-item[data-rota]").forEach((a) => {
-    const ativa = a.dataset.rota === rota;
-    a.classList.toggle("ativa", ativa);
-    if (ativa) { a.setAttribute("aria-current", "page"); mostrarItem(a); }
+    const esta = a.dataset.rota === rota;
+    a.classList.toggle("ativa", esta);
+    if (esta) { a.setAttribute("aria-current", "page"); ativa = a; }
     else a.removeAttribute("aria-current");
   });
+  if (!ativa) return;
+  // a pasta da página aberta abre sozinha (sem gravar: a escolha da pessoa continua valendo nas outras visitas)
+  const pasta = ativa.closest(".lateral-pasta");
+  if (pasta) definirPasta(pasta, true);
+  mostrarItem(ativa); // depois de abrir a pasta: fechada, a página não tem lugar na tela
+}
+
+// ---------- pastas por setor ----------
+// Liga as pastas para o administrador. Chamar depois de mostrarPaginas; aplicarOrdem e marcarPagina refazem as pastas.
+export function montarPastas(admin) {
+  comPastas = admin;
+  agrupar();
+}
+
+function definirPasta(pasta, aberta) {
+  pasta.classList.toggle("aberta", aberta);
+  pasta.querySelector(".lateral-pasta-itens").hidden = !aberta;
+  pasta.querySelector(".lateral-pasta-cab").setAttribute("aria-expanded", String(aberta));
+}
+
+// Põe as páginas de cada setor numa pasta, no lugar da primeira delas, na ordem em que estão na lista. A pasta junta
+// páginas que não estavam lado a lado e muda a ordem delas na tela; a ordem da pessoa fica guardada em ordemSolta.
+function agrupar() {
+  if (!comPastas || organizando) return;
+  desagrupar();
+  ordemSolta = rotas(itens());
+  const abertas = ler(CHAVE_PASTAS, {});
+  for (const [setor, { rotulo, icone: ic }] of Object.entries(SETORES)) {
+    const doSetor = itens().filter((a) => a.dataset.setor === setor);
+    if (!doSetor.length) continue;
+    const pasta = document.createElement("div");
+    pasta.className = "lateral-pasta";
+    pasta.dataset.setor = setor;
+    pasta.innerHTML = `<button type="button" class="lateral-item lateral-pasta-cab" aria-controls="pasta-${setor}" aria-expanded="false">`
+      + `${icone(ic)}<span class="rotulo">${rotulo}</span><span class="pasta-seta">${icone("setaBaixo")}</span></button>`
+      + `<div class="lateral-pasta-itens" id="pasta-${setor}" hidden></div>`;
+    doSetor[0].before(pasta);
+    const lista = pasta.querySelector(".lateral-pasta-itens");
+    doSetor.forEach((a) => lista.appendChild(a)); // mover mantém os cliques ligados em ligarLateral
+    pasta.hidden = doSetor.every((a) => a.hidden);
+    definirPasta(pasta, Boolean(abertas[setor]) || Boolean(lista.querySelector(".ativa")));
+    pasta.querySelector(".lateral-pasta-cab").addEventListener("click", () => {
+      const aberta = lista.hidden;
+      definirPasta(pasta, aberta);
+      guardar(CHAVE_PASTAS, { ...ler(CHAVE_PASTAS, {}), [setor]: aberta });
+    });
+  }
+}
+
+// Desfaz as pastas: as páginas voltam soltas para a lista, na ordem da pessoa (a de antes de agrupar).
+function desagrupar() {
+  const pastas = el.paginas.querySelectorAll(".lateral-pasta");
+  if (!pastas.length) return;
+  const porRota = new Map(itens().map((a) => [a.dataset.rota, a]));
+  pastas.forEach((p) => p.remove());
+  ordemSolta.forEach((r) => el.paginas.appendChild(porRota.get(r)));
 }
 
 // Esconde as páginas que o usuário não pode abrir (o servidor também barra os dados delas).
 export function mostrarPaginas(permitidas) {
   document.querySelectorAll(".lateral-item[data-pagina]").forEach((a) => { a.hidden = !permitidas.includes(a.dataset.pagina); });
+  document.querySelectorAll(".lateral-pasta").forEach((p) => { p.hidden = !p.querySelector(".lateral-item[data-rota]:not([hidden])"); });
   // A parte de Administração: Usuários já foi mostrado ou escondido pelo papel (conta.js); sem nenhum item, some inteira.
   document.querySelectorAll(".lateral-grupo").forEach((g) => { g.hidden = !g.querySelector(".lateral-item:not([hidden])"); });
 }

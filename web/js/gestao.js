@@ -12,15 +12,16 @@
 // por #/gestao?rascunho=<id> e abre o formulário já preenchido. A campanha pode ter premiação (um prêmio único ou por
 // faixas, as mesmas para todos): o detalhe mostra a faixa de cada um (a prevista enquanto corre) e o total em R$. No topo fica a agenda de quem está vendo (agenda.js):
 // as atividades dela e as tarefas de que participa, com os próprios eventos: os daqui ignoram o que acontece dentro
-// dela (#g-agenda); #/gestao?dia=<AAAA-MM-DD> abre a agenda nesse dia.
+// dela (#g-agenda; a mesma agenda aparece no RH e vem para cá ao abrir a Gestão); #/gestao?dia=<AAAA-MM-DD> abre a
+// agenda nesse dia.
 // Abaixo da equipe, o painel de desempenho (bi/desempenho.py, desenhado em desempenho.js): o destaque do período, o
 // quadro com uma coluna por vendedor e, ao clicar num vendedor, a ficha dele; o período (último dia fechado, a semana
 // anterior ou hoje) fica guardado neste navegador.
 // Cada parte da página (a agenda, os objetivos, as campanhas, a equipe e o desempenho) minimiza no − do cabeçalho: fica só o título,
 // até o +. O Minimizar tudo, na barra de cima, minimiza (ou mostra) todas de uma vez. A escolha vale para ES e BA e
 // fica guardada neste navegador (a da agenda, agenda.js guarda).
-import { abrirNaAgenda, abrirTarefaNaAgenda, agendaMinimizada, agendaTemAlteracoes, minimizarAgenda, montarAgenda,
-         recarregarAgenda } from "./agenda.js";
+import { abrirNaAgenda, abrirTarefaNaAgenda, agendaMinimizada, agendaTemAlteracoes, colocarAgenda, minimizarAgenda
+} from "./agenda.js";
 import { MESES, STATUS, animarEntradas, api, chipStatus, corStatus, esc, fmt, guardar, icone, ler, ligarTooltips, toast } from "./util.js";
 import { ABERTURAS, BASE_ANTIGA, METAS, META_ANTIGA, PERIODOS_BASE, SOBRE_PREMIACAO, alvoDe, comoCalcula, corMeta, daBase,
          definirCatalogo, deltaTexto, duracaoTexto, iniciais, intensidadeMeta, janelaFechada, pctFaixa, periodoTexto, presetDe,
@@ -195,7 +196,7 @@ export function montarGestao(container, contexto) {
   raiz.addEventListener("keydown", aoTeclar);
   raiz.addEventListener("agenda-minimizada", atualizarMinimizarTudo);
   criarJanela();
-  montarAgenda(raiz.querySelector("#g-agenda"), { dia: parametros().get("dia"), tarefa: parametros().get("tarefa") });
+  colocarAgenda(raiz.querySelector("#g-agenda"), { dia: parametros().get("dia"), tarefa: parametros().get("tarefa") });
   if (parametros().get("tarefa")) atualizarUrl(); // a janela da tarefa já abriu: o link volta a ser o da página
   if (!ligado) {
     ligado = true;
@@ -236,7 +237,7 @@ function aoMudarHash() {
     return;
   }
   const q = parametros();
-  if (!estado.naPagina) { estado.naPagina = true; carregar(true); recarregarAgenda(); }
+  if (!estado.naPagina) { estado.naPagina = true; carregar(true); colocarAgenda(raiz.querySelector("#g-agenda")); }
   if (q.get("tarefa")) { // uma notificação do sino: abre a tarefa sem mudar o resto da página
     abrirTarefaNaAgenda(q.get("tarefa"));
     return atualizarUrl();

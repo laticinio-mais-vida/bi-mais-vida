@@ -1,7 +1,8 @@
-// Minha agenda, no topo da página Gestão (gestao.js monta): as atividades de cada pessoa (só ela vê) e as tarefas de que
-// ela participa, na faixa de dias do mês (a mesma do "Ritmo do mês" da página Metas), com o dia de hoje num quadrado
-// maior. Cada quadrado mostra quantos itens o dia tem e, numa barrinha, os feitos (verde) e os que faltam (laranja;
-// vermelho se o dia passou). Clicar num dia amplia o painel com o que há nele (os com horário primeiro).
+// Minha agenda, no topo da página Gestão e na página RH (gestao.js e rh.js põem com colocarAgenda): as atividades de
+// cada pessoa (só ela vê) e as tarefas de que ela participa, na faixa de dias do mês (a mesma do "Ritmo do mês" da
+// página Metas), com o dia de hoje num quadrado maior. Cada quadrado mostra quantos itens o dia tem e, numa barrinha,
+// os feitos (verde) e os que faltam (laranja; vermelho se o dia passou). Clicar num dia amplia o painel com o que há
+// nele (os com horário primeiro).
 // - Atividade: concluir (com o feedback, obrigatório quando a atividade pede), editar o feedback, desfazer e, nas que
 //   se repetem, o histórico de tudo o que foi feito. Como a tarefa, ela pode ser de outras pessoas (o formulário tem
 //   "Quem faz": você, se também faz, e as pessoas, com ou sem autonomia): cada pessoa marca o próprio dia e vê, embaixo,
@@ -200,6 +201,16 @@ export function montarAgenda(el, { dia, tarefa } = {}) {
   escolherVista(estado.vista);
   carregar(valido ? mesDe(dia) : undefined, { aberto: valido ? dia : undefined });
   if (Number(tarefa) > 0) abrirTarefa(Number(tarefa));
+}
+
+// A agenda é uma só, mas aparece na Gestão e no RH: a página que abre chama aqui com o lugar dela. Já montada, a mesma
+// agenda muda para esse lugar (com o que estava aberto e escrito) e lê de novo; o dia e a tarefa, como em montarAgenda.
+export function colocarAgenda(el, { dia, tarefa } = {}) {
+  if (!raiz) return montarAgenda(el, { dia, tarefa });
+  if (raiz.parentElement !== el) el.replaceChildren(raiz);
+  if (ehDia(dia)) abrirNaAgenda(dia);
+  else recarregarAgenda();
+  if (Number(tarefa) > 0) abrirTarefaNaAgenda(tarefa);
 }
 
 // O link de uma notificação do sino (#/gestao?tarefa=…) com a Gestão já montada: abre a janela da tarefa.

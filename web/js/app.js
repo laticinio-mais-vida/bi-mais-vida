@@ -24,10 +24,12 @@ import { montarConfigManejo, configManejoTemAlteracoes } from "./configmanejo.js
 import { montarCrm, recarregarCrm } from "./crm.js";
 import { montarConfigCrm, configCrmTemAlteracoes } from "./configcrm.js";
 import { montarInadimplencia, recarregarInadimplencia } from "./inadimplencia.js";
+import { montarRh, rhTemAlteracoes } from "./rh.js";
+import { montarCustoPessoal } from "./custopessoal.js";
 import { montarSincronizacao } from "./sincronizacao.js";
 import { montarUsuarios, usuariosTemAlteracoes } from "./usuarios.js";
 import { ligarMenuUsuario, mostrarUsuario } from "./conta.js";
-import { aplicarOrdem, ligarLateral, marcarPagina, mostrarPaginas, primeiraPagina } from "./lateral.js";
+import { aplicarOrdem, ligarLateral, marcarPagina, montarPastas, mostrarPaginas, primeiraPagina } from "./lateral.js";
 import { ligarAvisos } from "./avisos.js";
 
 const app = { opcoes: null, estado: null, rota: null, montadas: new Set(), remontar: new Set(), usuario: null, dados: {} };
@@ -35,6 +37,9 @@ const PAGINAS_DE_DADOS = ["metas", "projecoes", "sugestao", "premiacoes", "devol
   "inadimplencia"];
 
 const ehAdmin = () => app.usuario?.papel === "admin";
+// A Gestão muda com o setor da pessoa: no RH, a agenda e os prazos (rh.js); no Comercial, a equipe (gestao.js). O
+// administrador vê a do Comercial na Gestão e a do RH na pasta RH do menu.
+const gestaoRh = () => !ehAdmin() && app.usuario?.setor === "rh";
 
 // Para criar uma página: acrescente aqui, no index.html (seção e item da lateral, dentro de #lateral-paginas) e, se
 // ela for liberada por usuário, em PAGINAS de bi/acesso.py. A configuração de uma página é outra entrada, com `pai`:
@@ -134,13 +139,14 @@ const PAGINAS = {
   },
   gestao: {
     nome: "Gestão",
-    titulo: "Gestão da equipe",
-    pendente: gestaoTemAlteracoes,
-    montar: (el) => montarGestao(el, {
+    get titulo() { return gestaoRh() ? "Gestão do RH" : "Gestão da equipe"; },
+    get fixo() { return gestaoRh() ? "Sua agenda do mês, as tarefas e os prazos das entregas" : undefined; },
+    pendente: () => (gestaoRh() ? rhTemAlteracoes() : gestaoTemAlteracoes()),
+    montar: (el) => (gestaoRh() ? montarRh(el, { rota: "gestao" }) : montarGestao(el, {
       admin: ehAdmin(), eu: app.usuario, assistente: paginasPermitidas().includes("assistente"),
       subtitulo: (d) => subtitulo("gestao", d),
-    }),
-    recarregar: recarregarGestao,
+    })),
+    get recarregar() { return gestaoRh() ? undefined : recarregarGestao; },
   },
   "config-gestao": {
     titulo: "Configurações da gestão",
@@ -222,6 +228,20 @@ const PAGINAS = {
     titulo: "Inadimplência",
     montar: (el) => montarInadimplencia(el, { admin: ehAdmin(), subtitulo: (d) => subtitulo("inadimplencia", d) }),
     recarregar: recarregarInadimplencia,
+  },
+  rh: { // só o administrador: a Gestão do RH, na pasta RH do menu (quem é do RH a vê na própria Gestão)
+    nome: "Gestão do RH",
+    titulo: "Gestão do RH",
+    fixo: "Sua agenda do mês, as tarefas e os prazos das entregas",
+    admin: true,
+    pendente: rhTemAlteracoes,
+    montar: (el) => montarRh(el, { rota: "rh" }),
+  },
+  custo_pessoal: { // RH: os extratos mensais da folha viram o custo por setor (custopessoal.js, bi/custo_pessoal.py)
+    nome: "Custo Pessoal",
+    titulo: "Custo Pessoal",
+    fixo: "Os extratos mensais da folha viram o custo de cada setor, com o Excel para baixar",
+    montar: (el) => montarCustoPessoal(el),
   },
   sincronizacao: {
     nome: "Sincronização",
@@ -423,6 +443,7 @@ async function iniciar() {
   app.usuario = sessao.usuario;
   mostrarUsuario(app.usuario);
   mostrarPaginas(paginasPermitidas());
+  montarPastas(ehAdmin()); // o administrador vê as páginas em pastas por setor
   aplicarOrdem(app.usuario.login); // a ordem das páginas que esta pessoa escolheu neste navegador
   ligarMenuUsuario();
   botaoAtualizar();
@@ -433,8 +454,9 @@ async function iniciar() {
   window.addEventListener("hashchange", rotear);
   await rotear();
   vigiar();
-  // a agenda fica na Gestão: quem tem a página é cobrado pelos atrasos em qualquer página do painel
-  if (paginasPermitidas().includes("gestao")) ligarAvisos();
+  // a agenda fica na Gestão (e, para o administrador, também na Gestão do RH): quem tem a página é cobrado pelos
+  // atrasos em qualquer página do painel
+  if (paginasPermitidas().includes("gestao")) ligarAvisos("gestao");
 }
 
 iniciar().catch((e) => toast(e.message, "erro"));

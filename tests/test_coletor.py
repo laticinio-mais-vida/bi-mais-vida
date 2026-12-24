@@ -760,7 +760,7 @@ class TestSoSelect(Base):
                     consultas.append((nome, no.lineno, sql))
         por_arquivo = {n: sum(1 for a, _, _ in consultas if a == n) for n in {a for a, _, _ in consultas}}
         self.assertEqual(set(por_arquivo), {"bi/cache.py", "bi/coletor.py"})  # a extração, e o teste e a medição
-        self.assertEqual(por_arquivo["bi/cache.py"], 34)  # as 34 consultas da extração
+        self.assertEqual(por_arquivo["bi/cache.py"], 36)  # as 36 consultas da extração
 
     def test_so_a_consulta_fala_com_o_firebird(self):
         arvores = self.pacote()
@@ -797,11 +797,11 @@ class TestSoSelect(Base):
         ErpFalso.clientes, ErpFalso.detalhes = [(1, "MERCADO", ES)], [detalhe(1)]
         self.assertEqual(self.batida("10:00", forcar=True), coletor.FEITO)
         extracao = list(ErpFalso.sqls)
-        self.assertEqual(len(extracao), 34)
+        self.assertEqual(len(extracao), 36)
         with mock.patch.object(coletor, "_relogio_do_site", lambda destino: (200, 1.0)):
             coletor.testar(self.ini, self.pasta, escrever=lambda t: None)
         coletor.medir(self.ini, self.pasta, escrever=lambda t: None)
-        self.assertGreater(len(ErpFalso.sqls), 2 * 34)
+        self.assertGreater(len(ErpFalso.sqls), 2 * 36)
         for sql in ErpFalso.sqls:
             self.assertRegex(sql.lstrip(), r"(?i)^select\s")
             for palavra in ("INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "GRANT", "REVOKE", "EXECUTE",
@@ -865,11 +865,11 @@ class TestGravacaoNoColetor(Base):
 
     def test_o_sinal_conta_se_a_gravacao_esta_ligada(self):
         g = self.gravacoes()
-        self.assertEqual(g.para_o_sinal(self.ini), {"ligada": True, "resultados": []})
+        self.assertEqual(g.para_o_sinal(self.ini), {"ligada": True, "tipos": ["limite_prazo", "setor_funcionario"], "resultados": []})
         self.assertEqual(g.para_o_sinal(config())["ligada"], False)
         self.assertFalse(coletor._Gravacoes(self.pasta, None).para_o_sinal(self.ini)["ligada"])  # sem o processo
         s = coletor.montar_sinal(Agenda.do_ini(self.ini), {}, SEG, gravacao=g.para_o_sinal(self.ini))
-        self.assertEqual(s["gravacao"], {"ligada": True, "resultados": []})
+        self.assertEqual(s["gravacao"], {"ligada": True, "tipos": ["limite_prazo", "setor_funcionario"], "resultados": []})
         self.assertIsNone(coletor.montar_sinal(Agenda.do_ini(self.ini), {}, SEG)["gravacao"])
         json.dumps(s)
 
@@ -1149,7 +1149,7 @@ class TestLaco(unittest.TestCase):
         self.assertTrue(self.esperar(lambda: any((s.get("gravacao") or {}).get("resultados") for s in self.sinais)))
         self.parar.set()
         t.join(10)
-        self.assertEqual(self.sinais[0]["gravacao"], {"ligada": True, "resultados": []})
+        self.assertEqual(self.sinais[0]["gravacao"], {"ligada": True, "tipos": ["limite_prazo", "setor_funcionario"], "resultados": []})
         r = next(s["gravacao"]["resultados"] for s in self.sinais if s["gravacao"]["resultados"])
         self.assertEqual([(x["id"], x["pedida_em"], x["resultado"], x["limite_lido"], x["prazo_lido"]) for x in r],
                          [(12, ordem["pedida_em"], "gravado", 1500.0, 21)])
@@ -1164,7 +1164,7 @@ class TestLaco(unittest.TestCase):
         self.assertTrue(self.esperar(lambda: len(self.sinais) >= 2))
         self.parar.set()
         t.join(10)
-        self.assertEqual(self.sinais[0]["gravacao"], {"ligada": False, "resultados": []})
+        self.assertEqual(self.sinais[0]["gravacao"], {"ligada": False, "tipos": ["limite_prazo", "setor_funcionario"], "resultados": []})
 
     def test_resposta_do_site_que_nao_e_um_pedido_e_ignorada(self):
         (self.pasta / "dados").mkdir()
